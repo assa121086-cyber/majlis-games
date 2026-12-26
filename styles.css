@@ -162,3 +162,68 @@ canvas.draw{width:100%;background:#fff;border-radius:1rem;touch-action:none;disp
 .tv .buzzer-win{font-size:3rem;padding:34px}
 .tv .qr img,.tv .qr canvas{padding:14px;border-radius:16px}
 .tv .bigcode{font-size:5.2rem}
+
+/* ===== إعادة تنسيق اللوبي ووضع التلفزيون ===== */
+.no-scrollbar{scrollbar-width:none;-ms-overflow-style:none}
+.no-scrollbar::-webkit-scrollbar{display:none}
+/* هيدر موحّد: صف واحد، الكود والنسخ والاتصال ثابتة، والأدوات تنزلق أفقيًا عند الضيق */
+.header-in{flex-wrap:nowrap;max-width:980px}
+.header.tv .header-in{max-width:1400px}
+.brand{flex:none;white-space:nowrap}
+.header-primary{display:inline-flex;align-items:center;gap:7px;flex:none}
+.header-tools{display:inline-flex;align-items:center;gap:7px;flex:1 1 auto;min-width:0;overflow-x:auto;overflow-y:hidden;padding:2px;justify-content:flex-end}
+.header-tools>*{flex:none}
+.icon-btn.on{border-color:var(--green);background:#123527}
+.games-btn.on{border-color:var(--green);color:#5EE8B5}
+.leave-btn{border-color:#4A2430}
+.conn-chip{white-space:nowrap}
+/* بطاقة الغرفة وQR */
+.room-card{display:flex;align-items:center;justify-content:center;gap:26px;flex-wrap:wrap;padding:20px 18px}
+.room-info{text-align:center;min-width:230px}
+.room-info .bigcode{line-height:1.15;margin:2px 0 8px}
+.room-actions{justify-content:center}
+.room-info .waiting{margin:14px 0 2px}
+.room-qr{display:flex;flex-direction:column;align-items:center;gap:6px}
+.room-qr .qr{margin:0}
+.qr img,.qr canvas{width:176px;height:176px;max-width:62vw}
+.tv .room-card{gap:44px;padding:30px}
+.tv .qr img,.tv .qr canvas{width:300px;height:300px;max-width:40vw}
+.tv .player{font-size:1.35rem;padding:16px 20px}
+.tv .player .em{font-size:2.2rem}
+.tv .waiting{font-size:1.3rem}
+.tv .game-card .t{font-size:1.3rem}
+.tv .game-card .d{font-size:1rem}
+/* شريط الاستئناف البارز */
+.resume-card{display:flex;align-items:center;gap:16px;flex-wrap:wrap;border-width:2px}
+.resume-text{flex:1 1 240px}
+.resume-text b{font-size:1.18rem}
+.resume-actions{display:flex;gap:10px;flex-wrap:wrap;flex:1 1 320px}
+.resume-actions .btn{flex:1;min-height:56px}
+.resume-actions .resume-main{flex:1.6;font-size:1.12rem}
+.resume-wait{flex:1 1 100%;margin:0}
+/* فلاتر منزلقة وشبكة ألعاب أخف */
+.filters{flex-wrap:nowrap;overflow-x:auto;padding:2px 2px 6px}
+.filter-btn{flex:none;white-space:nowrap}
+.games{grid-template-columns:repeat(auto-fill,minmax(190px,1fr))}
+.game-card .d{line-height:1.8}
+/* شريط بدء عائم فوق حافة الجوال وشريط المتصفح، ومحتوى بمسافة سفلية كافية فوقه */
+.wrap.lobby-wrap{padding-bottom:calc(10rem + var(--safe-b))}
+.bottom-bar{left:12px;right:12px;bottom:calc(var(--safe-b) + 14px);border:1px solid var(--line);border-radius:1.25rem;padding:12px 14px;box-shadow:0 14px 40px rgba(0,0,0,.5)}
+.bottom-bar-in{max-width:952px}
+@media(max-width:640px){
+ .header-in{gap:7px;flex-wrap:nowrap}
+ .brand-text{display:none}
+ .header-tools{justify-content:flex-start}
+ .score-chip{margin-inline-start:0}
+ .room-card{gap:16px;padding:18px 14px}
+ .room-info{min-width:0;width:100%}
+ .bigcode{font-size:3rem}
+ .qr img,.qr canvas{width:168px;height:168px}
+ .games{grid-template-columns:repeat(2,1fr);gap:10px}
+ .game-card{padding:14px 12px}
+ .game-card .ic{font-size:1.7rem}
+ .game-card .t{font-size:1rem}
+ .resume-actions{flex-direction:column}
+ .resume-actions .btn{width:100%}
+ .bottom-bar{left:10px;right:10px;bottom:calc(var(--safe-b) + 12px)}
+}

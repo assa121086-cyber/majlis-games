@@ -832,16 +832,19 @@ function headerHtml() {
   if (!S) return '';
   const p = myPlayer();
   return `<div class="header ${ui.tv ? 'tv' : ''}"><div class="header-in">
-    <span class="brand">🎲 <span class="brand-text">ألعاب المجلس</span></span>
-    <span class="chip code-chip num">${esc(S.code)}</span>
-    <button class="icon-btn" onclick="MG.copyCode()" title="نسخ الكود">📋</button>
-    <span class="chip"><span class="dot ${connected ? '' : 'off'}"></span>${connected ? 'متصل' : 'إعادة اتصال'}</span>
-    <span class="spacer"></span>
-    ${p ? `<span class="chip score-chip">⭐ <span class="num">${p.score}</span></span>` : ''}
-    ${isHost && S.phase !== 'lobby' ? `<button class="tool-btn games-btn" onclick="MG.goToLobby()" title="العودة لاختيار الألعاب دون فقدان الجولة">🎲 الألعاب</button>` : ''}
-    <button class="icon-btn" onclick="MG.toggleMute()" title="الصوت">${ui.muted ? '🔇' : '🔊'}</button>
-    <button class="icon-btn" onclick="MG.toggleTv()" title="شاشة المجلس">📺</button>
-    <button class="icon-btn" onclick="MG.leave()" title="مغادرة الغرفة">🚪</button>
+    <span class="brand" aria-hidden="true">🎲 <span class="brand-text">ألعاب المجلس</span></span>
+    <span class="header-primary">
+      <span class="chip code-chip num" title="كود الغرفة">${esc(S.code)}</span>
+      <button class="icon-btn" onclick="MG.copyCode()" title="نسخ الكود" aria-label="نسخ كود الغرفة">📋</button>
+      <span class="chip conn-chip"><span class="dot ${connected ? '' : 'off'}"></span>${connected ? 'متصل' : 'إعادة اتصال'}</span>
+    </span>
+    <span class="header-tools no-scrollbar">
+      ${isHost ? `<button class="tool-btn games-btn ${S.phase === 'lobby' ? 'on' : ''}" onclick="MG.goToLobby()" title="العودة لاختيار الألعاب دون تفكيك الغرفة أو فقدان الجولة">🎲 الألعاب</button>` : ''}
+      <button class="icon-btn ${ui.tv ? 'on' : ''}" onclick="MG.toggleTv()" title="وضع التلفزيون / شاشة المجلس" aria-label="وضع التلفزيون">📺</button>
+      <button class="icon-btn" onclick="MG.toggleMute()" title="الصوت" aria-label="تشغيل أو كتم الصوت">${ui.muted ? '🔇' : '🔊'}</button>
+      ${p ? `<span class="chip score-chip">⭐ <span class="num">${p.score}</span></span>` : ''}
+      <button class="icon-btn leave-btn" onclick="MG.leave()" title="مغادرة الغرفة" aria-label="مغادرة الغرفة">🚪</button>
+    </span>
   </div></div>`;
 }
 function timerHtml(endsAt, dur, paused, remain) {
@@ -887,7 +890,7 @@ function render() {
   else if (S.phase === 'board') body = boardHtml();
   else if (S.phase === 'podium') body = podiumHtml(false);
   else if (S.phase === 'board-podium') body = podiumHtml(true);
-  app.innerHTML = headerHtml() + `<div class="wrap ${ui.tv ? 'tv' : ''}">${body}</div>` + bottomBarHtml();
+  app.innerHTML = headerHtml() + `<div class="wrap ${ui.tv ? 'tv' : ''} ${S.phase === 'lobby' ? 'lobby-wrap' : ''}">${body}</div>` + bottomBarHtml();
   if (S.phase === 'podium') saveSessionHistory(false);
   if (S.phase === 'board-podium') saveSessionHistory(true);
   syncWakeLock();
@@ -925,21 +928,26 @@ function homeHtml() {
 }
 function lobbyHtml() {
   const ready = activePlayers().length;
-  const filters = [['all','الكل'],['family-kids','عائلي / صغار'],['family','عائلي'],['kids','أطفال'],['fast','سريع']];
+  const filters = [['all','الكل'],['family','عائلي'],['kids','أطفال'],['fast','سريع'],['football','⚽ كورة'],['family-kids','عائلي / صغار']];
   const allGames = [...D.GAMES, ...S.generated];
   const shown = allGames.filter(g => ui.filter === 'all' ? true
     : ui.filter === 'family-kids' ? ((g.filter || []).includes('kids') || g.id === 'board')
     : (g.filter || []).includes(ui.filter));
   return `
-  <div class="card center">
-    <div class="muted">كود الغرفة</div>
-    <div class="bigcode">${esc(S.code)}</div>
-    <div class="qr" id="qr"></div>
-    <div class="row" style="justify-content:center">
-      <button class="btn sm ghost" onclick="MG.copyCode()">📋 نسخ الكود</button>
-      <button class="btn sm blue" onclick="MG.copyInvite()">🔗 نسخ رابط الدعوة</button>
+  <div class="card room-card">
+    <div class="room-info">
+      <div class="muted">كود الغرفة</div>
+      <div class="bigcode">${esc(S.code)}</div>
+      <div class="row room-actions">
+        <button class="btn sm blue" onclick="MG.copyInvite()">🔗 نسخ رابط الدعوة</button>
+        <button class="btn sm ghost" onclick="MG.copyCode()">📋 نسخ الكود</button>
+      </div>
+      <div class="waiting"><span class="dot"></span> بانتظار انضمام بقية المجلس...</div>
     </div>
-    <div class="waiting"><span class="dot"></span> بانتظار انضمام بقية المجلس...</div>
+    <div class="room-qr">
+      <div class="qr" id="qr" aria-label="رمز QR للانضمام"></div>
+      <div class="muted small center">امسح الرمز للانضمام مباشرة 📷</div>
+    </div>
   </div>
   <h2>اللاعبون (<span class="num">${ready}</span>)</h2>
   <div class="players">${S.players.map(p => `<div class="player">
@@ -950,18 +958,18 @@ function lobbyHtml() {
   </div>`).join('')}</div>
   ${isHost ? `<div class="row" style="margin-top:10px">
     <button class="tool-btn" onclick="MG.resetScores()">🔄 إعادة ضبط النقاط</button></div>` : ''}
-  ${S.activeRoundSnapshot ? `<div class="card resume-card">
-    <div class="row" style="justify-content:space-between;align-items:center">
-      <div><b style="font-size:1.15rem">⏸️ فيه جولة غير مكتملة: ${esc(S.activeRoundSnapshot.title || '')}</b>
-      <div class="muted small">النقاط والدور واللوحة والمؤقت محفوظة كما هي</div></div>
+  ${S.activeRoundSnapshot ? `<div class="card resume-card" role="region" aria-label="جولة غير مكتملة">
+    <div class="resume-text">
+      <b>⏸️ فيه جولة غير مكتملة: ${esc(S.activeRoundSnapshot.title || '')}</b>
+      <div class="muted small">النقاط والدور واللوحة والمؤقت محفوظة كما هي — الاستئناف لا يصفّر شيئًا</div>
     </div>
-    ${isHost ? `<div class="grid2" style="margin-top:12px">
-      <button class="btn big" onclick="MG.resumeRound()">▶️ استئناف الجولة الحالية</button>
-      <button class="btn ghost big" onclick="MG.discardSnapshot()">بدء جولة جديدة</button>
-    </div>` : '<p class="muted center" style="margin:10px 0 0">المضيف يقدر يستأنف الجولة من هنا — خلكم جاهزين 🎉</p>'}
+    ${isHost ? `<div class="resume-actions">
+      <button class="btn resume-main" onclick="MG.resumeRound()">▶️ استئناف الجولة الحالية</button>
+      <button class="btn ghost" onclick="MG.discardSnapshot()">بدء جولة جديدة</button>
+    </div>` : '<p class="muted center resume-wait">المضيف يقدر يستأنف الجولة من هنا — خلكم جاهزين 🎉</p>'}
   </div>` : ''}
   <h2 style="margin-top:24px">اختر لعبة</h2>
-  <div class="filters">${filters.map(([k, t]) => `<button class="filter-btn ${ui.filter === k ? 'sel' : ''}" onclick="MG.setFilter('${k}')">${t}</button>`).join('')}
+  <div class="filters no-scrollbar">${filters.map(([k, t]) => `<button class="filter-btn ${ui.filter === k ? 'sel' : ''}" onclick="MG.setFilter('${k}')">${t}</button>`).join('')}
     ${isHost ? `<button class="filter-btn" style="border-color:var(--violet)" onclick="MG.generate()">✨ لعبة جديدة تلقائيًا</button>` : ''}</div>
   <div class="games">${shown.map(g => `<button class="game-card ${S.selected === g.id ? 'sel' : ''}" onclick="MG.selectGame('${g.id}')">
     <span class="ic">${g.icon}</span><span class="t">${esc(g.title)} ${g.generated ? '<span class="badge violet">مُولّدة</span>' : ''}</span>
@@ -1314,7 +1322,7 @@ function boardQuestionHtml(b) {
 }
 function afterRender() {
   const qrEl = document.getElementById('qr');
-  if (qrEl && window.QRCode) { qrEl.innerHTML = ''; const sz = ui.tv ? 280 : 168; new QRCode(qrEl, { text: inviteLink(), width: sz, height: sz }); }
+  if (qrEl && window.QRCode) { qrEl.innerHTML = ''; const sz = ui.tv ? 300 : 176; new QRCode(qrEl, { text: inviteLink(), width: sz, height: sz }); }
   initDrawCanvas();
 }
 function initDrawCanvas() {
