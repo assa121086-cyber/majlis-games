@@ -41,6 +41,28 @@ let curCode = '', intentionalLeave = false, reconnectTimer = null, reconnectDela
 let drawCtx = null, drawState = { color: '#111827', size: 5, strokes: [], drawing: false, lastSent: 0 };
 let lastViewKey = ''; // لتتبع دخول لوحة الأسئلة/العودة إليها وإعادة التمرير للأعلى
 let audioCtx = null;
+// سجل واحد للمؤقتات/الاشتراكات/طلبات الشبكة: مرجع واحد لكل منها وتنظيف إلزامي
+// عند مغادرة الغرفة أو تبديل الشاشة، حتى لا تتراكم مع التنقل لوبي↔لعبة.
+const timers = { host: null, timer: null, cloud: null, joinWait: null, cloudKick: null };
+let authSub = null, authInitDone = false, onlineHandler = null;
+let screenAbort = ('AbortController' in window) ? new AbortController() : null;
+let cloudAbort = null, googleAbort = null, lastScreenKey = '';
+function newAbort() { return ('AbortController' in window) ? new AbortController() : null; }
+function abortCtl(c) { try { if (c) c.abort(); } catch (e) {} }
+function resetScreenAbort() { abortCtl(screenAbort); screenAbort = newAbort(); return screenAbort && screenAbort.signal; }
+function withSignal(q, signal) { return (q && signal && typeof q.abortSignal === 'function') ? q.abortSignal(signal) : q; }
+const isAbortErr = e => !!e && (e.name === 'AbortError' || e.code === 20 || /abort/i.test(e.message || ''));
+function clearTimerRef(k) { if (timers[k]) { clearTimeout(timers[k]); clearInterval(timers[k]); timers[k] = null; } }
+function abortCloud() { abortCtl(cloudAbort); cloudAbort = null; }
+function cleanupRoomRuntime() {
+  clearTimeout(reconnectTimer); reconnectTimer = null;
+  clearTimeout(connGraceTimer); connGraceTimer = null;
+  clearTimerRef('joinWait'); clearTimerRef('cloudKick');
+  abortCtl(googleAbort); googleAbort = null;
+  abortCloud(); resetScreenAbort();
+  if (confettiRaf) { cancelAnimationFrame(confettiRaf); confettiRaf = null; }
+  releaseWakeLock();
+}
 
 function toast(msg) { const t = $('#toast'); t.textContent = msg; t.hidden = false; clearTimeout(t._h); t._h = setTimeout(() => t.hidden = true, 2600); }
 // شريط خفيف أعلى الشاشة لرسائل الحساب/السحابة — يختفي بعد ٣ ثوانٍ ولا يحجب منتصف الشاشة
@@ -58,6 +80,7 @@ function beep(freq, dur = .15, delay = 0) {
   if (ui.muted) return;
   try {
     audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
+    if (audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
     const o = audioCtx.createOscillator(), g = audioCtx.createGain();
     o.frequency.value = freq; o.type = 'sine';
     g.gain.setValueAtTime(.12, audioCtx.currentTime + delay);
@@ -84,21 +107,39 @@ function playFx(kind) {
 // بث مؤثر صوتي/احتفالي لكل الأجهزة (المضيف يشغّله محليًا والبقية عند وصول الحالة)
 function fx(kind) { if (S) S.lastFx = { id: Date.now() + Math.random(), kind }; playFx(kind); }
 
-// ---------- Wake Lock: إبقاء شاشة المضيف/الآيباد مضيئة أثناء الجولات ----------
-let wakeLock = null;
-async function syncWakeLock() {
-  const active = S && ['game','board','board-setup'].includes(S.phase);
-  try {
-    if (active && !wakeLock && 'wakeLock' in navigator && document.visibilityState === 'visible')
-      wakeLock = await navigator.wakeLock.request('screen');
-    else if (!active && wakeLock) { await wakeLock.release(); wakeLock = null; }
-    if (wakeLock) wakeLock.addEventListener('release', () => { wakeLock = null; });
-  } catch (e) { wakeLock = null; } // تعطل آمن إن لم يدعمه المتصفح
+// ---------- Wake Lock: إبقاء الشاشة مضيئة أثناء الجولات النشطة فقط ----------
+// طلب واحد معلّق كحد أقصى ومستمع تحرير واحد: render() ينادي syncWakeLock عند كل
+// تحديث حالة، وبدون الحارس كانت الطلبات والمستمعات تتراكم وتثقل الشاشة.
+let wakeLock = null, wakeLockPending = false;
+const wakeWanted = () => !!(S && ['game','board','board-setup'].includes(S.phase) &&
+  document.visibilityState === 'visible');
+async function releaseWakeLock() {
+  const lock = wakeLock; wakeLock = null;
+  try { if (lock) await lock.release(); } catch (e) {}
 }
-document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') syncWakeLock(); });
+async function syncWakeLock() {
+  if (!wakeWanted()) { if (wakeLock) await releaseWakeLock(); return; }
+  if (wakeLock || wakeLockPending || !('wakeLock' in navigator)) return;
+  wakeLockPending = true; // صاحب الطلب وحده يصفّر العلم في finally
+  try {
+    const lock = await navigator.wakeLock.request('screen');
+    if (!wakeWanted()) { try { await lock.release(); } catch (e) {} return; }
+    wakeLock = lock;
+    lock.addEventListener('release', () => { if (wakeLock === lock) wakeLock = null; }, { once: true });
+  } catch (e) { wakeLock = null; } // تعطل آمن إن لم يدعمه المتصفح
+  finally { wakeLockPending = false; }
+}
+document.addEventListener('visibilitychange', () => {
+  // يُعاد الطلب فقط عند العودة للمرئي وأثناء جولة نشطة؛ عند الإخفاء يُحرر فورًا
+  if (document.visibilityState === 'visible') syncWakeLock();
+  else releaseWakeLock();
+});
 
+let confettiRaf = null;
 function confetti() {
-  const c = $('#confetti'), x = c.getContext('2d');
+  const c = $('#confetti'); if (!c || document.visibilityState !== 'visible') return;
+  const x = c.getContext('2d'); if (!x) return;
+  if (confettiRaf) cancelAnimationFrame(confettiRaf); // احتفال واحد فقط، لا حلقات متراكمة
   c.width = innerWidth; c.height = innerHeight;
   const parts = Array.from({length: 160}, () => ({ x: Math.random() * c.width, y: -20 - Math.random() * c.height * .4,
     w: 6 + Math.random() * 7, h: 8 + Math.random() * 8, vy: 2 + Math.random() * 3.5, vx: -1.5 + Math.random() * 3,
@@ -109,7 +150,8 @@ function confetti() {
     x.clearRect(0, 0, c.width, c.height);
     parts.forEach(p => { p.x += p.vx; p.y += p.vy; p.r += p.vr;
       x.save(); x.translate(p.x, p.y); x.rotate(p.r); x.fillStyle = p.col; x.fillRect(-p.w/2, -p.h/2, p.w, p.h); x.restore(); });
-    if (Date.now() - t0 < 3400) requestAnimationFrame(frame); else x.clearRect(0, 0, c.width, c.height);
+    if (Date.now() - t0 < 3400 && document.visibilityState === 'visible') confettiRaf = requestAnimationFrame(frame);
+    else { confettiRaf = null; x.clearRect(0, 0, c.width, c.height); }
   })();
 }
 
@@ -143,7 +185,7 @@ function connect(code, asHost) {
   channel = sb.channel('room:' + code, { config: { broadcast: { self: false }, presence: { key: presenceId } } });
   channel.on('broadcast', { event: 'state' }, ({ payload }) => {
     if (gen !== connGen || isHost) return;
-    if (!S || payload.v > S.v) { const wasPhase = S && S.phase; S = payload; ui.waiting = false; ui.screen = 'room';
+    if (!S || payload.v > S.v) { const wasPhase = S && S.phase; S = payload; ui.waiting = false; clearTimerRef('joinWait'); ui.screen = 'room';
       if (payload.sentAt) clockOffset = payload.sentAt - Date.now();
       if ((S.phase === 'podium' || S.phase === 'board-podium' || S.phase === 'tournament-podium') && wasPhase !== S.phase) { confetti(); sndWin(); }
       if (S.lastFx && S.lastFx.id !== ui.lastFxId) { ui.lastFxId = S.lastFx.id; playFx(S.lastFx.kind); }
@@ -241,7 +283,8 @@ function joinRoom() {
   try { localStorage.setItem('mg-room', JSON.stringify({ code, host: false, at: Date.now() })); } catch (e) {}
   S = null; ui.waiting = true; ui.joinError = '';
   connect(code, false); render();
-  setTimeout(() => { if (!S && ui.waiting) { ui.joinError = 'ما لقينا غرفة بهذا الكود — تأكد أن المضيف فاتح الغرفة ومتصل'; ui.waiting = false; render(); } }, 6000);
+  clearTimerRef('joinWait');
+  timers.joinWait = setTimeout(() => { timers.joinWait = null; if (!S && ui.waiting) { ui.joinError = 'ما لقينا غرفة بهذا الكود — تأكد أن المضيف فاتح الغرفة ومتصل'; ui.waiting = false; render(); } }, 6000);
 }
 function joinDisplay(codeArg) {
   const code = String(codeArg || ui.code || '').trim().toUpperCase();
@@ -250,7 +293,8 @@ function joinDisplay(codeArg) {
   priv = {}; S = null; ui.waiting = true; ui.joinError = ''; ui.screen = 'home';
   try { sessionStorage.setItem('mg-display-room', code); } catch (e) {}
   connect(code, false); render();
-  setTimeout(() => { if (!S && ui.waiting && isSpectator()) {
+  clearTimerRef('joinWait');
+  timers.joinWait = setTimeout(() => { timers.joinWait = null; if (!S && ui.waiting && isSpectator()) {
     ui.joinError = 'ما لقينا غرفة بهذا الكود — تأكد أن المضيف فاتح الغرفة ومتصل';
     ui.waiting = false; render(); } }, 6000);
 }
@@ -259,7 +303,7 @@ function hasActiveRound() {
   return !!(S && (S.activeRoundSnapshot || ['game','board','board-setup'].includes(S.phase)));
 }
 function leaveRoom() {
-  if (isSpectator()) {
+  if (isSpectator()) { cleanupRoomRuntime();
     intentionalLeave = true;
     try { sessionStorage.removeItem('mg-display-room'); } catch (e) {}
     location.href = location.pathname; return;
@@ -268,6 +312,7 @@ function leaveRoom() {
     ? 'فيه جولة نشطة — مغادرتك كمضيف توقف الغرفة على الجميع. متأكد أنك تبي تغادر؟'
     : 'فيه جولة نشطة — متأكد أنك تبي تغادر الغرفة؟')) return;
   if (isHost) finalizePlayedRound();
+  cleanupRoomRuntime(); // إيقاف المؤقتات/الطلبات/Wake Lock قبل المغادرة (unmount)
   intentionalLeave = true;
   try { localStorage.removeItem('mg-room'); if (isHost) localStorage.removeItem('mg-host-backup'); } catch (e) {}
   location.href = location.pathname;
@@ -659,7 +704,7 @@ function localProfileTotals() {
   }));
   return { wins, points };
 }
-async function pushCloudProfile() {
+async function pushCloudProfile(signal) {
   if (!authUser || !ensureSb()) return { error: null };
   const totals = localProfileTotals();
   const row = { id: authUser.id,
@@ -669,7 +714,7 @@ async function pushCloudProfile() {
     total_wins: Math.max(totals.wins, (authProfile && authProfile.total_wins) || 0),
     total_points: Math.max(totals.points, (authProfile && authProfile.total_points) || 0),
     updated_at: new Date().toISOString() };
-  const { data, error } = await sb.from('profiles').upsert(row, { onConflict: 'id' }).select().single();
+  const { data, error } = await withSignal(sb.from('profiles').upsert(row, { onConflict: 'id' }).select().single(), signal);
   if (!error && data) authProfile = data;
   return { error };
 }
@@ -678,12 +723,14 @@ async function syncCloud() {
   if (!authUser || !ensureSb()) return;
   if (cloudSyncing) { cloudSyncQueued = true; return; }
   cloudSyncing = true; render();
+  abortCloud(); cloudAbort = newAbort();
+  const signal = cloudAbort && cloudAbort.signal;
   try {
     const [prof, rounds, packs] = await Promise.all([
-      sb.from('profiles').select('*').eq('id', authUser.id).maybeSingle(),
-      sb.from('played_rounds').select('*').eq('user_id', authUser.id)
-        .order('played_at', { ascending: false }).limit(PLAYED_MAX),
-      sb.from('custom_packs').select('*').eq('user_id', authUser.id),
+      withSignal(sb.from('profiles').select('*').eq('id', authUser.id).maybeSingle(), signal),
+      withSignal(sb.from('played_rounds').select('*').eq('user_id', authUser.id)
+        .order('played_at', { ascending: false }).limit(PLAYED_MAX), signal),
+      withSignal(sb.from('custom_packs').select('*').eq('user_id', authUser.id), signal),
     ]);
     const err = prof.error || rounds.error || packs.error;
     if (err) throw err;
@@ -699,16 +746,16 @@ async function syncCloud() {
     saveCustomPacks(mergedPacks);
     syncExcluded();
     if (mergedRounds.length) {
-      const up = await sb.from('played_rounds')
-        .upsert(mergedRounds.map(roundToCloud), { onConflict: 'user_id,client_key' });
+      const up = await withSignal(sb.from('played_rounds')
+        .upsert(mergedRounds.map(roundToCloud), { onConflict: 'user_id,client_key' }), signal);
       if (up.error) throw up.error;
     }
     if (mergedPacks.length) {
-      const up = await sb.from('custom_packs')
-        .upsert(mergedPacks.map(packToCloud), { onConflict: 'user_id,client_key' });
+      const up = await withSignal(sb.from('custom_packs')
+        .upsert(mergedPacks.map(packToCloud), { onConflict: 'user_id,client_key' }), signal);
       if (up.error) throw up.error;
     }
-    const pp = await pushCloudProfile();
+    const pp = await pushCloudProfile(signal);
     if (pp.error) throw pp.error;
     const pend = loadCloudPending();
     pend.rounds = []; pend.packs = []; pend.profile = false; // المدمج رُفع كله
@@ -717,10 +764,15 @@ async function syncCloud() {
     if (isHost && S) pushState(); else render();
     await flushCloudPending(true); // حذف/مسح معلّق من قبل تسجيل الدخول
   } catch (e) {
-    cloudState = isMissingTable(e) ? 'tables-missing' : 'error';
-    scheduleCloudRetry();
+    if (isAbortErr(e)) { /* أُلغيت لتبديل شاشة/خروج: المعلّق محفوظ ويُعاد لاحقًا دون حالة خطأ */
+      if (authUser) scheduleCloudFlush();
+    } else {
+      cloudState = isMissingTable(e) ? 'tables-missing' : 'error';
+      scheduleCloudRetry();
+    }
   } finally { cloudSyncing = false; render();
-    if (cloudSyncQueued) { cloudSyncQueued = false; setTimeout(() => syncCloud(), 0); } }
+    if (cloudSyncQueued) { cloudSyncQueued = false; clearTimerRef('cloudKick');
+      timers.cloudKick = setTimeout(() => { timers.cloudKick = null; syncCloud(); }, 0); } }
 }
 // رفع التغييرات المعلقة فقط (جولة/حزمة جديدة، حذف، مسح، ملف) — فشلها لا يوقف اللعب
 async function flushCloudPending(force) {
@@ -730,23 +782,25 @@ async function flushCloudPending(force) {
     if (cloudState !== 'ok' && !cloudSyncing) syncCloud(); // فحص فعلي بدل بقاء حالة قديمة معلقة
     return;
   }
+  abortCloud(); cloudAbort = newAbort();
+  const signal = cloudAbort && cloudAbort.signal;
   try {
     if (pend.clearRounds) {
-      const { error } = await sb.from('played_rounds').delete().eq('user_id', authUser.id);
+      const { error } = await withSignal(sb.from('played_rounds').delete().eq('user_id', authUser.id), signal);
       if (error) throw error;
       pend.clearRounds = false;
     }
     if (pend.delRounds.length) {
-      const { error } = await sb.from('played_rounds').delete()
-        .eq('user_id', authUser.id).in('client_key', pend.delRounds);
+      const { error } = await withSignal(sb.from('played_rounds').delete()
+        .eq('user_id', authUser.id).in('client_key', pend.delRounds), signal);
       if (error) throw error;
       pend.delRounds = [];
     }
     if (pend.rounds.length) {
       const local = loadPlayedRounds().filter(r => pend.rounds.includes(r.id));
       if (local.length) {
-        const { error } = await sb.from('played_rounds')
-          .upsert(local.map(roundToCloud), { onConflict: 'user_id,client_key' });
+        const { error } = await withSignal(sb.from('played_rounds')
+          .upsert(local.map(roundToCloud), { onConflict: 'user_id,client_key' }), signal);
         if (error) throw error;
       }
       pend.rounds = [];
@@ -754,14 +808,14 @@ async function flushCloudPending(force) {
     if (pend.packs.length) {
       const local = loadCustomPacks().filter(pk => pend.packs.includes(pk.id));
       if (local.length) {
-        const { error } = await sb.from('custom_packs')
-          .upsert(local.map(packToCloud), { onConflict: 'user_id,client_key' });
+        const { error } = await withSignal(sb.from('custom_packs')
+          .upsert(local.map(packToCloud), { onConflict: 'user_id,client_key' }), signal);
         if (error) throw error;
       }
       pend.packs = [];
     }
     if (pend.profile) {
-      const pp = await pushCloudProfile();
+      const pp = await pushCloudProfile(signal);
       if (pp.error) throw pp.error;
       pend.profile = false;
     }
@@ -769,23 +823,29 @@ async function flushCloudPending(force) {
     if (cloudState !== 'ok') { cloudOk(); render(); }
   } catch (e) {
     saveCloudPending(pend); // تبقى معلقة وتُعاد عند عودة الاتصال/الدخول
-    cloudState = isMissingTable(e) ? 'tables-missing' : 'error';
-    scheduleCloudRetry();
+    if (!isAbortErr(e)) {
+      cloudState = isMissingTable(e) ? 'tables-missing' : 'error';
+      scheduleCloudRetry();
+    }
   }
 }
 async function checkGoogleEnabled() {
   if (ui.googleEnabled !== null) return;
+  abortCtl(googleAbort); googleAbort = newAbort();
   try {
     const res = await fetch(window.MG_CONFIG.SUPABASE_URL + '/auth/v1/settings',
-      { headers: { apikey: window.MG_CONFIG.SUPABASE_ANON_KEY } });
+      { headers: { apikey: window.MG_CONFIG.SUPABASE_ANON_KEY },
+        signal: googleAbort && googleAbort.signal });
     const j = await res.json();
     ui.googleEnabled = !!(j && j.external && j.external.google);
-  } catch (e) { ui.googleEnabled = false; }
+  } catch (e) { if (isAbortErr(e)) return; ui.googleEnabled = false; }
+  finally { googleAbort = null; }
   if (ui.authOpen) renderSheet();
 }
 function initAuth() {
-  if (!ensureSb()) return;
-  sb.auth.onAuthStateChange((event, session) => {
+  if (authInitDone || !ensureSb()) return;
+  authInitDone = true;
+  const sub = sb.auth.onAuthStateChange((event, session) => {
     const user = session ? session.user : null;
     const changed = (user && user.id) !== (authUser && authUser.id);
     authUser = user;
@@ -795,23 +855,30 @@ function initAuth() {
     if (changed || event === 'SIGNED_IN') {
       ui.authOpen = false; renderSheet();
       notice('أهلًا ' + authDisplayName() + ' ☁️ جارٍ مزامنة جولاتك وحزمك');
-      setTimeout(() => syncCloud(), 0); // خارج رد النداء حتى لا يتعارض مع قفل الجلسة
+      clearTimerRef('cloudKick');
+      timers.cloudKick = setTimeout(() => { timers.cloudKick = null; syncCloud(); }, 0); // خارج رد النداء حتى لا يتعارض مع قفل الجلسة
     }
     render();
   });
+  authSub = (sub && sub.data && sub.data.subscription) || null;
   sb.auth.getSession().then(({ data }) => {
     if (data && data.session && !authUser) { authUser = data.session.user; syncCloud(); }
     render();
   }).catch(() => {});
-  window.addEventListener('online', () => { if (authUser) syncCloud(); });
-  setInterval(() => { if (!authUser) return; if (cloudState !== 'ok') syncCloud(); else flushCloudPending(); }, 60000);
+  if (!onlineHandler) {
+    onlineHandler = () => { if (authUser) syncCloud(); };
+    window.addEventListener('online', onlineHandler);
+  }
+  clearTimerRef('cloud');
+  timers.cloud = setInterval(() => { if (!authUser || document.visibilityState !== 'visible') return;
+    if (cloudState !== 'ok') syncCloud(); else flushCloudPending(); }, 60000);
 }
 function authBarHtml() {
   if (!authUser)
     return `<div class="auth-bar"><button class="btn ghost sm auth-login-btn" onclick="MG.openAuth()">☁️ تسجيل الدخول لحفظ جولاتك</button></div>`;
   const av = authAvatar();
   return `<div class="auth-bar"><span class="auth-chip">
-    ${av ? `<img class="auth-avatar" src="${esc(av)}" alt="">` : `<span class="auth-emoji">${esc(me.emoji)}</span>`}
+    ${av ? `<img class="auth-avatar" src="${esc(av)}" alt="" decoding="async" loading="lazy">` : `<span class="auth-emoji">${esc(me.emoji)}</span>`}
     <b>${esc(authDisplayName())}</b>
     <span class="muted small">${cloudStatusText()}</span>
     <button class="tool-btn" onclick="MG.syncNow()" title="مزامنة الآن">🔄</button>
@@ -1365,8 +1432,9 @@ function hostNext() {
   S.game = { id: g.id, mech: g.mech, title: g.title, round: g.round + 1, rounds: g.rounds };
   setupRound(); sndStart();
 }
-// مؤقت المضيف
-setInterval(() => {
+// مؤقت المضيف (مرجع واحد في السجل)
+clearTimerRef('host');
+timers.host = setInterval(() => {
   if (!isHost || !S) return;
   const now = Date.now();
   if (S.phase === 'game' && S.game && S.game.endsAt && now >= S.game.endsAt) {
@@ -1589,7 +1657,7 @@ function myPlayer() { return S ? playerById(me.id) : null; }
 function headerHtml() {
   if (!S) return '';
   if (isSpectator()) return `<div class="header tv display-header"><div class="header-in">
-    <span class="brand"><img class="app-icon sm" src="icons/icon-192.png" alt="" aria-hidden="true"> <span class="brand-text">ألعاب المجلس</span></span>
+    <span class="brand"><img class="app-icon sm" src="icons/icon-192.png" alt="" aria-hidden="true" decoding="async"> <span class="brand-text">ألعاب المجلس</span></span>
     <span class="header-primary">
       <span class="chip code-chip num" title="كود الغرفة">${esc(S.code)}</span>
       <span class="chip conn-chip"><span class="dot ${connShown ? '' : 'off'}"></span>${connShown ? 'متصل' : 'إعادة اتصال'}</span>
@@ -1599,7 +1667,7 @@ function headerHtml() {
     <button class="tool-btn fullscreen-btn" onclick="MG.fullscreen()">⛶ ملء الشاشة</button>
   </div></div>`;
   return `<div class="header ${ui.tv ? 'tv' : ''}"><div class="header-in">
-    <span class="brand"><img class="app-icon sm" src="icons/icon-192.png" alt="" aria-hidden="true"> <span class="brand-text">ألعاب المجلس</span></span>
+    <span class="brand"><img class="app-icon sm" src="icons/icon-192.png" alt="" aria-hidden="true" decoding="async"> <span class="brand-text">ألعاب المجلس</span></span>
     <span class="header-primary">
       <span class="chip code-chip num" title="كود الغرفة">${esc(S.code)}</span>
       <button class="icon-btn" onclick="MG.copyCode()" title="نسخ الكود" aria-label="نسخ كود الغرفة">📋</button>
@@ -1626,7 +1694,7 @@ function moreMenuHtml() {
     ${isHost && S.phase === 'board' ? item("MG.boardAct('end-board')", '🏁 إنهاء اللوحة') : ''}
     ${isHost && S.buzzer && S.buzzer.enabled ? item('MG.reopenBuzzer()', '🔁 إعادة فتح الجرس') : ''}
     ${authUser
-      ? `<div class="more-head">${authAvatar() ? `<img class="auth-avatar" src="${esc(authAvatar())}" alt="">` : esc(me.emoji)} ${esc(authDisplayName())}<div class="muted small">${cloudStatusText()}</div></div>`
+      ? `<div class="more-head">${authAvatar() ? `<img class="auth-avatar" src="${esc(authAvatar())}" alt="" decoding="async" loading="lazy">` : esc(me.emoji)} ${esc(authDisplayName())}<div class="muted small">${cloudStatusText()}</div></div>`
         + item('MG.syncNow()', '🔄 مزامنة حسابي الآن')
         + item('MG.signOut()', '☁️ تسجيل الخروج (يبقى لعبك كضيف)')
       : item('MG.openAuth()', '☁️ تسجيل الدخول لحفظ جولاتك')}
@@ -1638,7 +1706,9 @@ function timerHtml(endsAt, dur, paused, remain) {
   <div class="tbar"><div id="timer-bar" style="width:100%"></div></div>`;
 }
 let lastTickKey = '';
-setInterval(() => {
+clearTimerRef('timer');
+timers.timer = setInterval(() => {
+  if (document.visibilityState !== 'visible') return;
   const el = document.getElementById('timer-num'); if (!el) return;
   let remain;
   if (el.dataset.paused === '1') remain = Number(el.dataset.remain);
@@ -1668,6 +1738,13 @@ function whatsappSummary(title, lines) {
 }
 function setAppHtml(html) {
   const app = $('#app');
+  // حفظ تركيز الإدخال الجاري حتى لا يبدو التحديث تجمّدًا أثناء الكتابة
+  const ae = document.activeElement;
+  const focusState = (ae && app.contains(ae) && ae.id && /INPUT|TEXTAREA/.test(ae.tagName))
+    ? { id: ae.id, start: ae.selectionStart, end: ae.selectionEnd } : null;
+  // إعادة استخدام عقدة QR ولوحة الرسم: توليد QR ورسم كل الخطوط عند كل تحديث حالة ثقيل
+  const oldQr = document.getElementById('qr');
+  const oldCanvas = document.getElementById('draw-canvas');
   // إعادة استخدام عقد الصور المحمّلة نفسها بمفتاح ثابت (تصنيف/أيقونة) حتى لا تومض أو تُعاد عند الفلترة وتحديثات الحالة
   const keep = new Map();
   app.querySelectorAll('img[data-cat-id], img.app-icon').forEach(im => {
@@ -1675,15 +1752,78 @@ function setAppHtml(html) {
     if (im.complete && im.naturalWidth > 0 && !keep.has(k)) keep.set(k, im);
   });
   app.innerHTML = html;
+  const newQr = document.getElementById('qr');
+  if (oldQr && newQr && oldQr !== newQr && oldQr.dataset.qrKey) newQr.replaceWith(oldQr);
+  const newCanvas = document.getElementById('draw-canvas');
+  if (oldCanvas && newCanvas && oldCanvas !== newCanvas) newCanvas.replaceWith(oldCanvas);
+  if (focusState) {
+    const el = document.getElementById(focusState.id);
+    if (el && document.activeElement !== el) {
+      el.focus({ preventScroll: true });
+      try { el.setSelectionRange(focusState.start, focusState.end); } catch (e) {}
+    }
+  }
   if (keep.size) app.querySelectorAll('img[data-cat-id], img.app-icon').forEach(im => {
     const k = im.dataset.catId ? 'cat:' + im.dataset.catId : 'icon:' + im.getAttribute('src');
     const old = keep.get(k);
     if (old && old !== im && old.getAttribute('src') === im.getAttribute('src')) { im.replaceWith(old); keep.delete(k); }
   });
 }
-function render() {
+// ---------- ErrorBoundary: خطأ عرض واحد لا يسقط الواجهة ولا يفقد الغرفة/النقاط ----------
+let renderError = null, renderingNow = false, renderQueued = false, lastGlobalErrAt = 0;
+function renderErrorHtml() {
+  return `<div class="wrap"><div class="card center error-card" role="alert">
+    <div style="font-size:2.6rem">🛟</div>
+    <h2>صار خطأ بالعرض</h2>
+    <p class="muted">الغرفة ونقاطكم محفوظة — جرّب إعادة تحميل الواجهة، وإن تكرر ارجع للوبي.</p>
+    <div class="grid2" style="margin-top:16px">
+      <button class="btn big" onclick="MG.retryRender()">🔄 إعادة تحميل الواجهة</button>
+      <button class="btn ghost big" onclick="MG.errorBackLobby()">${isHost && S ? '🎲 الرجوع للوبي' : '🎲 محاولة الرجوع للعرض'}</button>
+    </div>
+    <button class="btn ghost" style="margin-top:12px" onclick="location.reload()">إعادة تحميل الصفحة كاملة</button>
+  </div></div>`;
+}
+function showRenderError(err, where) {
+  console.error('[majlis] خطأ عرض في', where, err);
+  renderError = { where, at: Date.now(), message: String((err && err.message) || err || '') };
   const app = $('#app');
-  if (ui.screen === 'home' || !S) { setAppHtml(homeHtml()); lastViewKey = 'home'; return; }
+  try { if (app) app.innerHTML = renderErrorHtml(); } catch (e) { console.error('[majlis] تعذر عرض بطاقة الحماية', e); }
+  const root = $('#sheet-root'); if (root) root.innerHTML = ''; // لا طبقة حاجزة للمس بعد الخطأ
+}
+function render() {
+  if (renderingNow) { renderQueued = true; return; } // دمج طلبات الرسم المتداخلة بدل تكديسها
+  renderingNow = true;
+  try { renderInner(); if (renderError && renderError.where === 'render') renderError = null; }
+  catch (e) { showRenderError(e, 'render'); }
+  finally {
+    renderingNow = false;
+    if (renderQueued) { renderQueued = false; render(); }
+  }
+}
+window.addEventListener('error', e => {
+  if (!e || isAbortErr(e.error) || /ResizeObserver loop/.test(e.message || '')) return;
+  console.error('[majlis] خطأ عام', e.error || e.message);
+  const app = $('#app');
+  if (!app || !app.children.length) { showRenderError(e.error || e.message, 'window'); return; }
+  const now = Date.now();
+  if (now - lastGlobalErrAt > 10000) { lastGlobalErrAt = now; notice('صار خطأ بسيط وتم تجاوزه — اللعب مستمر 🎲'); }
+});
+window.addEventListener('unhandledrejection', e => {
+  if (isAbortErr(e && e.reason)) { if (e.preventDefault) e.preventDefault(); return; }
+  console.error('[majlis] وعد مرفوض غير معالج', e && e.reason);
+  const app = $('#app');
+  if (!app || !app.children.length) showRenderError(e && e.reason, 'promise');
+});
+function renderInner() {
+  const app = $('#app');
+  const screenKey = (ui.screen === 'home' || !S) ? 'home' : (S.phase + '|' + (isSpectator() ? 'tv' : 'player'));
+  if (lastScreenKey && screenKey !== lastScreenKey) {
+    // تبديل شاشة رئيسي: ألغِ طلبات الشاشة السابقة القابلة للإلغاء (فحص Google/سحابة)
+    resetScreenAbort(); abortCtl(googleAbort); googleAbort = null;
+    if (cloudSyncing) abortCloud();
+  }
+  lastScreenKey = screenKey;
+  if (ui.screen === 'home' || !S) { setAppHtml(homeHtml()); lastViewKey = 'home'; syncWakeLock(); return; }
   let body = '';
   if (S.phase === 'lobby') body = lobbyHtml();
   else if (S.phase === 'game') body = gameHtml();
@@ -1706,7 +1846,7 @@ function render() {
 }
 function homeHtml() {
   if (isSpectator()) return `<div class="wrap tv display-stage display-home">
-    <div class="hero"><img class="app-icon lg" src="icons/icon-192.png" alt="أيقونة ألعاب المجلس الجماعية">
+    <div class="hero"><img class="app-icon lg" src="icons/icon-192.png" alt="أيقونة ألعاب المجلس الجماعية" decoding="async" fetchpriority="high">
       <h1>📺 شاشة التلفزيون</h1>
       <p class="muted">شاشة عرض فقط — ما تنحسب كلاعب ولا تحتاج اسمًا أو إيموجي</p></div>
     ${ui.joinError ? `<div class="card center" style="border-color:var(--red)">${esc(ui.joinError)}</div>` : ''}
@@ -1720,7 +1860,7 @@ function homeHtml() {
   const joinMode = ui.mode === 'join' || ui.code;
   return `<div class="wrap">
     ${authBarHtml()}
-    <div class="hero"><img class="app-icon lg" src="icons/icon-192.png" alt="أيقونة ألعاب المجلس الجماعية">
+    <div class="hero"><img class="app-icon lg" src="icons/icon-192.png" alt="أيقونة ألعاب المجلس الجماعية" decoding="async" fetchpriority="high">
       <h1>ألعاب المجلس الجماعية</h1>
       <p class="muted">١٢ لعبة عربية للعائلة والأصدقاء — غرفة بكود، واللعب كضيف بدون حساب</p></div>
     ${ui.waiting ? `<div class="card center"><div class="waiting"><span class="dot"></span> جارٍ الاتصال بالغرفة <span class="num">${esc(ui.code.toUpperCase())}</span>...</div></div>` : ''}
@@ -1846,6 +1986,15 @@ function customSheetHtml() {
    </div></div>`;
 }
 function renderSheet() {
+  try { renderSheetInner(); }
+  catch (e) {
+    console.error('[majlis] خطأ عرض في النافذة', e);
+    const root = $('#sheet-root'); if (root) root.innerHTML = ''; // إغلاق آمن: لا حاجز لمس متبقٍّ
+    ui.authOpen = false; ui.customOpen = false; ui.briefFor = null;
+    notice('صار خطأ بالنافذة وتم إغلاقها — اللعب مستمر 🎲');
+  }
+}
+function renderSheetInner() {
   const root = $('#sheet-root');
   if (ui.authOpen) { root.innerHTML = authSheetHtml(); return; }
   if (ui.customOpen) { root.innerHTML = customSheetHtml(); return; }
@@ -1895,7 +2044,7 @@ function gameHtml() {
     else if (g.mech === 'out' && g.sub === 'rescue')
       stage = `<div class="prompt">🛟 انكشف اللي برا السالفة ويحاول يخمّن الكلمة من جواله…</div>`;
     else if (g.mech === 'draw')
-      stage = `<div class="prompt">🎨 خمّنوا الرسمة!</div>${g.img ? `<img class="qimg" style="background:#fff" src="${g.img}" alt="الرسمة">` : '<div class="card center">الرسّام يرسم الحين…</div>'}
+      stage = `<div class="prompt">🎨 خمّنوا الرسمة!</div>${g.img ? `<img class="qimg" style="background:#fff" src="${g.img}" alt="الرسمة" decoding="async">` : '<div class="card center">الرسّام يرسم الحين…</div>'}
         ${(g.guesses || []).length ? `<div class="card"><h3>التخمينات</h3>${g.guesses.slice(-6).map(x => `<div>${x.emoji} <b>${esc(x.name)}:</b> ${esc(x.text)}</div>`).join('')}</div>` : ''}`;
     else if (g.mech === 'forbidden')
       stage = `<div class="prompt">🚫 خمّنوا الكلمة من التلميحات</div>
@@ -1904,7 +2053,7 @@ function gameHtml() {
     else if (g.mech === 'photo' && g.sub === 'vote')
       stage = `<div class="prompt">📸 صوّتوا لأفضل صورة من جوالاتكم ⭐</div>
         <div class="photos">${(g.photos || []).map(ph => { const p = playerById(ph.pid);
-          return `<div class="photo-card"><img src="${ph.img}" alt=""><div class="cap">${p ? p.emoji + ' ' + esc(p.name) : ''}</div></div>`; }).join('')}</div>`;
+          return `<div class="photo-card"><img src="${ph.img}" alt="" decoding="async" loading="lazy"><div class="cap">${p ? p.emoji + ' ' + esc(p.name) : ''}</div></div>`; }).join('')}</div>`;
     else if (g.mech === 'truthlie')
       stage = `<div class="prompt">🤥 أي عبارة هي الكذبة؟</div>${g.options.map(o => `<div class="card center" style="font-size:1.3rem;font-weight:700">${esc(o)}</div>`).join('')}`;
     else if (g.mech === 'who' || (g.mech === 'out' && g.sub === 'vote'))
@@ -1968,7 +2117,7 @@ function gameHtml() {
       <div class="photos">${(g.photos || []).map(ph => {
         const p = playerById(ph.pid);
         return `<button class="photo-card" ${mine || ph.pid === me.id ? 'disabled' : ''} onclick="MG.vote('${ph.pid}')">
-          <img src="${ph.img}" alt=""><div class="cap">${p ? p.emoji + ' ' + esc(p.name) : ''}</div></button>`; }).join('')}</div>
+          <img src="${ph.img}" alt="" decoding="async" loading="lazy"><div class="cap">${p ? p.emoji + ' ' + esc(p.name) : ''}</div></button>`; }).join('')}</div>
       ${mine ? '<p class="center">✅ وصل تصويتك</p>' : ''}${submittedNote(g)}`;
   } else if (g.mech === 'draw' || g.mech === 'forbidden') {
     const actor = playerById(g.actorId);
@@ -1985,7 +2134,7 @@ function gameHtml() {
              <button class="tool-btn" onclick="MG.drawClear()">🧹 مسح</button>
            </div>
            <canvas class="draw" id="draw-canvas" width="640" height="420"></canvas>`
-        : (g.img ? `<img class="qimg" style="background:#fff" src="${g.img}" alt="الرسمة">` : `<div class="card center">الرسّام يرسم الحين... 🎨</div>`);
+        : (g.img ? `<img class="qimg" style="background:#fff" src="${g.img}" alt="الرسمة" decoding="async">` : `<div class="card center">الرسّام يرسم الحين... 🎨</div>`);
     } else {
       if (iAmActor) {
         const w = priv.word || {};
@@ -2014,7 +2163,7 @@ function revealHtml(g) {
   return `<div class="prompt">النتيجة 🎉${r.mult === 2 ? ' <span class="badge amber">مضاعفة ×٢</span>' : ''}</div>
     ${g.revealNote ? `<p class="center" style="font-size:1.15rem">${esc(g.revealNote)}</p>` : ''}
     <div class="card">${r.rows.map(row => `<div class="result-row">
-      ${row.img ? `<img src="${row.img}" style="width:74px;height:56px;object-fit:cover;border-radius:8px" alt="">` : ''}
+      ${row.img ? `<img src="${row.img}" style="width:74px;height:56px;object-fit:cover;border-radius:8px" alt="" decoding="async" loading="lazy">` : ''}
       <div style="flex:1"><b>${esc(row.label)}</b>${row.detail ? `<div class="muted small">${esc(row.detail)}</div>` : ''}
       ${row.count != null ? `<div class="bar"><div style="width:${row.pct != null ? row.pct : Math.round(row.count / maxCount * 100)}%"></div></div>` : ''}</div>
       ${row.pct != null ? `<b class="num">${row.pct}٪</b>` : ''}
@@ -2199,21 +2348,40 @@ function boardQuestionHtml(b) {
 }
 function afterRender() {
   const qrEl = document.getElementById('qr');
-  if (qrEl && window.QRCode) { qrEl.innerHTML = ''; const sz = isSpectator() ? 340 : ui.tv ? 300 : 176; new QRCode(qrEl, { text: inviteLink(), width: sz, height: sz }); }
+  if (qrEl && window.QRCode) {
+    const sz = isSpectator() ? 340 : ui.tv ? 300 : 176;
+    const key = inviteLink() + '|' + sz;
+    if (qrEl.dataset.qrKey !== key) { // لا إعادة توليد QR عند كل تحديث حالة
+      qrEl.innerHTML = ''; new QRCode(qrEl, { text: inviteLink(), width: sz, height: sz });
+      qrEl.dataset.qrKey = key;
+    }
+  }
   initDrawCanvas();
 }
 function initDrawCanvas() {
   const cv = document.getElementById('draw-canvas');
   if (!cv) { drawCtx = null; return; }
   drawCtx = cv.getContext('2d');
+  if (cv._mgInit) {
+    // نفس العقدة المحفوظة: لا إعادة رسم كل الخطوط إلا عند تراجع/مسح فعلي
+    if (cv._mgStrokeCount !== drawState.strokes.length) {
+      drawCtx.fillStyle = '#fff'; drawCtx.fillRect(0, 0, cv.width, cv.height);
+      drawState.strokes.forEach(st => drawStroke(drawCtx, st));
+      cv._mgStrokeCount = drawState.strokes.length;
+    }
+    return;
+  }
+  cv._mgInit = true; cv._mgStrokeCount = drawState.strokes.length;
   drawCtx.fillStyle = '#fff'; drawCtx.fillRect(0, 0, cv.width, cv.height);
   drawState.strokes.forEach(st => drawStroke(drawCtx, st));
   let cur = null;
   const pos = e => { const r = cv.getBoundingClientRect();
     return { x: (e.clientX - r.left) / r.width * cv.width, y: (e.clientY - r.top) / r.height * cv.height }; };
   cv.onpointerdown = e => { cv.setPointerCapture(e.pointerId); cur = { color: drawState.color, size: drawState.size, pts: [pos(e)] }; drawState.drawing = true; };
-  cv.onpointermove = e => { if (!cur) return; cur.pts.push(pos(e)); drawStroke(drawCtx, cur, true); sendDrawImg(cv); };
-  cv.onpointerup = () => { if (cur) { drawState.strokes.push(cur); cur = null; } drawState.drawing = false; sendDrawImg(cv, true); };
+  cv.onpointermove = e => { if (!cur) return; const pts = cur.pts; const last = pts[pts.length - 1]; const p = pos(e);
+    if (last && Math.hypot(p.x - last.x, p.y - last.y) < 2) return; // تخفيف نقاط الرسم المتقاربة
+    pts.push(p); drawStroke(drawCtx, cur, true); sendDrawImg(cv); };
+  cv.onpointerup = () => { if (cur) { drawState.strokes.push(cur); cur = null; cv._mgStrokeCount = drawState.strokes.length; } drawState.drawing = false; sendDrawImg(cv, true); };
 }
 function drawStroke(ctx, st, onlyLast) {
   ctx.strokeStyle = st.color; ctx.lineWidth = st.size; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
@@ -2240,6 +2408,12 @@ window.MG = {
   create: createRoom, join: joinRoom, joinDisplay() { joinDisplay(); },
   leaveDisplay() { leaveRoom(); },
   fullscreen() { toggleFullscreen(); },
+  retryRender() { renderError = null; render(); renderSheet(); },
+  errorBackLobby() {
+    renderError = null; ui.moreOpen = false;
+    if (isHost && S) { try { goToLobby(); return; } catch (e) { console.error('[majlis] تعذر الرجوع للوبي', e); } }
+    render();
+  },
   openTv() { window.open(tvLink(), '_blank', 'noopener'); },
   copyTv() { copyText(tvLink(), 'تم نسخ رابط شاشة التلفزيون 📺'); },
   leave() { ui.moreOpen = false; leaveRoom(); },
@@ -2250,7 +2424,7 @@ window.MG = {
   toggleMore() { ui.moreOpen = !ui.moreOpen; render(); },
   closeMore() { ui.moreOpen = false; render(); },
   openAuth() { ui.moreOpen = false; ui.authOpen = true; ui.authMsg = ''; renderSheet(); render(); checkGoogleEnabled(); },
-  closeAuth() { ui.authOpen = false; renderSheet(); },
+  closeAuth() { ui.authOpen = false; abortCtl(googleAbort); googleAbort = null; renderSheet(); },
   authEmailInput(v) { ui.authEmail = v; },
   async sendMagicLink() {
     const email = (document.getElementById('auth-email') || {}).value || ui.authEmail;
@@ -2283,6 +2457,8 @@ window.MG = {
   },
   async signOut() {
     ui.moreOpen = false;
+    abortCloud(); clearTimeout(cloudFlushTimer); cloudFlushTimer = null;
+    clearTimeout(cloudRetryTimer); cloudRetryTimer = null; clearTimerRef('cloudKick');
     try { if (ensureSb()) await sb.auth.signOut(); } catch (e) {}
     authUser = null; authProfile = null; cloudState = 'guest';
     toast('سجلت خروجك — بياناتك المحلية باقية وتقدر تلعب كضيف 🎲');
@@ -2441,7 +2617,16 @@ window.__MG = { get S() { return S; }, get isHost() { return isHost; }, get role
   loadPlayedRounds, excludedQuestionIds, mergePlayedRounds, mergeCustomPacks, loadCloudPending,
   get authUser() { return authUser; }, get cloudState() { return cloudState; },
   get connected() { return connected; }, get connShown() { return connShown; },
-  get channelState() { return channel ? channel.state : null; }, cloudStatusText };
+  get channelState() { return channel ? channel.state : null; }, cloudStatusText,
+  render, renderSheet, syncWakeLock, cleanupRoomRuntime,
+  get renderError() { return renderError; },
+  get wakeLockHeld() { return !!wakeLock; },
+  get wakeLockPending() { return wakeLockPending; },
+  get timerCounts() { return { host: timers.host ? 1 : 0, timer: timers.timer ? 1 : 0,
+    cloud: timers.cloud ? 1 : 0, joinWait: timers.joinWait ? 1 : 0,
+    reconnect: reconnectTimer ? 1 : 0, connGrace: connGraceTimer ? 1 : 0,
+    cloudFlush: cloudFlushTimer ? 1 : 0, cloudRetry: cloudRetryTimer ? 1 : 0,
+    confetti: confettiRaf ? 1 : 0, channel: channel ? 1 : 0, authSub: authSub ? 1 : 0 }; } };
 initAuth();
 render();
 (function autoRejoin() {
