@@ -60,13 +60,30 @@ function syncKeyboardInset() {
   if (vv) kb = Math.max(0, Math.round(window.innerHeight - vv.height - vv.offsetTop));
   if (kb < 80) kb = 0; // أشرطة المتصفح العادية ليست كيبوردًا
   document.documentElement.style.setProperty('--kb', kb + 'px');
+  // الارتفاع المرئي الفعلي فوق الكيبورد: حاوية «خمّن الرسمة» تُضبط عليه
+  // فتصغر الرسمة قليلًا بدل أن تُرفع الصفحة أو تختفي خلف الكيبورد.
+  const vvh = vv ? Math.round(vv.height) : window.innerHeight;
+  document.documentElement.style.setProperty('--vvh', vvh + 'px');
+  document.documentElement.style.setProperty('--vvt', (vv ? Math.round(vv.offsetTop) : 0) + 'px');
   document.body.classList.toggle('kb-open', kb > 0);
+  fitDrawCanvas();
+}
+function fitDrawCanvas() {
+  const cv = document.getElementById('draw-canvas');
+  if (!cv || !cv.parentElement) return;
+  const wrap = cv.parentElement;
+  const availW = wrap.clientWidth, availH = wrap.clientHeight;
+  if (!availW || !availH) return; // تخطيط لم يُقَس بعد (jsdom/إخفاء): CSS يحفظ النسبة
+  const scale = Math.min(availW / cv.width, availH / cv.height);
+  cv.style.width = Math.max(1, Math.floor(cv.width * scale)) + 'px';
+  cv.style.height = Math.max(1, Math.floor(cv.height * scale)) + 'px';
 }
 if (window.visualViewport) {
   window.visualViewport.addEventListener('resize', syncKeyboardInset);
   window.visualViewport.addEventListener('scroll', syncKeyboardInset);
 }
 window.addEventListener('orientationchange', () => setTimeout(syncKeyboardInset, 250));
+syncKeyboardInset();
 function focusedAnswerField() {
   const ae = document.activeElement;
   return (ae && ANSWER_FIELDS.has(ae.id)) ? ae : null;
@@ -2007,7 +2024,7 @@ function renderInner() {
     if (cloudSyncing) abortCloud();
   }
   lastScreenKey = screenKey;
-  if (ui.screen === 'home' || !S) { setAppHtml(homeHtml()); lastViewKey = 'home'; syncWakeLock(); return; }
+  if (ui.screen === 'home' || !S) { document.body.classList.remove('draw-lock'); setAppHtml(homeHtml()); lastViewKey = 'home'; syncWakeLock(); return; }
   let body = '';
   if (S.phase === 'lobby') body = lobbyHtml();
   else if (S.phase === 'game') body = gameHtml();
@@ -2016,7 +2033,12 @@ function renderInner() {
   else if (S.phase === 'podium') body = podiumHtml(false);
   else if (S.phase === 'board-podium') body = podiumHtml(true);
   else if (S.phase === 'tournament-podium') body = tournamentPodiumHtml();
-  setAppHtml(headerHtml() + `<div class="wrap ${ui.tv ? 'tv stage' : 'remote'} ${isSpectator() ? 'display-stage' : ''} ${S.phase === 'lobby' ? 'lobby-wrap' : ''}">${body}</div>` + bottomBarHtml());
+  const drawPlay = S.phase === 'game' && S.game && S.game.mech === 'draw' && S.game.sub !== 'reveal' && !ui.tv && !isSpectator();
+  document.body.classList.toggle('draw-lock', !!drawPlay);
+  const wrapHtml = `<div class="wrap ${ui.tv ? 'tv stage' : 'remote'} ${isSpectator() ? 'display-stage' : ''} ${S.phase === 'lobby' ? 'lobby-wrap' : ''} ${drawPlay ? 'draw-wrap' : ''}">${body}</div>`;
+  setAppHtml(drawPlay
+    ? `<div class="draw-shell">${headerHtml()}${wrapHtml}</div>` + bottomBarHtml()
+    : headerHtml() + wrapHtml + bottomBarHtml());
   if (S.phase === 'podium') saveSessionHistory(false);
   if (S.phase === 'board-podium') saveSessionHistory(true);
   syncWakeLock();
@@ -2215,7 +2237,7 @@ function submittedNote(g) {
 }
 function gameHtml() {
   const g = S.game; if (!g) return '';
-  const head = `<div class="row" style="justify-content:space-between">
+  const head = `<div class="row game-head" style="justify-content:space-between">
     <h2>${esc(g.title)}</h2>
     <span class="row"><span class="chip">الجولة <span class="num">${g.round}</span> من <span class="num">${g.rounds}</span>${g.final ? ' <span class="badge amber">الأخيرة ×٢</span>' : ''}</span>
     ${FAST_MECHS.includes(g.mech) && g.sub !== 'reveal' ? buzzerToggleHtml() : ''}</span></div>`;
@@ -2307,19 +2329,20 @@ function gameHtml() {
   } else if (g.mech === 'draw' || g.mech === 'forbidden') {
     const actor = playerById(g.actorId);
     const iAmActor = g.actorId === me.id;
-    body = `<div class="prompt">${esc(g.prompt)}</div>
-      <p class="center muted">${g.mech === 'draw' ? 'الرسّام' : 'الشارح'}: ${actor ? actor.emoji + ' ' + esc(actor.name) : ''}</p>`;
-    if (g.mech === 'draw') {
+    const isDraw = g.mech === 'draw';
+    body = `<div class="${isDraw ? 'draw-info' : ''}"><div class="prompt ${isDraw ? 'draw-prompt' : ''}">${esc(g.prompt)}</div>
+      <p class="center muted ${isDraw ? 'draw-actor' : ''}">${isDraw ? 'الرسّام' : 'الشارح'}: ${actor ? actor.emoji + ' ' + esc(actor.name) : ''}</p></div>`;
+    if (isDraw) {
       body += iAmActor
-        ? `<div class="secret" style="padding:14px"><span class="muted">كلمتك:</span> <b style="font-size:1.6rem">${esc((priv.word || {}).word || '...')}</b></div>
+        ? `<div class="secret draw-secret"><span class="muted">كلمتك:</span> <b>${esc((priv.word || {}).word || '...')}</b></div>
            <div class="draw-tools">
-             ${['#111827','#E11D48','#2563EB','#059669'].map(c => `<button class="color-dot ${drawState.color === c ? 'sel' : ''}" style="background:${c}" onclick="MG.drawColor('${c}')"></button>`).join('')}
+             ${['#111827','#E11D48','#2563EB','#059669'].map(c => `<button class="color-dot ${drawState.color === c ? 'sel' : ''}" style="background:${c}" onclick="MG.drawColor('${c}')" aria-label="لون القلم"></button>`).join('')}
              <button class="tool-btn" onclick="MG.drawSize()">حجم القلم: <span class="num">${drawState.size}</span></button>
              <button class="tool-btn" onclick="MG.drawUndo()">↩️ تراجع</button>
              <button class="tool-btn" onclick="MG.drawClear()">🧹 مسح</button>
            </div>
-           <canvas class="draw" id="draw-canvas" width="640" height="420"></canvas>`
-        : (g.img ? `<img class="qimg" style="background:#fff" src="${g.img}" alt="الرسمة" decoding="async">` : `<div class="card center">الرسّام يرسم الحين... 🎨</div>`);
+           <div class="draw-canvas-wrap"><canvas class="draw" id="draw-canvas" width="640" height="420"></canvas></div>`
+        : `<div class="draw-canvas-wrap">${g.img ? `<img class="draw-img" src="${g.img}" alt="الرسمة" decoding="async">` : `<div class="card center draw-wait">الرسّام يرسم الحين... 🎨</div>`}</div>`;
     } else {
       if (iAmActor) {
         const w = priv.word || {};
@@ -2333,15 +2356,17 @@ function gameHtml() {
       }
       body += `<div class="card"><h3>التلميحات</h3>${(g.clues || []).length ? g.clues.map(c => `<div class="chip" style="margin:3px">${esc(c)}</div>`).join('') : '<span class="muted">لسا ما وصل تلميح</span>'}</div>`;
     }
-    if (!iAmActor) {
-      body += `<div class="row answer-row" style="margin-top:12px"><input class="field" id="guess-in" placeholder="اكتب تخمينك" style="flex:1"
+    const guessesHtml = (g.guesses || []).length ? `<div class="card ${isDraw ? 'draw-guesses' : ''}"><h3>التخمينات</h3>
+      ${g.guesses.slice(-8).map(x => `<div>${x.emoji} <b>${esc(x.name)}:</b> ${esc(x.text)}</div>`).join('')}</div>` : '';
+    const guessRow = !iAmActor ? `<div class="row answer-row ${isDraw ? 'draw-answer' : ''}"><input class="field" id="guess-in" placeholder="اكتب تخمينك" style="flex:1"
           enterkeyhint="send" autocomplete="off"
           value="${esc(ui.draft)}" oninput="MG.draft(this.value)" onkeydown="if(event.key==='Enter')MG.submitGuess()">
-        <button class="btn" onclick="MG.submitGuess()">تخمين</button></div>`;
-    }
-    if ((g.guesses || []).length) body += `<div class="card"><h3>التخمينات</h3>
-      ${g.guesses.slice(-8).map(x => `<div>${x.emoji} <b>${esc(x.name)}:</b> ${esc(x.text)}</div>`).join('')}</div>`;
+        <button class="btn" onclick="MG.submitGuess()">تخمين</button></div>` : '';
+    // في «خمّن الرسمة» التخمينات شريط مضغوط فوق حقل الإجابة الملتصق أسفل الشاشة
+    body += isDraw ? guessesHtml + guessRow : guessRow + guessesHtml;
   }
+  if (g.mech === 'draw')
+    return `<div class="draw-layout"><div class="draw-top">${head}${timer}${buzzerHtml()}</div><div class="draw-body">${body}</div></div>`;
   return head + timer + (FAST_MECHS.includes(g.mech) ? buzzerHtml() : '') + body;
 }
 function revealHtml(g) {
@@ -2545,6 +2570,7 @@ function afterRender() {
     }
   }
   initDrawCanvas();
+  fitDrawCanvas();
 }
 function initDrawCanvas() {
   const cv = document.getElementById('draw-canvas');
