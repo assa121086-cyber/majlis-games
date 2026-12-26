@@ -152,3 +152,5 @@ canvas.draw{width:100%;background:#fff;border-radius:1rem;touch-action:none;disp
  .header-in .spacer{display:none}
  .score-chip{margin-inline-start:auto}
 }
+.resume-card{border-color:var(--amber,#F5B544);background:linear-gradient(180deg,rgba(245,181,68,.10),transparent)}
+.games-btn{white-space:nowrap}

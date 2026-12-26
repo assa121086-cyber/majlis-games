@@ -65,7 +65,7 @@ function newHostSecrets() { return { answers: {}, votes: {}, secret: {}, used: {
 function freshState(code) {
   return { v: 0, code, hostId: me.id, phase: 'lobby',
     players: [{ id: me.id, name: me.name, emoji: me.emoji, score: 0, host: true, online: true }],
-    selected: 'majority', rounds: 3, generated: [], game: null, board: null, prevRanks: {} };
+    selected: 'majority', rounds: 3, generated: [], game: null, board: null, prevRanks: {}, activeRoundSnapshot: null };
 }
 function connect(code, asHost) {
   isHost = asHost;
@@ -132,7 +132,15 @@ function joinRoom() {
   setTimeout(() => { if (!S && ui.waiting) { ui.joinError = 'ما لقينا غرفة بهذا الكود — تأكد أن المضيف فاتح الغرفة ومتصل'; ui.waiting = false; render(); } }, 6000);
 }
 function saveIdentity() { localStorage.setItem('mg-name', me.name); localStorage.setItem('mg-emoji', me.emoji); }
-function leaveRoom() { location.href = location.pathname; }
+function hasActiveRound() {
+  return !!(S && (S.activeRoundSnapshot || ['game','board','board-setup'].includes(S.phase)));
+}
+function leaveRoom() {
+  if (hasActiveRound() && !confirm(isHost
+    ? 'فيه جولة نشطة — مغادرتك كمضيف توقف الغرفة على الجميع. متأكد أنك تبي تغادر؟'
+    : 'فيه جولة نشطة — متأكد أنك تبي تغادر الغرفة؟')) return;
+  location.href = location.pathname;
+}
 function inviteLink() { return location.origin + location.pathname + '?room=' + (S ? S.code : ''); }
 async function copyText(t, msg) {
   try { await navigator.clipboard.writeText(t); toast(msg || 'تم النسخ ✅'); }
@@ -165,6 +173,85 @@ function setPriv(pid, kind, data) {
 }
 function clearPrivAll() { H.secret.priv = {}; priv = {}; }
 
+// ---------- لقطة الجولة النشطة: العودة للوبي دون فقدان الجولة أو النقاط ----------
+const clone = o => o == null ? null : JSON.parse(JSON.stringify(o));
+function snapshotKey() { return 'mg-snapshot-' + (S ? S.code : ''); }
+function clearSnapshot() {
+  if (S) S.activeRoundSnapshot = null;
+  try { localStorage.removeItem(snapshotKey()); } catch (e) {}
+}
+function saveActiveSnapshot() {
+  if (!isHost || !S || !['game','board','board-setup'].includes(S.phase)) return null;
+  const now = Date.now();
+  const snap = { phase: S.phase, savedAt: now, game: clone(S.game), board: clone(S.board),
+    boardCfg: clone(ui.boardCfg), remainMs: null, boardRemainMs: null, boardWasPaused: false,
+    title: S.phase === 'game' && S.game ? S.game.title
+      : S.phase === 'board' ? 'لوحة الأسئلة' : 'إعداد سين جيم' };
+  if (snap.game) {
+    if (snap.game.endsAt) snap.remainMs = Math.max(0, snap.game.endsAt - now);
+    snap.game.endsAt = null; // المؤقت يتجمد أثناء اللوبي ويُستأنف من المتبقي
+  }
+  if (snap.board && snap.board.open) {
+    snap.boardWasPaused = !!snap.board.open.paused;
+    snap.boardRemainMs = snap.board.open.paused
+      ? Math.max(0, (snap.board.open.remain || 0) * 1000)
+      : Math.max(0, (snap.board.open.endsAt || now) - now);
+    snap.board.open.endsAt = null;
+  }
+  S.activeRoundSnapshot = snap;
+  // نسخة احتياطية محلية عند المضيف تشمل أسرار الجولة (لا تُبث)
+  try { localStorage.setItem(snapshotKey(), JSON.stringify({ code: S.code, snap, H })); } catch (e) {}
+  return snap;
+}
+function goToLobby() {
+  if (!isHost || !S) return;
+  if (['game','board','board-setup'].includes(S.phase)) saveActiveSnapshot();
+  if (S.phase === 'podium' || S.phase === 'board-podium') clearSnapshot();
+  S.phase = 'lobby'; S.game = null; S.board = null;
+  ui.briefFor = null; renderSheet();
+  pushState();
+}
+function resumeRound() {
+  if (!isHost || !S || !S.activeRoundSnapshot) return;
+  const snap = S.activeRoundSnapshot;
+  // استرجاع أسرار المضيف من النسخة المحلية إن فُقدت من الذاكرة
+  if ((!H || (!H.secret && !H.boardCells)) ) {
+    try {
+      const bak = JSON.parse(localStorage.getItem(snapshotKey()) || 'null');
+      if (bak && bak.code === S.code && bak.H) H = bak.H;
+    } catch (e) {}
+  }
+  S.phase = snap.phase;
+  S.game = clone(snap.game); S.board = clone(snap.board);
+  if (snap.boardCfg) ui.boardCfg = clone(snap.boardCfg);
+  if (S.game && snap.remainMs != null && S.game.sub !== 'reveal')
+    S.game.endsAt = Date.now() + snap.remainMs;
+  if (S.board && S.board.open) {
+    if (snap.boardWasPaused) {
+      S.board.open.paused = true;
+      S.board.open.remain = Math.ceil((snap.boardRemainMs || 0) / 1000);
+      S.board.open.endsAt = null;
+    } else {
+      S.board.open.paused = false;
+      S.board.open.endsAt = Date.now() + (snap.boardRemainMs || 0);
+    }
+  }
+  S.activeRoundSnapshot = null;
+  try { localStorage.removeItem(snapshotKey()); } catch (e) {}
+  // إعادة إرسال البطاقات/الكلمات السرية لأصحابها
+  if (H && H.secret && H.secret.priv)
+    Object.entries(H.secret.priv).forEach(([pid, kinds]) =>
+      Object.entries(kinds).forEach(([k, v]) => sendPriv(pid, k, v)));
+  pushState();
+  toast('استؤنفت الجولة من حيث وقفت ▶️');
+}
+function discardSnapshot() {
+  if (!isHost || !S || !S.activeRoundSnapshot) return;
+  if (!confirm('بدء جولة جديدة يمسح الجولة المحفوظة فقط، ونقاط اللاعبين تبقى كما هي. متأكد؟')) return;
+  clearSnapshot(); S.game = null; S.board = null; S.phase = 'lobby';
+  pushState(); toast('مُسحت الجولة المحفوظة — اختر لعبة جديدة 🎲');
+}
+
 // ---------- محرك الألعاب ----------
 function gameDef(id) { return D.GAMES.find(g => g.id === id) || S.generated.find(g => g.id === id); }
 function mechOf(g) { return g.mech || g.id; }
@@ -181,6 +268,7 @@ function startGame(gameId) {
   if (gameId === 'board') return openBoardSetup();
   const need = g.min || 1;
   if (activePlayers().length < need) return toast(`هذه اللعبة تحتاج ${need} لاعبين على الأقل`);
+  clearSnapshot();
   S.phase = 'game';
   S.game = { id: gameId, mech: mechOf(g), title: g.title, round: 1, rounds: S.rounds };
   setupRound();
@@ -391,7 +479,7 @@ function outFinal() {
 }
 function hostNext() {
   const g = S.game;
-  if (g.round >= g.rounds) { S.phase = 'podium'; S.game = null; confetti(); sndWin(); pushState(); return; }
+  if (g.round >= g.rounds) { clearSnapshot(); S.phase = 'podium'; S.game = null; confetti(); sndWin(); pushState(); return; }
   S.game = { id: g.id, mech: g.mech, title: g.title, round: g.round + 1, rounds: g.rounds };
   setupRound(); sndStart();
 }
@@ -420,6 +508,7 @@ setInterval(() => {
 
 // ---------- سين جيم ----------
 function openBoardSetup() {
+  clearSnapshot();
   S.phase = 'board-setup'; S.board = null;
   if (!ui.boardCfg) ui.boardCfg = { teamCount: 2, names: [...TEAM_SUGGEST], cats: ['roshn-league','history','geography','flags','general-culture','dishes'],
     values: [100, 300, 500], timer: 45 };
@@ -521,6 +610,7 @@ function boardAction(type, from, data) {
   if (type === 'end-board') return endBoard();
 }
 function endBoard() {
+  clearSnapshot();
   S.phase = 'board-podium';
   confetti(); sndWin(); pushState();
 }
@@ -557,9 +647,10 @@ function headerHtml() {
     <span class="chip"><span class="dot ${connected ? '' : 'off'}"></span>${connected ? 'متصل' : 'إعادة اتصال'}</span>
     <span class="spacer"></span>
     ${p ? `<span class="chip score-chip">⭐ <span class="num">${p.score}</span></span>` : ''}
+    ${isHost && S.phase !== 'lobby' ? `<button class="tool-btn games-btn" onclick="MG.goToLobby()" title="العودة لاختيار الألعاب دون فقدان الجولة">🎲 الألعاب</button>` : ''}
     <button class="icon-btn" onclick="MG.toggleMute()" title="الصوت">${ui.muted ? '🔇' : '🔊'}</button>
     <button class="icon-btn" onclick="MG.toggleTv()" title="شاشة المجلس">📺</button>
-    <button class="icon-btn" onclick="MG.leave()" title="خروج">🚪</button>
+    <button class="icon-btn" onclick="MG.leave()" title="مغادرة الغرفة">🚪</button>
   </div></div>`;
 }
 function timerHtml(endsAt, dur, paused, remain) {
@@ -653,6 +744,16 @@ function lobbyHtml() {
   </div>`).join('')}</div>
   ${isHost ? `<div class="row" style="margin-top:10px">
     <button class="tool-btn" onclick="MG.resetScores()">🔄 إعادة ضبط النقاط</button></div>` : ''}
+  ${S.activeRoundSnapshot ? `<div class="card resume-card">
+    <div class="row" style="justify-content:space-between;align-items:center">
+      <div><b style="font-size:1.15rem">⏸️ فيه جولة غير مكتملة: ${esc(S.activeRoundSnapshot.title || '')}</b>
+      <div class="muted small">النقاط والدور واللوحة والمؤقت محفوظة كما هي</div></div>
+    </div>
+    ${isHost ? `<div class="grid2" style="margin-top:12px">
+      <button class="btn big" onclick="MG.resumeRound()">▶️ استئناف الجولة الحالية</button>
+      <button class="btn ghost big" onclick="MG.discardSnapshot()">بدء جولة جديدة</button>
+    </div>` : '<p class="muted center" style="margin:10px 0 0">المضيف يقدر يستأنف الجولة من هنا — خلكم جاهزين 🎉</p>'}
+  </div>` : ''}
   <h2 style="margin-top:24px">اختر لعبة</h2>
   <div class="filters">${filters.map(([k, t]) => `<button class="filter-btn ${ui.filter === k ? 'sel' : ''}" onclick="MG.setFilter('${k}')">${t}</button>`).join('')}
     ${isHost ? `<button class="filter-btn" style="border-color:var(--violet)" onclick="MG.generate()">✨ لعبة جديدة تلقائيًا</button>` : ''}</div>
@@ -696,7 +797,7 @@ function renderSheet() {
       <button class="btn sm ghost" onclick="MG.saveGen()">💾 حفظ في قائمة الغرفة</button></div>` : ''}
     <div class="grid2" style="margin-top:18px">
       <button class="btn big" ${enough ? '' : 'disabled'} onclick="MG.startFromBrief()">▶️ ابدأ اللعبة</button>
-      <button class="btn ghost big" onclick="MG.closeBrief()">تغيير اللعبة</button>
+      <button class="btn ghost big" onclick="MG.closeBrief()">🎲 تغيير اللعبة</button>
     </div>
     ${enough ? '' : `<p class="muted center small">تحتاج ${g.min} لاعبين على الأقل — الجاهزون الآن ${ready}</p>`}
     <label class="checkline"><input type="checkbox" ${ui.hideBrief ? 'checked' : ''} onchange="MG.toggleHideBrief(this.checked)">
@@ -1025,7 +1126,15 @@ window.MG = {
   startSelected() { startGame(S.selected); },
   setRounds(n) { S.rounds = n; pushState(); },
   kick(pid) { S.players = S.players.filter(p => p.id !== pid); pushState(); },
-  resetScores() { S.players.forEach(p => p.score = 0); S.prevRanks = {}; pushState(); toast('تمت إعادة ضبط النقاط'); },
+  resetScores() {
+    if (!isHost) return;
+    if (!confirm('إعادة ضبط نقاط كل اللاعبين والفرق إلى صفر؟ هذا لا يمكن التراجع عنه.')) return;
+    S.players.forEach(p => p.score = 0); S.prevRanks = {};
+    if (S.activeRoundSnapshot && S.activeRoundSnapshot.board)
+      S.activeRoundSnapshot.board.teams.forEach(t => t.score = 0);
+    if (S.board) S.board.teams.forEach(t => t.score = 0);
+    pushState(); toast('تمت إعادة ضبط النقاط');
+  },
   generate() { if (isHost) generateGame(); },
   regen() { if (isHost) generateGame(); },
   saveGen() { const g = S.generated.find(x => x.id === ui.briefFor); if (g) { g.saved = true; pushState(); renderSheet(); toast('حُفظت في قائمة الغرفة 💾'); } },
@@ -1062,7 +1171,10 @@ window.MG = {
   drawUndo() { drawState.strokes.pop(); render(); const cv = document.getElementById('draw-canvas'); if (cv) sendDrawImg(cv, true); },
   drawClear() { drawState.strokes = []; render(); const cv = document.getElementById('draw-canvas'); if (cv) sendDrawImg(cv, true); },
   next() { if (isHost) hostNext(); },
-  backToLobby() { if (!isHost) return; S.phase = 'lobby'; S.game = null; S.board = null; pushState(); },
+  backToLobby() { goToLobby(); },
+  goToLobby() { goToLobby(); },
+  resumeRound() { resumeRound(); },
+  discardSnapshot() { discardSnapshot(); },
   copySummary(title, lines) { copyText(whatsappSummary(title, lines), 'تم نسخ ملخص الواتساب ✅'); },
   // سين جيم
   boardTeamCount(n) { ui.boardCfg.teamCount = n; render(); },
