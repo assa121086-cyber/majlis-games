@@ -11,7 +11,7 @@ const shuffle = a => { a = [...a]; for (let i = a.length - 1; i > 0; i--) { cons
 const norm = s => String(s || '').trim().toLowerCase()
   .replace(/[\u064B-\u0652\u0670]/g, '').replace(/[إأآ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي')
   .replace(/[^\u0600-\u06FFa-z0-9 ]/g, '').replace(/\s+/g, ' ').trim();
-const EMOJIS = ['🦁','🦊','🐼','🦉','🐸','🦄','🐙','🦋','🌟','🔥','⚽','🎮','🍉','🚀','🎨','👑'];
+const EMOJIS = ['🦁','🦊','🐼','🦉','🐸','🦄','🐙','🦋','🌟','🔥','⚽','🎮','🍉','🚀','🎨','🦜','🐬','🍓','🏀','👑'];
 const TEAM_SUGGEST = ['الصقور','التمور','الذيب','الأسود','النجوم','الفرسان'];
 const TEAM_EMOJI = ['🦅','🌴','🐺','🦁','⭐','🐎'];
 
@@ -551,12 +551,12 @@ function headerHtml() {
   if (!S) return '';
   const p = myPlayer();
   return `<div class="header ${ui.tv ? 'tv' : ''}"><div class="header-in">
-    <span class="brand">🎲 ألعاب المجلس</span>
+    <span class="brand">🎲 <span class="brand-text">ألعاب المجلس</span></span>
     <span class="chip code-chip num">${esc(S.code)}</span>
     <button class="icon-btn" onclick="MG.copyCode()" title="نسخ الكود">📋</button>
     <span class="chip"><span class="dot ${connected ? '' : 'off'}"></span>${connected ? 'متصل' : 'إعادة اتصال'}</span>
     <span class="spacer"></span>
-    ${p ? `<span class="chip">⭐ <span class="num">${p.score}</span></span>` : ''}
+    ${p ? `<span class="chip score-chip">⭐ <span class="num">${p.score}</span></span>` : ''}
     <button class="icon-btn" onclick="MG.toggleMute()" title="الصوت">${ui.muted ? '🔇' : '🔊'}</button>
     <button class="icon-btn" onclick="MG.toggleTv()" title="شاشة المجلس">📺</button>
     <button class="icon-btn" onclick="MG.leave()" title="خروج">🚪</button>
@@ -672,7 +672,7 @@ function bottomBarHtml() {
   return `<div class="bottom-bar"><div class="bottom-bar-in">
     <button class="btn big" ${enough ? '' : 'disabled'} onclick="MG.startSelected()">
       ▶️ ابدأ «${esc(g ? g.title : '')}» — <span class="num">${ready}</span> جاهز</button>
-  </div>${enough ? '' : `<div class="center small muted" style="margin-top:6px">تحتاج هذه اللعبة ${g ? g.min : ''} لاعبين على الأقل</div>`}</div>`;
+  </div>${enough ? '' : `<div class="center small muted bottom-note">تحتاج هذه اللعبة ${g ? g.min : ''} لاعبين على الأقل</div>`}</div>`;
 }
 function renderSheet() {
   const root = $('#sheet-root');
