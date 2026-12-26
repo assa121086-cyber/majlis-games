@@ -35,7 +35,7 @@ let ui = { screen: 'home', mode: 'create', code: new URLSearchParams(location.se
   briefFor: null, hideBrief: false, catFilter: 'all', catSearch: '', boardCfg: null, joinError: '', waiting: false,
   familyMode: localStorage.getItem('mg-family') === '1', showHistory: false, showPlayed: false, customOpen: false, lastFxId: 0,
   moreOpen: false, season: 'all', tourneyGames: 3, cardTarget: '',
-  authOpen: false, authEmail: '', authMsg: '', googleMsg: '', authBusy: false, authSent: false };
+  authOpen: false, authTab: 'login', authEmail: '', authPassword: '', authName: '', authShowPass: false, authMsg: '', authBusy: false };
 let clockOffset = 0; // فرق ساعة المضيف عن هذا الجهاز لحساب المؤقت من endsAt
 let curCode = '', intentionalLeave = false, reconnectTimer = null, reconnectDelay = 800, lastBackupAt = 0, connGen = 0;
 let drawCtx = null, drawState = { color: '#111827', size: 5, strokes: [], drawing: false, lastSent: 0 };
@@ -621,10 +621,9 @@ function ensureSb() {
       { auth: { flowType: 'pkce', detectSessionInUrl: false, persistSession: true, autoRefreshToken: true } });
   return sb;
 }
-const authRedirect = () => window.location.origin;
 function authDisplayName() {
   return (authProfile && authProfile.nickname) || me.name ||
-    (authUser && authUser.user_metadata && (authUser.user_metadata.full_name || authUser.user_metadata.name)) ||
+    (authUser && authUser.user_metadata && (authUser.user_metadata.display_name || authUser.user_metadata.full_name || authUser.user_metadata.name)) ||
     (authUser && authUser.email ? authUser.email.split('@')[0] : 'لاعب المجلس');
 }
 function authAvatar() {
@@ -870,19 +869,36 @@ async function flushCloudPending(force) {
     }
   }
 }
-// معالج رجوع OAuth/رابط البريد: /auth/callback?code=... (PKCE) أو جلسة بالهاش.
-// يُستبدل الكود بالجلسة مرة واحدة، يُنظّف العنوان للرئيسية، وتظهر بطاقة الحساب
-// وتندمج البيانات المحلية مع السحابة. أي فشل/رفض: رسالة هادئة أسفل زر Google
-// داخل النافذة دون إغلاقها أو حجب «العب كضيف»، ولا توست بمنتصف الشاشة.
+// معالج رجوع تأكيد البريد: /auth/callback?code=... (PKCE) أو جلسة بالهاش،
+// وكود رابط البريد الراجع للرئيسية يُعالج بنفس الطريق.
+// يُستبدل الكود بالجلسة مرة واحدة، يُنظّف العنوان، وتظهر بطاقة الحساب
+// وتندمج البيانات المحلية مع السحابة. أي فشل: رسالة هادئة داخل نافذة
+// الدخول دون حجب «العب كضيف»، ولا توست بمنتصف الشاشة.
 let authCallbackDone = false;
-// رسالة عربية هادئة حسب خطأ Google/Supabase، تظهر أسفل الزر داخل النافذة فقط.
-function googleErrorMsg(e) {
+// رسالة عربية هادئة عند فشل رجوع رابط البريد، داخل النافذة فقط.
+function authErrorMsg(e) {
   const raw = String((e && (e.code || e.error_code || e.message || e.error_description || e.error)) || e || '').toLowerCase();
-  if (/not enabled|provider.*disabled|validation_failed|unsupported provider|oauth.*not/.test(raw))
-    return 'دخول Google لم يُفعّل بعد في لوحة Supabase — جرّب الدخول بالبريد أو العب كضيف 🎲';
-  if (/access_denied|user cancelled|canceled|cancelled/.test(raw))
-    return 'ألغيت الدخول بـ Google — تقدر تجرب مرة ثانية، أو تدخل بالبريد، أو تلعب كضيف 🎲';
-  return 'ما اكتمل الدخول بـ Google — جرّب مرة ثانية، أو استخدم بريدك، أو العب كضيف 🎲';
+  if (/expired|invalid.*(code|token|otp)|otp_expired/.test(raw))
+    return 'انتهت صلاحية رابط الدخول — اطلب رابطًا جديدًا ببريدك، أو العب كضيف 🎲';
+  return 'ما اكتمل الدخول بالبريد — اطلب رابطًا جديدًا، أو العب كضيف 🎲';
+}
+// أخطاء البريد وكلمة المرور بالعربي داخل النافذة فقط.
+function authPasswordErrorMsg(e, signup) {
+  const raw = String((e && (e.code || e.error_code || e.message || e.error_description || e.error)) || e || '').toLowerCase();
+  if (/already registered|already exists|user_already_exists|email_exists/.test(raw))
+    return 'هذا البريد مسجل مسبقًا — سجل دخولك بكلمة المرور';
+  if (/password.*(at least|too short|weak|6)|weak_password/.test(raw))
+    return 'كلمة المرور لازم تكون ٦ أحرف على الأقل';
+  if (/invalid.*email|email.*invalid|validation_failed/.test(raw))
+    return 'اكتب بريدًا إلكترونيًا صحيحًا ✉️';
+  if (/email not confirmed|not confirmed/.test(raw))
+    return 'أكّد بريدك أولًا من الرابط اللي وصلك، ثم سجل دخولك';
+  if (/invalid login credentials|invalid_credentials/.test(raw))
+    return 'البريد أو كلمة المرور غير صحيحة — تأكد وحاول مرة ثانية';
+  if (/rate limit|too many/.test(raw))
+    return 'محاولات كثيرة بسرعة — انتظر شوي وحاول مرة ثانية';
+  return signup ? 'ما قدرنا ننشئ الحساب الآن — تأكد من بياناتك وحاول مرة ثانية، أو العب كضيف 🎲'
+    : 'ما قدرنا نسجل دخولك الآن — تأكد من بياناتك وحاول مرة ثانية، أو العب كضيف 🎲';
 }
 // next آمن: مسار داخلي فقط (لا روابط خارجية ولا // ولا حلقة callback).
 function safeNextPath(v) {
@@ -911,7 +927,7 @@ async function handleAuthCallback() {
   const fail = (e) => {
     cleanUrl();
     ui.authOpen = true; ui.authBusy = false;
-    ui.googleMsg = googleErrorMsg(e || err);
+    ui.authMsg = authErrorMsg(e || err);
     renderSheet(); render();
   };
   if (err && !code && !accessToken) { fail(); return true; }
@@ -936,7 +952,7 @@ async function handleAuthCallback() {
     if (session && session.user) {
       const changed = session.user.id !== (authUser && authUser.id);
       authUser = session.user;
-      ui.authOpen = false; ui.googleMsg = ''; renderSheet();
+      ui.authOpen = false; ui.authMsg = ''; renderSheet();
       if (changed) notice('أهلًا ' + authDisplayName() + ' ☁️ جارٍ مزامنة جولاتك وحزمك');
       render(); syncCloud(); // إنشاء/تحديث profiles ودمج السجل والحزم تلقائيًا
     }
@@ -990,27 +1006,34 @@ function authBarHtml() {
   </span></div>`;
 }
 function authSheetHtml() {
+  const signup = ui.authTab === 'signup';
   return `<div class="sheet-back" onclick="if(event.target===this)MG.closeAuth()">
    <div class="sheet auth-sheet">
     <div class="center"><div style="font-size:2.6rem">☁️</div>
     <h2>تسجيل الدخول لحفظ جولاتك</h2>
     <p class="muted">اختياري تمامًا — اللعب كضيف متاح دائمًا. بحسابك تُحفظ جولاتك وحزم أسئلتك واسمك، فلا تتكرر الأسئلة عليك من أي جهاز.</p></div>
+    <div class="auth-tabs" role="tablist">
+      <button class="auth-tab ${signup ? '' : 'on'}" role="tab" aria-selected="${!signup}" onclick="MG.setAuthTab('login')">تسجيل الدخول</button>
+      <button class="auth-tab ${signup ? 'on' : ''}" role="tab" aria-selected="${signup}" onclick="MG.setAuthTab('signup')">إنشاء حساب جديد</button>
+    </div>
+    ${signup ? `<label class="lbl">الاسم المستعار (اختياري)</label>
+    <input class="field" id="auth-name" type="text" autocomplete="nickname" placeholder="مثال: أبو فهد"
+      value="${esc(ui.authName)}" oninput="MG.authNameInput(this.value)">` : ''}
     <label class="lbl">بريدك الإلكتروني</label>
     <input class="field" id="auth-email" type="email" dir="ltr" autocomplete="email" placeholder="name@example.com"
       value="${esc(ui.authEmail)}" oninput="MG.authEmailInput(this.value)">
-    <button class="btn big" style="margin-top:14px" ${ui.authBusy ? 'disabled' : ''} onclick="MG.sendMagicLink()">
-      ${ui.authBusy ? 'جارٍ الإرسال...' : '✉️ أرسل رابط / كود الدخول'}</button>
-    ${ui.authSent ? `<label class="lbl">وصلك كود من ٦ أرقام؟ اكتبه هنا (أو اضغط الرابط بالبريد)</label>
-    <div class="row" style="gap:8px">
-      <input class="field num" id="auth-code" inputmode="numeric" maxlength="8" dir="ltr" placeholder="123456" style="text-align:center;letter-spacing:4px">
-      <button class="btn blue" ${ui.authBusy ? 'disabled' : ''} onclick="MG.verifyAuthCode()">دخول</button>
-    </div>` : ''}
-    <div class="auth-or"><span>أو</span></div>
-    <button class="btn big google-btn" ${ui.authBusy ? 'disabled' : ''} onclick="MG.googleLogin()">
-      <svg class="google-g" viewBox="0 0 48 48" aria-hidden="true" focusable="false"><path fill="#FFC107" d="M43.6 20.1H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.2 8 3l5.7-5.7C34.3 6.1 29.3 4 24 4 13 4 4 13 4 24s9 20 20 20 20-9 20-20c0-1.3-.1-2.6-.4-3.9z"/><path fill="#FF3D00" d="m6.3 14.7 6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.8 1.2 8 3l5.7-5.7C34.3 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-8l-6.5 5C9.5 39.6 16.2 44 24 44z"/><path fill="#1976D2" d="M43.6 20.1H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C36.9 39.2 44 34 44 24c0-1.3-.1-2.6-.4-3.9z"/></svg>
-      <span>المتابعة باستخدام Google</span></button>
-    ${ui.googleMsg ? `<p class="google-msg" role="status">${esc(ui.googleMsg)}</p>` : ''}
-    ${ui.authMsg ? `<p class="center" style="margin-top:14px">${esc(ui.authMsg)}</p>` : ''}
+    <label class="lbl">كلمة المرور</label>
+    <div class="auth-pass-wrap">
+      <input class="field" id="auth-password" type="${ui.authShowPass ? 'text' : 'password'}" dir="ltr"
+        autocomplete="${signup ? 'new-password' : 'current-password'}" placeholder="••••••••"
+        value="${esc(ui.authPassword)}" oninput="MG.authPassInput(this.value)"
+        onkeydown="if(event.key==='Enter')MG.submitAuth()">
+      <button type="button" class="auth-eye" onclick="MG.toggleAuthPass()"
+        aria-label="${ui.authShowPass ? 'إخفاء كلمة المرور' : 'إظهار كلمة المرور'}" title="${ui.authShowPass ? 'إخفاء كلمة المرور' : 'إظهار كلمة المرور'}">${ui.authShowPass ? '🙈' : '👁️'}</button>
+    </div>
+    <button class="btn big" style="margin-top:14px" ${ui.authBusy ? 'disabled' : ''} onclick="MG.submitAuth()">
+      ${ui.authBusy ? 'جارٍ التحقق...' : signup ? 'إنشاء الحساب' : 'تسجيل الدخول'}</button>
+    ${ui.authMsg ? `<p class="center auth-msg" role="status">${esc(ui.authMsg)}</p>` : ''}
     <button class="btn ghost big" style="margin-top:14px" onclick="MG.closeAuth()">العب كضيف 🎲</button>
    </div></div>`;
 }
@@ -2526,47 +2549,64 @@ window.MG = {
   toggleTv() { if (isSpectator()) return; ui.tv = !ui.tv; ui.moreOpen = false; render(); },
   toggleMore() { ui.moreOpen = !ui.moreOpen; render(); },
   closeMore() { ui.moreOpen = false; render(); },
-  openAuth() { ui.moreOpen = false; ui.authOpen = true; ui.authMsg = ''; ui.googleMsg = ''; renderSheet(); render(); },
-  closeAuth() { ui.authOpen = false; ui.googleMsg = ''; renderSheet(); },
+  openAuth() { ui.moreOpen = false; ui.authOpen = true; ui.authMsg = ''; renderSheet(); render(); },
+  closeAuth() { ui.authOpen = false; ui.authPassword = ''; ui.authShowPass = false; renderSheet(); },
+  setAuthTab(t) { ui.authTab = t === 'signup' ? 'signup' : 'login'; ui.authMsg = ''; renderSheet(); },
   authEmailInput(v) { ui.authEmail = v; },
-  async sendMagicLink() {
-    const email = (document.getElementById('auth-email') || {}).value || ui.authEmail;
-    ui.authEmail = String(email || '').trim();
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(ui.authEmail)) { ui.authMsg = 'اكتب بريدًا إلكترونيًا صحيحًا ✉️'; renderSheet(); return; }
-    if (!ensureSb()) { ui.authMsg = 'تعذر الاتصال بخدمة الدخول — العب كضيف وجرّب لاحقًا'; renderSheet(); return; }
+  authNameInput(v) { ui.authName = v; },
+  authPassInput(v) { ui.authPassword = v; },
+  toggleAuthPass() {
+    const el = document.getElementById('auth-password');
+    if (el) ui.authPassword = el.value;
+    ui.authShowPass = !ui.authShowPass; renderSheet();
+    const el2 = document.getElementById('auth-password'); if (el2) el2.focus();
+  },
+  async submitAuth() {
+    const emailEl = document.getElementById('auth-email');
+    const passEl = document.getElementById('auth-password');
+    const nameEl = document.getElementById('auth-name');
+    if (emailEl) ui.authEmail = emailEl.value;
+    if (passEl) ui.authPassword = passEl.value;
+    if (nameEl) ui.authName = nameEl.value;
+    ui.authEmail = String(ui.authEmail || '').trim();
+    const signup = ui.authTab === 'signup';
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(ui.authEmail)) {
+      ui.authMsg = 'اكتب بريدًا إلكترونيًا صحيحًا ✉️'; renderSheet(); return;
+    }
+    if (!ui.authPassword || ui.authPassword.length < 6) {
+      ui.authMsg = 'كلمة المرور لازم تكون ٦ أحرف على الأقل'; renderSheet(); return;
+    }
+    if (!ensureSb()) { ui.authMsg = 'تعذر الاتصال بخدمة الدخول — العب كضيف وجرّب لاحقًا 🎲'; renderSheet(); return; }
     ui.authBusy = true; ui.authMsg = ''; renderSheet();
-    const { error } = await sb.auth.signInWithOtp({ email: ui.authEmail,
-      options: { emailRedirectTo: authRedirect(), shouldCreateUser: true } });
-    ui.authBusy = false;
-    if (error) ui.authMsg = 'ما قدرنا نرسل الرابط الآن — تأكد من البريد وجرّب بعد شوي، أو العب كضيف 🎲';
-    else { ui.authSent = true; ui.authMsg = 'أرسلنا رابط الدخول لبريدك ✉️ افتحه من نفس الجهاز، أو اكتب الكود إن وصلك'; }
-    renderSheet();
-  },
-  async verifyAuthCode() {
-    const token = ((document.getElementById('auth-code') || {}).value || '').trim();
-    if (!token) { ui.authMsg = 'اكتب الكود اللي وصلك بالبريد'; renderSheet(); return; }
-    ui.authBusy = true; renderSheet();
-    const { error } = await sb.auth.verifyOtp({ email: ui.authEmail, token, type: 'email' });
-    ui.authBusy = false;
-    if (error) { ui.authMsg = 'الكود غير صحيح أو انتهت صلاحيته — اطلب رابطًا جديدًا'; renderSheet(); }
-  },
-  async googleLogin() {
-    ui.googleMsg = '';
-    if (!ensureSb()) {
-      ui.googleMsg = 'تعذر الاتصال بخدمة الدخول الآن — جرّب بريدك أو العب كضيف 🎲';
-      renderSheet(); return;
-    }
-    ui.authBusy = true; renderSheet();
     try {
-      const { error } = await sb.auth.signInWithOAuth({ provider: 'google',
-        options: { redirectTo: window.location.origin + '/auth/callback' } });
-      // عند النجاح يحوّل المتصفح إلى Google ثم يرجع إلى /auth/callback
-      if (error) throw error;
+      if (signup) {
+        const displayName = String(ui.authName || '').trim() || me.name || '';
+        const { data, error } = await sb.auth.signUp({ email: ui.authEmail, password: ui.authPassword,
+          options: { data: { display_name: displayName },
+            emailRedirectTo: window.location.origin + '/auth/callback' } });
+        if (error) throw error;
+        // بريد مسجل مسبقًا مع تأكيد البريد: Supabase يرجع مستخدمًا بلا هويات
+        if (data && data.user && Array.isArray(data.user.identities) && data.user.identities.length === 0) {
+          ui.authTab = 'login';
+          ui.authMsg = 'هذا البريد مسجل مسبقًا — سجل دخولك بكلمة المرور';
+        } else if (data && data.session) {
+          if (displayName && !me.name) { me.name = displayName; saveIdentity(); }
+          ui.authOpen = false; ui.authPassword = ''; renderSheet();
+          // onAuthStateChange يتولى بطاقة الحساب ودمج السجل والحزم
+        } else {
+          ui.authTab = 'login';
+          ui.authMsg = 'أنشأنا حسابك 🎉 أكّد بريدك من الرابط اللي وصلك، ثم سجل دخولك هنا';
+        }
+      } else {
+        const { error } = await sb.auth.signInWithPassword({ email: ui.authEmail, password: ui.authPassword });
+        if (error) throw error;
+        ui.authOpen = false; ui.authPassword = ''; renderSheet();
+        // onAuthStateChange يتولى بطاقة الحساب ودمج السجل والحزم
+      }
     } catch (e) {
-      ui.authBusy = false;
-      ui.googleMsg = googleErrorMsg(e);
-      renderSheet(); // النافذة تبقى مفتوحة والرسالة أسفل الزر
+      ui.authMsg = authPasswordErrorMsg(e, signup);
     }
+    ui.authBusy = false; renderSheet(); render();
   },
   async signOut() {
     ui.moreOpen = false;
@@ -2730,7 +2770,7 @@ window.MG = {
 };
 window.__MG = { get S() { return S; }, get isHost() { return isHost; }, get role() { return myRole; }, get isSpectator() { return isSpectator(); }, get displayId() { return displayId; }, me, MG: window.MG, boardQid, gameQid,
   loadPlayedRounds, excludedQuestionIds, mergePlayedRounds, mergeCustomPacks, loadCloudPending,
-  loadUsedQuestionIds, foldUsedQuestions, verifyCloudUser, authRedirect, syncCloud, flushCloudPending, handleAuthCallback, authSheetHtml, googleErrorMsg, safeNextPath,
+  loadUsedQuestionIds, foldUsedQuestions, verifyCloudUser, syncCloud, flushCloudPending, handleAuthCallback, authSheetHtml, authErrorMsg, authPasswordErrorMsg, safeNextPath,
   get authUser() { return authUser; }, get cloudState() { return cloudState; },
   get connected() { return connected; }, get connShown() { return connShown; },
   get channelState() { return channel ? channel.state : null; }, cloudStatusText,

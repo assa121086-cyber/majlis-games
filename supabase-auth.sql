@@ -4,7 +4,6 @@
 -- بعد التنفيذ: Authentication → URL Configuration أضف
 --   Site URL: https://majlis-games-seven.vercel.app
 --   Redirect URLs: https://majlis-games-seven.vercel.app/**
--- ولتفعيل Google: Authentication → Providers → Google (Client ID/Secret من Google Cloud).
 
 -- 1) الملف الشخصي
 create table if not exists public.profiles (
