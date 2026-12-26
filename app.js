@@ -26,6 +26,7 @@ let ui = { screen: 'home', mode: 'create', code: new URLSearchParams(location.se
   briefFor: null, hideBrief: false, catFilter: 'all', catSearch: '', boardCfg: null, joinError: '', waiting: false,
   familyMode: localStorage.getItem('mg-family') === '1', showHistory: false, customOpen: false, lastFxId: 0 };
 let drawCtx = null, drawState = { color: '#111827', size: 5, strokes: [], drawing: false, lastSent: 0 };
+let lastViewKey = ''; // لتتبع دخول لوحة الأسئلة/العودة إليها وإعادة التمرير للأعلى
 let audioCtx = null;
 
 function toast(msg) { const t = $('#toast'); t.textContent = msg; t.hidden = false; clearTimeout(t._h); t._h = setTimeout(() => t.hidden = true, 2600); }
@@ -882,7 +883,7 @@ function whatsappSummary(title, lines) {
 }
 function render() {
   const app = $('#app');
-  if (ui.screen === 'home' || !S) { app.innerHTML = homeHtml(); return; }
+  if (ui.screen === 'home' || !S) { app.innerHTML = homeHtml(); lastViewKey = 'home'; return; }
   let body = '';
   if (S.phase === 'lobby') body = lobbyHtml();
   else if (S.phase === 'game') body = gameHtml();
@@ -895,6 +896,12 @@ function render() {
   if (S.phase === 'board-podium') saveSessionHistory(true);
   syncWakeLock();
   afterRender();
+  // إعادة التمرير للأعلى عند فتح لوحة الأسئلة أو العودة إليها (بدء/استئناف/رجوع من سؤال/فتح سؤال)
+  const viewKey = S.phase + ':' + (S.phase === 'board' && S.board && S.board.open ? 'open' : 'grid');
+  const enteredBoard = S.phase === 'board' && lastViewKey !== viewKey &&
+    (!lastViewKey.startsWith('board:') || lastViewKey !== viewKey);
+  if (enteredBoard) requestAnimationFrame(() => window.scrollTo({ top: 0, behavior: 'instant' }));
+  lastViewKey = viewKey;
 }
 function homeHtml() {
   const joinMode = ui.mode === 'join' || ui.code;
@@ -1267,20 +1274,21 @@ function boardHtml() {
         return `<div class="bhead">${cat.image ? catImgHtml(cat) : `<div class="fallback">${cat.emoji}</div>`}<span>${esc(cat.title)}</span></div>`; }).join('')}
       ${[0,1,2,3,4,5].map(row => b.cats.map(catId => {
         const cell = b.cells.find(c => c.cat === catId && c.row === row);
-        if (cell.used) return `<button class="cell used" disabled>${cell.winner === 'x' || cell.winner == null ? '×' : b.teams[cell.winner].emoji}</button>`;
-        return `<button class="cell" ${isHost ? '' : 'disabled'} onclick="MG.openCell('${catId}',${row})">${cell.value}</button>`;
+        const tier = 'v' + (Math.floor(row / 2) + 1); // صفان لكل قيمة: 100 أزرق، 300 ذهبي، 500 بنفسجي
+        if (cell.used) return `<button class="cell used ${tier}" disabled aria-label="خانة مستخدمة">${cell.winner === 'x' || cell.winner == null ? '×' : b.teams[cell.winner].emoji}</button>`;
+        return `<button class="cell ${tier}" ${isHost ? '' : 'disabled'} aria-label="خانة ${cell.value} نقطة" onclick="MG.openCell('${catId}',${row})"><span class="num">${cell.value}</span></button>`;
       }).join('')).join('')}
     </div></div>
     ${isHost ? '<p class="muted center">اضغط خانة لفتح سؤالها</p>' : '<p class="muted center">المضيف يختار الخانة — جهزوا إجاباتكم من الجوالات</p>'}`;
   }
-  html += `<div class="teams pb36">${b.teams.map((t, i) => `<div class="team ${i === b.turn ? 'turn' : ''}">
+  html += `<div class="teams pb28">${b.teams.map((t, i) => `<div class="team ${i === b.turn ? 'turn' : ''}">
     <div class="tn">${t.emoji} ${esc(t.name)} ${b.bannedTeam === i ? '<span class="badge" style="background:#3A1520;color:#FF8A94">محروم 🚫</span>' : ''}
       ${t.doubleArmed ? '<span class="badge amber">مضاعفة ×٢ مفعّلة</span>' : ''}</div>
     <div class="tp">${t.score}</div>
     ${isHost ? `<div class="tools">
-      <button class="tool-btn" onclick="MG.boardAdjust(${i},100)">+100</button>
-      <button class="tool-btn" onclick="MG.boardAdjust(${i},-100)">−100</button>
-      <button class="tool-btn ${t.doubleArmed ? 'armed' : ''}" ${t.doubleUsed ? 'disabled' : ''} onclick="MG.boardTool('arm-double',${i})">مضاعفة ×٢</button>
+      <button class="tool-btn num" onclick="MG.boardAdjust(${i},100)">100+</button>
+      <button class="tool-btn num" onclick="MG.boardAdjust(${i},-100)">100-</button>
+      <button class="tool-btn ${t.doubleArmed ? 'armed' : ''}" ${t.doubleUsed ? 'disabled' : ''} onclick="MG.boardTool('arm-double',${i})">مضاعفة <span class="num">2x</span></button>
       <button class="tool-btn" ${t.banUsed ? 'disabled' : ''} onclick="MG.boardTool('arm-ban',${i})">حرمان</button>
     </div>` : ''}
   </div>`).join('')}</div>`;

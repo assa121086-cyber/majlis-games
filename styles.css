@@ -227,3 +227,45 @@ canvas.draw{width:100%;background:#fff;border-radius:1rem;touch-action:none;disp
  .resume-actions .btn{width:100%}
  .bottom-bar{left:10px;right:10px;bottom:calc(var(--safe-b) + 12px)}
 }
+
+/* ===== إصلاح لوحة الأسئلة: تمرير/هيدر/شبكة/فرق ===== */
+html{scroll-padding-top:calc(84px + var(--safe-t))}
+.board,.bhead,.board-scroll{scroll-margin-top:calc(84px + var(--safe-t))}
+/* شريط تحكم علوي بلا قص: التفاف بدل الانزلاق، الكود والمتصل واضحان دائمًا */
+.header-in{flex-wrap:wrap;gap:6px}
+.header-tools{flex:1 1 auto;min-width:0;flex-wrap:wrap;overflow:visible;gap:6px;justify-content:flex-end}
+.header-primary{flex:none}
+@media(max-width:640px){
+ .header-in{flex-wrap:wrap;gap:6px}
+ .header-tools{flex:1 1 auto;flex-wrap:wrap;overflow:visible;justify-content:flex-start;gap:6px}
+ .header .icon-btn{width:38px;height:38px}
+ .header .tool-btn{padding:8px 10px;min-height:38px}
+}
+/* ألوان الخانات حسب القيمة */
+.cell.v1{background:linear-gradient(160deg,#143A66,#0F2440);border-color:var(--blue);color:#CDEBFF}
+.cell.v2{background:linear-gradient(160deg,#54400E,#2E230C);border-color:var(--amber);color:#FFE3A3}
+.cell.v3{background:linear-gradient(160deg,#40256E,#241543);border-color:var(--violet);color:#E2D4FF}
+.cell.v1:hover{border-color:#7CC4FF;filter:brightness(1.18)}
+.cell.v2:hover{border-color:#FFD98A;filter:brightness(1.18)}
+.cell.v3:hover{border-color:#C4A8FF;filter:brightness(1.18)}
+.cell.used{background:#0D1424;color:var(--muted);filter:none}
+.cell.used.v1{border-color:#1E3A56}.cell.used.v2{border-color:#453612}.cell.used.v3{border-color:#33224F}
+.bhead img{object-fit:cover}
+/* بطاقة الفرق: أزرار متساوية العرض في شبكة ٢×٢ */
+.team .tools{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:10px}
+.team .tools .tool-btn{width:100%;min-height:42px;padding:8px 6px;text-align:center;white-space:nowrap}
+.pb28{padding-bottom:calc(7rem + var(--safe-b))}
+/* شبكة متماسكة على الجوال: ٦ أعمدة كاملة دون تمرير أفقي وخانات مضغوطة */
+@media(max-width:640px){
+ .board-scroll{overflow-x:visible;padding-bottom:4px}
+ .board,.board.tv{grid-template-columns:repeat(6,1fr);min-width:0;gap:5px}
+ .bhead{border-radius:.55rem}
+ .bhead img,.bhead .fallback{height:34px}
+ .bhead .fallback{font-size:1.15rem}
+ .bhead span{padding:4px 2px;font-size:.68rem;line-height:1.35}
+ .cell{height:auto;min-height:52px;aspect-ratio:4/3;font-size:1.02rem;border-radius:.55rem;padding:2px}
+ .cell.used{font-size:1.05rem}
+ .teams{grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
+ .team{padding:12px}
+ .team .tp{font-size:1.6rem}
+}
