@@ -21,4 +21,12 @@
   `manifest.webmanifest` + `sw.js` + `icon.svg` لقابلية الإضافة للشاشة الرئيسية.
 
 ## حساب اختياري ومزامنة سحابية
-اللعب كضيف كامل دون حساب. تسجيل الدخول اختياري (بريد برابط/كود سحري، وGoogle إن فُعّل مزوده) لحفظ سجل الجولات وحزم الأسئلة والملف عبر الأجهزة. لتفعيل الحفظ السحابي: نفّذ `supabase-auth.sql` مرة واحدة في Supabase SQL Editor، وأضف رابط الموقع في Authentication → URL Configuration (Site URL وRedirect URLs). دون ذلك يعمل كل شيء محليًا بهدوء.
+اللعب كضيف كامل دون حساب. تسجيل الدخول اختياري (بريد برابط/كود سحري، أو «المتابعة باستخدام Google») لحفظ سجل الجولات وحزم الأسئلة والملف عبر الأجهزة. لتفعيل الحفظ السحابي: نفّذ `supabase-auth.sql` مرة واحدة في Supabase SQL Editor، وأضف رابط الموقع في Authentication → URL Configuration (Site URL وRedirect URLs). دون ذلك يعمل كل شيء محليًا بهدوء.
+
+### تفعيل Google (مرة واحدة)
+1. Google Cloud Console: أنشئ OAuth Client ID من نوع Web application، وأضف Authorized redirect URI:
+   `https://uuiqfirxlazftjyxwfbe.supabase.co/auth/v1/callback`
+2. Supabase → Authentication → Providers → Google: فعّله والصق Client ID وClient Secret.
+3. Supabase → Authentication → URL Configuration → Redirect URLs: أضف
+   `https://majlis-games-seven.vercel.app/auth/callback` (والموقع نفسه).
+حتى يُفعّل المزود يبقى زر Google ظاهرًا، وعند الضغط تظهر رسالة هادئة أسفل الزر ويعمل البريد والضيف.

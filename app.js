@@ -35,7 +35,7 @@ let ui = { screen: 'home', mode: 'create', code: new URLSearchParams(location.se
   briefFor: null, hideBrief: false, catFilter: 'all', catSearch: '', boardCfg: null, joinError: '', waiting: false,
   familyMode: localStorage.getItem('mg-family') === '1', showHistory: false, showPlayed: false, customOpen: false, lastFxId: 0,
   moreOpen: false, season: 'all', tourneyGames: 3, cardTarget: '',
-  authOpen: false, authEmail: '', authMsg: '', authBusy: false, authSent: false, googleEnabled: null };
+  authOpen: false, authEmail: '', authMsg: '', googleMsg: '', authBusy: false, authSent: false };
 let clockOffset = 0; // فرق ساعة المضيف عن هذا الجهاز لحساب المؤقت من endsAt
 let curCode = '', intentionalLeave = false, reconnectTimer = null, reconnectDelay = 800, lastBackupAt = 0, connGen = 0;
 let drawCtx = null, drawState = { color: '#111827', size: 5, strokes: [], drawing: false, lastSent: 0 };
@@ -46,7 +46,7 @@ let audioCtx = null;
 const timers = { host: null, timer: null, cloud: null, joinWait: null, cloudKick: null };
 let authSub = null, authInitDone = false, onlineHandler = null;
 let screenAbort = ('AbortController' in window) ? new AbortController() : null;
-let cloudAbort = null, googleAbort = null, lastScreenKey = '';
+let cloudAbort = null, lastScreenKey = '';
 function newAbort() { return ('AbortController' in window) ? new AbortController() : null; }
 function abortCtl(c) { try { if (c) c.abort(); } catch (e) {} }
 function resetScreenAbort() { abortCtl(screenAbort); screenAbort = newAbort(); return screenAbort && screenAbort.signal; }
@@ -58,7 +58,6 @@ function cleanupRoomRuntime() {
   clearTimeout(reconnectTimer); reconnectTimer = null;
   clearTimeout(connGraceTimer); connGraceTimer = null;
   clearTimerRef('joinWait'); clearTimerRef('cloudKick');
-  abortCtl(googleAbort); googleAbort = null;
   abortCloud(); resetScreenAbort();
   if (confettiRaf) { cancelAnimationFrame(confettiRaf); confettiRaf = null; }
   releaseWakeLock();
@@ -618,7 +617,8 @@ let authUser = null, authProfile = null, cloudState = 'guest', cloudSyncing = fa
 let cloudSyncQueued = false, cloudRetryTimer = null, cloudRetryDelay = 3000;
 function ensureSb() {
   if (!sb && window.supabase && window.MG_CONFIG)
-    sb = window.supabase.createClient(window.MG_CONFIG.SUPABASE_URL, window.MG_CONFIG.SUPABASE_ANON_KEY);
+    sb = window.supabase.createClient(window.MG_CONFIG.SUPABASE_URL, window.MG_CONFIG.SUPABASE_ANON_KEY,
+      { auth: { flowType: 'pkce', detectSessionInUrl: false, persistSession: true, autoRefreshToken: true } });
   return sb;
 }
 const authRedirect = () => window.location.origin;
@@ -870,18 +870,61 @@ async function flushCloudPending(force) {
     }
   }
 }
-async function checkGoogleEnabled() {
-  if (ui.googleEnabled !== null) return;
-  abortCtl(googleAbort); googleAbort = newAbort();
+// معالج رجوع OAuth/رابط البريد: /auth/callback?code=... (PKCE) أو جلسة بالهاش.
+// يُستبدل الكود بالجلسة مرة واحدة، يُنظّف العنوان للرئيسية، وتظهر بطاقة الحساب
+// وتندمج البيانات المحلية مع السحابة. أي فشل/رفض: رسالة هادئة أسفل زر Google
+// داخل النافذة دون إغلاقها أو حجب «العب كضيف»، ولا توست بمنتصف الشاشة.
+let authCallbackDone = false;
+async function handleAuthCallback() {
+  if (authCallbackDone || !ensureSb()) return false;
+  const q = new URLSearchParams(location.search);
+  const h = new URLSearchParams((location.hash || '').replace(/^#/, ''));
+  const code = q.get('code');
+  const err = q.get('error_description') || q.get('error') || h.get('error_description') || h.get('error');
+  const accessToken = h.get('access_token'), refreshToken = h.get('refresh_token');
+  const isCallback = /\/auth\/callback\/?$/.test(location.pathname);
+  if (!isCallback && !code && !err && !accessToken) return false;
+  authCallbackDone = true;
+  const cleanUrl = () => {
+    if (isCallback) { history.replaceState(null, '', '/'); return; }
+    q.delete('code'); q.delete('state'); q.delete('error'); q.delete('error_description');
+    const rest = q.toString();
+    history.replaceState(null, '', location.pathname + (rest ? '?' + rest : ''));
+  };
+  const fail = () => {
+    cleanUrl();
+    ui.authOpen = true; ui.authBusy = false;
+    ui.googleMsg = 'ما اكتمل الدخول بـ Google — جرّب مرة ثانية، أو استخدم بريدك، أو العب كضيف 🎲';
+    renderSheet(); render();
+  };
+  if (err && !code && !accessToken) { fail(); return true; }
   try {
-    const res = await fetch(window.MG_CONFIG.SUPABASE_URL + '/auth/v1/settings',
-      { headers: { apikey: window.MG_CONFIG.SUPABASE_ANON_KEY },
-        signal: googleAbort && googleAbort.signal });
-    const j = await res.json();
-    ui.googleEnabled = !!(j && j.external && j.external.google);
-  } catch (e) { if (isAbortErr(e)) return; ui.googleEnabled = false; }
-  finally { googleAbort = null; }
-  if (ui.authOpen) renderSheet();
+    let session = null;
+    if (code) {
+      const { data, error } = await sb.auth.exchangeCodeForSession(code);
+      if (error) throw error;
+      session = data && data.session;
+    } else if (accessToken && refreshToken) {
+      const { data, error } = await sb.auth.setSession(
+        { access_token: accessToken, refresh_token: refreshToken });
+      if (error) throw error;
+      session = data && data.session;
+    } else if (isCallback) {
+      // رجوع بلا كود/جلسة (رفض أو رابط قديم): إن وجدت جلسة قائمة فهي صالحة
+      const { data } = await sb.auth.getSession();
+      session = data && data.session;
+      if (!session) { fail(); return true; }
+    }
+    cleanUrl();
+    if (session && session.user) {
+      const changed = session.user.id !== (authUser && authUser.id);
+      authUser = session.user;
+      ui.authOpen = false; ui.googleMsg = ''; renderSheet();
+      if (changed) notice('أهلًا ' + authDisplayName() + ' ☁️ جارٍ مزامنة جولاتك وحزمك');
+      render(); syncCloud(); // إنشاء/تحديث profiles ودمج السجل والحزم تلقائيًا
+    }
+    return true;
+  } catch (e) { fail(); return true; }
 }
 function initAuth() {
   if (authInitDone || !ensureSb()) return;
@@ -902,9 +945,12 @@ function initAuth() {
     render();
   });
   authSub = (sub && sub.data && sub.data.subscription) || null;
-  sb.auth.getSession().then(({ data }) => {
-    if (data && data.session && !authUser) { authUser = data.session.user; syncCloud(); }
-    render();
+  handleAuthCallback().then(handled => {
+    if (handled) { render(); return; }
+    return sb.auth.getSession().then(({ data }) => {
+      if (data && data.session && !authUser) { authUser = data.session.user; syncCloud(); }
+      render();
+    });
   }).catch(() => {});
   if (!onlineHandler) {
     onlineHandler = () => { if (authUser) syncCloud(); };
@@ -943,11 +989,10 @@ function authSheetHtml() {
       <button class="btn blue" ${ui.authBusy ? 'disabled' : ''} onclick="MG.verifyAuthCode()">دخول</button>
     </div>` : ''}
     <div class="auth-or"><span>أو</span></div>
-    ${ui.googleEnabled === null
-      ? '<p class="muted center small">جارٍ التحقق من خيارات الدخول...</p>'
-      : ui.googleEnabled
-        ? `<button class="btn ghost big google-btn" ${ui.authBusy ? 'disabled' : ''} onclick="MG.googleLogin()"><b>G</b> الدخول بحساب Google</button>`
-        : '<p class="muted center small">الدخول بـ Google غير مفعّل بعد — استخدم بريدك الإلكتروني ✉️</p>'}
+    <button class="btn big google-btn" ${ui.authBusy ? 'disabled' : ''} onclick="MG.googleLogin()">
+      <svg class="google-g" viewBox="0 0 48 48" aria-hidden="true" focusable="false"><path fill="#FFC107" d="M43.6 20.1H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.2 8 3l5.7-5.7C34.3 6.1 29.3 4 24 4 13 4 4 13 4 24s9 20 20 20 20-9 20-20c0-1.3-.1-2.6-.4-3.9z"/><path fill="#FF3D00" d="m6.3 14.7 6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.8 1.2 8 3l5.7-5.7C34.3 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-8l-6.5 5C9.5 39.6 16.2 44 24 44z"/><path fill="#1976D2" d="M43.6 20.1H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C36.9 39.2 44 34 44 24c0-1.3-.1-2.6-.4-3.9z"/></svg>
+      <span>المتابعة باستخدام Google</span></button>
+    ${ui.googleMsg ? `<p class="google-msg" role="status">${esc(ui.googleMsg)}</p>` : ''}
     ${ui.authMsg ? `<p class="center" style="margin-top:14px">${esc(ui.authMsg)}</p>` : ''}
     <button class="btn ghost big" style="margin-top:14px" onclick="MG.closeAuth()">العب كضيف 🎲</button>
    </div></div>`;
@@ -1859,8 +1904,8 @@ function renderInner() {
   const app = $('#app');
   const screenKey = (ui.screen === 'home' || !S) ? 'home' : (S.phase + '|' + (isSpectator() ? 'tv' : 'player'));
   if (lastScreenKey && screenKey !== lastScreenKey) {
-    // تبديل شاشة رئيسي: ألغِ طلبات الشاشة السابقة القابلة للإلغاء (فحص Google/سحابة)
-    resetScreenAbort(); abortCtl(googleAbort); googleAbort = null;
+    // تبديل شاشة رئيسي: ألغِ طلبات الشاشة السابقة القابلة للإلغاء (سحابة)
+    resetScreenAbort();
     if (cloudSyncing) abortCloud();
   }
   lastScreenKey = screenKey;
@@ -2464,8 +2509,8 @@ window.MG = {
   toggleTv() { if (isSpectator()) return; ui.tv = !ui.tv; ui.moreOpen = false; render(); },
   toggleMore() { ui.moreOpen = !ui.moreOpen; render(); },
   closeMore() { ui.moreOpen = false; render(); },
-  openAuth() { ui.moreOpen = false; ui.authOpen = true; ui.authMsg = ''; renderSheet(); render(); checkGoogleEnabled(); },
-  closeAuth() { ui.authOpen = false; abortCtl(googleAbort); googleAbort = null; renderSheet(); },
+  openAuth() { ui.moreOpen = false; ui.authOpen = true; ui.authMsg = ''; ui.googleMsg = ''; renderSheet(); render(); },
+  closeAuth() { ui.authOpen = false; ui.googleMsg = ''; renderSheet(); },
   authEmailInput(v) { ui.authEmail = v; },
   async sendMagicLink() {
     const email = (document.getElementById('auth-email') || {}).value || ui.authEmail;
@@ -2489,12 +2534,22 @@ window.MG = {
     if (error) { ui.authMsg = 'الكود غير صحيح أو انتهت صلاحيته — اطلب رابطًا جديدًا'; renderSheet(); }
   },
   async googleLogin() {
-    if (!ensureSb()) return;
+    ui.googleMsg = '';
+    if (!ensureSb()) {
+      ui.googleMsg = 'تعذر الاتصال بخدمة الدخول الآن — جرّب بريدك أو العب كضيف 🎲';
+      renderSheet(); return;
+    }
     ui.authBusy = true; renderSheet();
-    const { error } = await sb.auth.signInWithOAuth({ provider: 'google',
-      options: { redirectTo: authRedirect() } });
-    if (error) { ui.authBusy = false; ui.googleEnabled = false;
-      ui.authMsg = 'الدخول بـ Google غير متاح حاليًا — استخدم بريدك الإلكتروني ✉️'; renderSheet(); }
+    try {
+      const { error } = await sb.auth.signInWithOAuth({ provider: 'google',
+        options: { redirectTo: window.location.origin + '/auth/callback' } });
+      // عند النجاح يحوّل المتصفح إلى Google ثم يرجع إلى /auth/callback
+      if (error) throw error;
+    } catch (e) {
+      ui.authBusy = false;
+      ui.googleMsg = 'الدخول بـ Google غير متاح حاليًا — استخدم بريدك الإلكتروني أو العب كضيف 🎲';
+      renderSheet(); // النافذة تبقى مفتوحة والرسالة أسفل الزر
+    }
   },
   async signOut() {
     ui.moreOpen = false;
@@ -2658,7 +2713,7 @@ window.MG = {
 };
 window.__MG = { get S() { return S; }, get isHost() { return isHost; }, get role() { return myRole; }, get isSpectator() { return isSpectator(); }, get displayId() { return displayId; }, me, MG: window.MG, boardQid, gameQid,
   loadPlayedRounds, excludedQuestionIds, mergePlayedRounds, mergeCustomPacks, loadCloudPending,
-  loadUsedQuestionIds, foldUsedQuestions, verifyCloudUser, authRedirect, syncCloud, flushCloudPending,
+  loadUsedQuestionIds, foldUsedQuestions, verifyCloudUser, authRedirect, syncCloud, flushCloudPending, handleAuthCallback, authSheetHtml,
   get authUser() { return authUser; }, get cloudState() { return cloudState; },
   get connected() { return connected; }, get connShown() { return connShown; },
   get channelState() { return channel ? channel.state : null; }, cloudStatusText,
@@ -2683,6 +2738,6 @@ render();
   }
 })();
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
-  navigator.serviceWorker.register('sw.js').catch(() => {});
+  navigator.serviceWorker.register('/sw.js').catch(() => {});
 }
 })();
