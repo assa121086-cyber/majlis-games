@@ -315,7 +315,8 @@ html{scroll-padding-top:calc(84px + var(--safe-t))}
 /* حساب اختياري ومزامنة سحابية */
 .auth-bar{display:flex;justify-content:flex-start;margin-bottom:10px}
 .auth-login-btn{border-color:rgba(16,201,141,.4)!important;color:#5EE8B5}
-.auth-chip{display:inline-flex;align-items:center;gap:8px;background:var(--card);border:1px solid rgba(16,201,141,.35);border-radius:999px;padding:6px 12px 6px 6px;flex-wrap:wrap}
+.auth-chip{display:inline-flex;align-items:center;gap:8px;background:var(--card);border:1px solid rgba(16,201,141,.35);border-radius:16px;padding:8px 12px;flex-wrap:wrap;max-width:100%}
+.auth-logout-btn{border-color:rgba(255,138,148,.45)!important;color:#FF8A94;padding:6px 12px}
 .auth-avatar{width:34px;height:34px;border-radius:50%;object-fit:cover;border:1px solid rgba(16,201,141,.5)}
 .auth-emoji{font-size:1.5rem;line-height:1}
 .more-head .auth-avatar{width:28px;height:28px;vertical-align:middle}

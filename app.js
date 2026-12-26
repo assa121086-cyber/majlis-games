@@ -482,6 +482,8 @@ function historyHtml() {
 // يُحفظ على جهاز المضيف في localStorage، وتُزامن قائمة المعرّفات المستبعدة فقط
 // عبر حالة الغرفة (S.excludedQuestionIds) دون أي نصوص إجابات.
 const PLAYED_KEY = 'majlis_played_rounds_v1';
+const USED_KEY = 'majlis_used_questions_v1';
+const USED_IMPORT_ID = 'used-questions-import-v1';
 const PLAYED_MAX = 100;
 function hashId(str) {
   // تجزئة نص ثابتة (FNV-1a + djb2) — معرّف قصير مستقر بين النشرات ما دام النص ثابتًا
@@ -503,16 +505,42 @@ function loadPlayedRounds() {
 function savePlayedRounds(list) {
   try { localStorage.setItem(PLAYED_KEY, JSON.stringify(list.slice(0, PLAYED_MAX))); } catch (e) {}
 }
+function loadUsedQuestionIds() {
+  // صيغ محتملة للمفتاح القديم: مصفوفة معرّفات، أو كائنات {id}، أو خريطة معرّف->قيمة
+  try {
+    const v = JSON.parse(localStorage.getItem(USED_KEY) || '[]');
+    const raw = Array.isArray(v) ? v : (v && typeof v === 'object' ? Object.keys(v) : []);
+    return [...new Set(raw.map(x => typeof x === 'string' ? x : (x && (x.id || x.questionId || x.qid)) || '')
+      .filter(Boolean).map(String))];
+  } catch (e) { return []; }
+}
 function excludedQuestionIds() {
   const seen = new Set(), out = [];
+  loadUsedQuestionIds().forEach(id => { if (!seen.has(id)) { seen.add(id); out.push(id); } });
   loadPlayedRounds().forEach(r => (r.questionIds || []).forEach(id => {
     if (!seen.has(id)) { seen.add(id); out.push(id); }
   }));
   return out;
 }
+// طيّ majlis_used_questions_v1 في سجل الجولات كجولة مستوردة واحدة حتى تُرفع للسحابة
+// وتندمج عبر الأجهزة دون حذف أو تكرار؛ المفتاح المحلي يبقى نسخة احتياطية للاستبعاد.
+function foldUsedQuestions() {
+  const used = loadUsedQuestionIds();
+  if (!used.length) return false;
+  const list = loadPlayedRounds();
+  const prev = list.find(r => r.id === USED_IMPORT_ID);
+  const mergedIds = [...new Set([...(prev ? prev.questionIds || [] : []), ...used])];
+  if (prev && mergedIds.length === (prev.questionIds || []).length) return false;
+  const record = { id: USED_IMPORT_ID, roomCode: '', playedAt: Date.now(),
+    gameMode: 'أسئلة سابقة مستوردة', categories: [], categoryIds: [],
+    questionIds: mergedIds, winnerName: '', scoresSummary: '' };
+  savePlayedRounds([record, ...list.filter(r => r.id !== USED_IMPORT_ID)]);
+  return true;
+}
 function lastSeenMap() {
   // آخر ظهور لكل سؤال: السجل مرتب الأحدث أولًا، فنمشي من الأقدم للأحدث
   const map = {}; let seq = 0;
+  loadUsedQuestionIds().forEach(id => { map[id] = 0; }); // الأقدم: تُعاد تدويرها أولًا عند النفاد
   [...loadPlayedRounds()].reverse().forEach(r => (r.questionIds || []).forEach(id => { map[id] = ++seq; }));
   return map;
 }
@@ -593,7 +621,7 @@ function ensureSb() {
     sb = window.supabase.createClient(window.MG_CONFIG.SUPABASE_URL, window.MG_CONFIG.SUPABASE_ANON_KEY);
   return sb;
 }
-const authRedirect = () => location.origin + location.pathname;
+const authRedirect = () => window.location.origin;
 function authDisplayName() {
   return (authProfile && authProfile.nickname) || me.name ||
     (authUser && authUser.user_metadata && (authUser.user_metadata.full_name || authUser.user_metadata.name)) ||
@@ -605,13 +633,13 @@ function authAvatar() {
 }
 function cloudStatusText() {
   if (!authUser) return '';
-  if (cloudSyncing) return '☁️ جارٍ المزامنة...';
-  // «نشطة» فقط بعد نجاح فعلي لاستعلام/رفع؛ أي فشل = وضع محلي هادئ دون إزعاج
-  if (cloudState !== 'ok') return '☁️ وضع محلي نشط — بياناتك محفوظة على جهازك';
+  if (cloudSyncing) return '☁️ جارٍ المزامنة';
+  // «نشطة» فقط بعد نجاح فعلي لاستعلام/رفع؛ أي فشل = وضع محلي بصمت تام
+  if (cloudState !== 'ok') return '☁️ وضع محلي';
   const pend = loadCloudPending();
   if (pend.rounds.length || pend.packs.length || pend.delRounds.length || pend.clearRounds || pend.profile)
-    return '☁️ مزامنة سحابية نشطة — فيه تغييرات بانتظار الرفع';
-  return '☁️ مزامنة سحابية نشطة';
+    return '☁️ مزامنة نشطة · بانتظار الرفع';
+  return '☁️ مزامنة نشطة';
 }
 // قائمة انتظار الرفع: تُحفظ محليًا حتى لا يضيع شيء عند انقطاع الاتصال
 const CLOUD_PENDING_KEY = 'mg-cloud-pending-v1';
@@ -718,6 +746,16 @@ async function pushCloudProfile(signal) {
   if (!error && data) authProfile = data;
   return { error };
 }
+// التحقق الفعلي من الجلسة قبل أي عملية سحابة (لا اعتماد على جلسة محلية قديمة)
+async function verifyCloudUser() {
+  if (!authUser || !ensureSb()) return false;
+  try {
+    const { data, error } = await sb.auth.getUser();
+    if (error || !data || !data.user) return false;
+    authUser = data.user;
+    return true;
+  } catch (e) { return false; }
+}
 // مزامنة كاملة: اسحب السحابة، ادمج مع المحلي دون حذف، احفظ محليًا، ثم ارفع المدمج
 async function syncCloud() {
   if (!authUser || !ensureSb()) return;
@@ -726,6 +764,8 @@ async function syncCloud() {
   abortCloud(); cloudAbort = newAbort();
   const signal = cloudAbort && cloudAbort.signal;
   try {
+    if (!(await verifyCloudUser())) throw new Error('cloud-session-unverified');
+    foldUsedQuestions(); // دمج majlis_used_questions_v1 قبل الدمج مع السحابة
     const [prof, rounds, packs] = await Promise.all([
       withSignal(sb.from('profiles').select('*').eq('id', authUser.id).maybeSingle(), signal),
       withSignal(sb.from('played_rounds').select('*').eq('user_id', authUser.id)
@@ -777,6 +817,7 @@ async function syncCloud() {
 // رفع التغييرات المعلقة فقط (جولة/حزمة جديدة، حذف، مسح، ملف) — فشلها لا يوقف اللعب
 async function flushCloudPending(force) {
   if (!authUser || !ensureSb() || (cloudSyncing && !force)) return;
+  if (!force && !(await verifyCloudUser())) { scheduleCloudRetry(); return; } // صمت: المعلّق محفوظ محليًا
   const pend = loadCloudPending();
   if (!pend.rounds.length && !pend.packs.length && !pend.delRounds.length && !pend.clearRounds && !pend.profile) {
     if (cloudState !== 'ok' && !cloudSyncing) syncCloud(); // فحص فعلي بدل بقاء حالة قديمة معلقة
@@ -881,8 +922,8 @@ function authBarHtml() {
     ${av ? `<img class="auth-avatar" src="${esc(av)}" alt="" decoding="async" loading="lazy">` : `<span class="auth-emoji">${esc(me.emoji)}</span>`}
     <b>${esc(authDisplayName())}</b>
     <span class="muted small">${cloudStatusText()}</span>
-    <button class="tool-btn" onclick="MG.syncNow()" title="مزامنة الآن">🔄</button>
-    <button class="tool-btn" onclick="MG.signOut()">خروج</button>
+    <button class="tool-btn" onclick="MG.syncNow()" title="مزامنة الآن" aria-label="مزامنة الآن">🔄</button>
+    <button class="btn ghost sm auth-logout-btn" onclick="MG.signOut()">تسجيل الخروج</button>
   </span></div>`;
 }
 function authSheetHtml() {
@@ -2461,7 +2502,7 @@ window.MG = {
     clearTimeout(cloudRetryTimer); cloudRetryTimer = null; clearTimerRef('cloudKick');
     try { if (ensureSb()) await sb.auth.signOut(); } catch (e) {}
     authUser = null; authProfile = null; cloudState = 'guest';
-    toast('سجلت خروجك — بياناتك المحلية باقية وتقدر تلعب كضيف 🎲');
+    notice('سجلت خروجك — بياناتك المحلية باقية وتقدر تلعب كضيف 🎲');
     render();
   },
   syncNow() { ui.moreOpen = false; if (authUser) syncCloud(); render(); },
@@ -2563,6 +2604,7 @@ window.MG = {
   toggleHistory() { ui.showHistory = !ui.showHistory; ui.moreOpen = false; render(); },
   togglePlayed() { ui.showPlayed = !ui.showPlayed; ui.moreOpen = false; render(); },
   deletePlayedRound(id) {
+    if (id === USED_IMPORT_ID) { try { localStorage.removeItem(USED_KEY); } catch (e) {} }
     savePlayedRounds(loadPlayedRounds().filter(r => r.id !== id));
     queueCloudDeleteRound(id);
     if (H && H.currentRound && H.currentRound.id === id) H.currentRound.deleted = true;
@@ -2572,6 +2614,7 @@ window.MG = {
   },
   clearPlayedRounds() {
     if (!confirm('مسح سجل الجولات كاملًا؟ بترجع كل الأسئلة متاحة للتكرار من الصفر.')) return;
+    try { localStorage.removeItem(USED_KEY); } catch (e) {}
     savePlayedRounds([]);
     queueCloudClearRounds();
     if (H && H.currentRound) H.currentRound.deleted = true;
@@ -2615,6 +2658,7 @@ window.MG = {
 };
 window.__MG = { get S() { return S; }, get isHost() { return isHost; }, get role() { return myRole; }, get isSpectator() { return isSpectator(); }, get displayId() { return displayId; }, me, MG: window.MG, boardQid, gameQid,
   loadPlayedRounds, excludedQuestionIds, mergePlayedRounds, mergeCustomPacks, loadCloudPending,
+  loadUsedQuestionIds, foldUsedQuestions, verifyCloudUser, authRedirect, syncCloud, flushCloudPending,
   get authUser() { return authUser; }, get cloudState() { return cloudState; },
   get connected() { return connected; }, get connShown() { return connShown; },
   get channelState() { return channel ? channel.state : null; }, cloudStatusText,
@@ -2627,6 +2671,7 @@ window.__MG = { get S() { return S; }, get isHost() { return isHost; }, get role
     reconnect: reconnectTimer ? 1 : 0, connGrace: connGraceTimer ? 1 : 0,
     cloudFlush: cloudFlushTimer ? 1 : 0, cloudRetry: cloudRetryTimer ? 1 : 0,
     confetti: confettiRaf ? 1 : 0, channel: channel ? 1 : 0, authSub: authSub ? 1 : 0 }; } };
+foldUsedQuestions();
 initAuth();
 render();
 (function autoRejoin() {
