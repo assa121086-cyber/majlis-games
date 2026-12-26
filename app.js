@@ -25,7 +25,8 @@ let ui = { screen: 'home', mode: 'create', code: new URLSearchParams(location.se
   filter: 'all', tv: false, muted: localStorage.getItem('mg-muted') === '1', draft: '', draftKey: '',
   briefFor: null, hideBrief: false, catFilter: 'all', catSearch: '', boardCfg: null, joinError: '', waiting: false,
   familyMode: localStorage.getItem('mg-family') === '1', showHistory: false, showPlayed: false, customOpen: false, lastFxId: 0,
-  moreOpen: false, season: 'all', tourneyGames: 3, cardTarget: '' };
+  moreOpen: false, season: 'all', tourneyGames: 3, cardTarget: '',
+  authOpen: false, authEmail: '', authMsg: '', authBusy: false, authSent: false, googleEnabled: null };
 let clockOffset = 0; // فرق ساعة المضيف عن هذا الجهاز لحساب المؤقت من endsAt
 let curCode = '', intentionalLeave = false, reconnectTimer = null, reconnectDelay = 800, lastBackupAt = 0, connGen = 0;
 let drawCtx = null, drawState = { color: '#111827', size: 5, strokes: [], drawing: false, lastSent: 0 };
@@ -106,7 +107,7 @@ function freshState(code) {
 function connect(code, asHost) {
   isHost = asHost; curCode = code; intentionalLeave = false;
   const gen = ++connGen; // ردود القنوات القديمة بعد إعادة الاتصال تُتجاهل
-  if (!sb) sb = window.supabase.createClient(window.MG_CONFIG.SUPABASE_URL, window.MG_CONFIG.SUPABASE_ANON_KEY); // عميل واحد يُعاد استخدامه عند إعادة الاتصال
+  ensureSb(); // عميل واحد للحساب والغرف يُعاد استخدامه عند إعادة الاتصال
   channel = sb.channel('room:' + code, { config: { broadcast: { self: false }, presence: { key: me.id } } });
   channel.on('broadcast', { event: 'state' }, ({ payload }) => {
     if (gen !== connGen || isHost) return;
@@ -196,7 +197,7 @@ function joinRoom() {
   connect(code, false); render();
   setTimeout(() => { if (!S && ui.waiting) { ui.joinError = 'ما لقينا غرفة بهذا الكود — تأكد أن المضيف فاتح الغرفة ومتصل'; ui.waiting = false; render(); } }, 6000);
 }
-function saveIdentity() { localStorage.setItem('mg-name', me.name); localStorage.setItem('mg-emoji', me.emoji); }
+function saveIdentity() { localStorage.setItem('mg-name', me.name); localStorage.setItem('mg-emoji', me.emoji); queueCloudProfile(); }
 function hasActiveRound() {
   return !!(S && (S.activeRoundSnapshot || ['game','board','board-setup'].includes(S.phase)));
 }
@@ -426,6 +427,7 @@ function upsertPlayedRound(winnerName) {
   list.unshift(record);
   savePlayedRounds(list);
   syncExcluded();
+  queueCloudRound(record.id); // تُرفع لحساب المضيف إن كان مسجلًا (محليًا أولًا دائمًا)
 }
 // تسجيل سؤال ظهر فعليًا (خانة فُتحت / عنصر لعبة عُرض) وحفظ الجولة فورًا
 function registerQuestion(qid) {
@@ -444,7 +446,7 @@ function playedRoundsHtml() {
       <h3 style="margin:0">🗂️ الجولات السابقة (<span class="num">${list.length}</span>)</h3>
       <button class="tool-btn" style="color:#FF8A94" onclick="MG.clearPlayedRounds()">🗑️ مسح سجل الجولات</button>
     </div>
-    <p class="muted small">أسئلة هذه الجولات مستبعدة تلقائيًا من الجولات الجاية حتى تنفد فيُعاد تدوير الأقدم. السجل محفوظ على جهاز المضيف فقط.</p>
+    <p class="muted small">أسئلة هذه الجولات مستبعدة تلقائيًا من الجولات الجاية حتى تنفد فيُعاد تدوير الأقدم. ${authUser ? 'السجل محفوظ في حسابك ومتزامن عبر أجهزتك ☁️' : 'السجل على هذا الجهاز — سجّل دخولك لحفظه عبر أجهزتك ☁️'}</p>
     ${list.map(r => `<div class="result-row played-row">
       <div style="flex:1">
         <b>${esc(r.gameMode || 'لعبة')}</b>
@@ -458,6 +460,302 @@ function playedRoundsHtml() {
       <button class="tool-btn" onclick="MG.deletePlayedRound('${esc(r.id)}')">حذف جولة</button>
     </div>`).join('')}
   </div>`;
+}
+
+
+// ---------- حساب اختياري ومزامنة سحابية (Supabase Auth) ----------
+// Guest-First: اللعب كضيف كامل دون حساب. عند تسجيل الدخول تُدمج البيانات
+// المحلية (سجل الجولات + الحزم الخاصة + الملف) مع السحابة دون حذف أو تكرار،
+// وتصبح السحابة المصدر الأساسي مع نسخة محلية احتياطية تعمل دون اتصال.
+// الجداول وسياسات RLS في supabase-auth.sql — إن لم تُنشأ بعد يبقى كل شيء محليًا بهدوء.
+let authUser = null, authProfile = null, cloudState = 'guest', cloudSyncing = false, cloudFlushTimer = null;
+function ensureSb() {
+  if (!sb && window.supabase && window.MG_CONFIG)
+    sb = window.supabase.createClient(window.MG_CONFIG.SUPABASE_URL, window.MG_CONFIG.SUPABASE_ANON_KEY);
+  return sb;
+}
+const authRedirect = () => location.origin + location.pathname;
+function authDisplayName() {
+  return (authProfile && authProfile.nickname) || me.name ||
+    (authUser && authUser.user_metadata && (authUser.user_metadata.full_name || authUser.user_metadata.name)) ||
+    (authUser && authUser.email ? authUser.email.split('@')[0] : 'لاعب المجلس');
+}
+function authAvatar() {
+  return (authProfile && authProfile.avatar_url) ||
+    (authUser && authUser.user_metadata && (authUser.user_metadata.avatar_url || authUser.user_metadata.picture)) || '';
+}
+function cloudStatusText() {
+  if (!authUser) return '';
+  if (cloudSyncing) return '☁️ جارٍ المزامنة...';
+  if (cloudState === 'tables-missing') return '☁️ الحفظ السحابي بانتظار التفعيل — بياناتك محفوظة على جهازك';
+  if (cloudState === 'error') return '☁️ تعذرت المزامنة مؤقتًا — بنعيد المحاولة تلقائيًا';
+  const pend = loadCloudPending();
+  if (pend.rounds.length || pend.packs.length || pend.delRounds.length || pend.clearRounds || pend.profile)
+    return '☁️ فيه تغييرات بانتظار الرفع';
+  return '☁️ متزامن مع حسابك';
+}
+// قائمة انتظار الرفع: تُحفظ محليًا حتى لا يضيع شيء عند انقطاع الاتصال
+const CLOUD_PENDING_KEY = 'mg-cloud-pending-v1';
+function loadCloudPending() {
+  try { const v = JSON.parse(localStorage.getItem(CLOUD_PENDING_KEY) || '{}');
+    return { rounds: v.rounds || [], packs: v.packs || [], delRounds: v.delRounds || [],
+      clearRounds: !!v.clearRounds, profile: !!v.profile }; }
+  catch (e) { return { rounds: [], packs: [], delRounds: [], clearRounds: false, profile: false }; }
+}
+function saveCloudPending(p) { try { localStorage.setItem(CLOUD_PENDING_KEY, JSON.stringify(p)); } catch (e) {} }
+function queueCloudRound(id) {
+  const p = loadCloudPending();
+  if (!p.rounds.includes(id)) p.rounds.push(id);
+  p.delRounds = p.delRounds.filter(x => x !== id);
+  saveCloudPending(p); scheduleCloudFlush();
+}
+function queueCloudPack(id) {
+  const p = loadCloudPending();
+  if (!p.packs.includes(id)) p.packs.push(id);
+  saveCloudPending(p); scheduleCloudFlush();
+}
+function queueCloudDeleteRound(id) {
+  const p = loadCloudPending();
+  p.rounds = p.rounds.filter(x => x !== id);
+  if (!p.delRounds.includes(id)) p.delRounds.push(id);
+  saveCloudPending(p); scheduleCloudFlush();
+}
+function queueCloudClearRounds() {
+  const p = loadCloudPending();
+  p.rounds = []; p.delRounds = []; p.clearRounds = true;
+  saveCloudPending(p); scheduleCloudFlush();
+}
+function queueCloudProfile() {
+  const p = loadCloudPending(); p.profile = true;
+  saveCloudPending(p); scheduleCloudFlush();
+}
+function scheduleCloudFlush() {
+  if (!authUser) return; // كضيف: كل شيء محلي فقط
+  clearTimeout(cloudFlushTimer);
+  cloudFlushTimer = setTimeout(() => flushCloudPending(), 1200);
+}
+const isMissingTable = err => !!err && (err.code === '42P01' || err.code === 'PGRST205' ||
+  /does not exist|schema cache|Could not find the table/i.test(err.message || ''));
+// تحويلات محلي <-> سحابة. مفتاح الدمج الثابت: id المحلي = client_key بالسحابة
+const roundToCloud = r => ({ user_id: authUser.id, client_key: r.id, room_code: r.roomCode || null,
+  game_mode: r.gameMode || '', categories: r.categories || [], category_ids: r.categoryIds || [],
+  question_ids: r.questionIds || [], winner_name: r.winnerName || null,
+  scores_summary: r.scoresSummary || null, played_at: new Date(r.playedAt || Date.now()).toISOString() });
+const roundFromCloud = r => ({ id: r.client_key, roomCode: r.room_code || '',
+  playedAt: Date.parse(r.played_at) || Date.now(), gameMode: r.game_mode || '',
+  categories: r.categories || [], categoryIds: r.category_ids || [],
+  questionIds: r.question_ids || [], winnerName: r.winner_name || '', scoresSummary: r.scores_summary || '' });
+const packToCloud = pk => ({ user_id: authUser.id, client_key: pk.id, name: pk.title, questions: pk.qs || [] });
+const packFromCloud = r => ({ id: r.client_key, title: r.name || 'حزمة خاصة', qs: r.questions || [] });
+// دمج دون تكرار: نفس الجولة من جهازين تتحد، وأسئلتها تُجمع (اتحاد) حتى لا يرجع سؤال ملعوب
+function mergePlayedRounds(local, cloud) {
+  const byId = new Map();
+  [...(cloud || []), ...(local || [])].forEach(r => {
+    if (!r || !r.id) return;
+    const prev = byId.get(r.id);
+    if (!prev) { byId.set(r.id, { ...r, questionIds: [...new Set(r.questionIds || [])] }); return; }
+    const newer = (r.playedAt || 0) >= (prev.playedAt || 0) ? r : prev;
+    byId.set(r.id, { ...prev, ...newer,
+      questionIds: [...new Set([...(prev.questionIds || []), ...(r.questionIds || [])])],
+      categories: (newer.categories || []).length ? newer.categories : prev.categories,
+      categoryIds: (newer.categoryIds || []).length ? newer.categoryIds : prev.categoryIds,
+      winnerName: newer.winnerName || prev.winnerName || '',
+      scoresSummary: newer.scoresSummary || prev.scoresSummary || '',
+      playedAt: Math.max(prev.playedAt || 0, r.playedAt || 0) });
+  });
+  return [...byId.values()].sort((a, b) => (b.playedAt || 0) - (a.playedAt || 0)).slice(0, PLAYED_MAX);
+}
+function mergeCustomPacks(local, cloud) {
+  const byId = new Map();
+  [...(local || []), ...(cloud || [])].forEach(pk => { if (pk && pk.id) byId.set(pk.id, pk); });
+  return [...byId.values()];
+}
+function localProfileTotals() {
+  let wins = 0, points = 0;
+  loadHistory().forEach(h => (h.rows || []).forEach((r, i) => {
+    if (me.name && r.name === me.name) { points += r.score || 0; if (i === 0) wins++; }
+  }));
+  return { wins, points };
+}
+async function pushCloudProfile() {
+  if (!authUser || !ensureSb()) return { error: null };
+  const totals = localProfileTotals();
+  const row = { id: authUser.id,
+    nickname: me.name || authDisplayName(),
+    emoji: me.emoji || (authProfile && authProfile.emoji) || '🦁',
+    avatar_url: authAvatar() || null,
+    total_wins: Math.max(totals.wins, (authProfile && authProfile.total_wins) || 0),
+    total_points: Math.max(totals.points, (authProfile && authProfile.total_points) || 0),
+    updated_at: new Date().toISOString() };
+  const { data, error } = await sb.from('profiles').upsert(row, { onConflict: 'id' }).select().single();
+  if (!error && data) authProfile = data;
+  return { error };
+}
+// مزامنة كاملة: اسحب السحابة، ادمج مع المحلي دون حذف، احفظ محليًا، ثم ارفع المدمج
+async function syncCloud() {
+  if (!authUser || cloudSyncing || !ensureSb()) return;
+  cloudSyncing = true; render();
+  try {
+    const [prof, rounds, packs] = await Promise.all([
+      sb.from('profiles').select('*').eq('id', authUser.id).maybeSingle(),
+      sb.from('played_rounds').select('*').eq('user_id', authUser.id)
+        .order('played_at', { ascending: false }).limit(PLAYED_MAX),
+      sb.from('custom_packs').select('*').eq('user_id', authUser.id),
+    ]);
+    const err = prof.error || rounds.error || packs.error;
+    if (err) throw err;
+    if (prof.data) {
+      authProfile = prof.data;
+      if (!me.name && prof.data.nickname) me.name = prof.data.nickname;
+      if (prof.data.emoji && !localStorage.getItem('mg-emoji')) me.emoji = prof.data.emoji;
+      saveIdentity();
+    }
+    const mergedRounds = mergePlayedRounds(loadPlayedRounds(), (rounds.data || []).map(roundFromCloud));
+    savePlayedRounds(mergedRounds);
+    const mergedPacks = mergeCustomPacks(loadCustomPacks(), (packs.data || []).map(packFromCloud));
+    saveCustomPacks(mergedPacks);
+    syncExcluded();
+    if (mergedRounds.length) {
+      const up = await sb.from('played_rounds')
+        .upsert(mergedRounds.map(roundToCloud), { onConflict: 'user_id,client_key' });
+      if (up.error) throw up.error;
+    }
+    if (mergedPacks.length) {
+      const up = await sb.from('custom_packs')
+        .upsert(mergedPacks.map(packToCloud), { onConflict: 'user_id,client_key' });
+      if (up.error) throw up.error;
+    }
+    const pp = await pushCloudProfile();
+    if (pp.error) throw pp.error;
+    const pend = loadCloudPending();
+    pend.rounds = []; pend.packs = []; pend.profile = false; // المدمج رُفع كله
+    saveCloudPending(pend);
+    cloudState = 'ok';
+    if (isHost && S) pushState(); else render();
+    await flushCloudPending(true); // حذف/مسح معلّق من قبل تسجيل الدخول
+  } catch (e) {
+    cloudState = isMissingTable(e) ? 'tables-missing' : 'error';
+    if (cloudState === 'tables-missing')
+      toast('تسجيل الدخول شغال ☁️ والحفظ السحابي بانتظار التفعيل — لعبك وسجلك المحلي كما هما');
+  } finally { cloudSyncing = false; render(); }
+}
+// رفع التغييرات المعلقة فقط (جولة/حزمة جديدة، حذف، مسح، ملف) — فشلها لا يوقف اللعب
+async function flushCloudPending(force) {
+  if (!authUser || !ensureSb() || (cloudSyncing && !force)) return;
+  const pend = loadCloudPending();
+  if (!pend.rounds.length && !pend.packs.length && !pend.delRounds.length && !pend.clearRounds && !pend.profile) return;
+  try {
+    if (pend.clearRounds) {
+      const { error } = await sb.from('played_rounds').delete().eq('user_id', authUser.id);
+      if (error) throw error;
+      pend.clearRounds = false;
+    }
+    if (pend.delRounds.length) {
+      const { error } = await sb.from('played_rounds').delete()
+        .eq('user_id', authUser.id).in('client_key', pend.delRounds);
+      if (error) throw error;
+      pend.delRounds = [];
+    }
+    if (pend.rounds.length) {
+      const local = loadPlayedRounds().filter(r => pend.rounds.includes(r.id));
+      if (local.length) {
+        const { error } = await sb.from('played_rounds')
+          .upsert(local.map(roundToCloud), { onConflict: 'user_id,client_key' });
+        if (error) throw error;
+      }
+      pend.rounds = [];
+    }
+    if (pend.packs.length) {
+      const local = loadCustomPacks().filter(pk => pend.packs.includes(pk.id));
+      if (local.length) {
+        const { error } = await sb.from('custom_packs')
+          .upsert(local.map(packToCloud), { onConflict: 'user_id,client_key' });
+        if (error) throw error;
+      }
+      pend.packs = [];
+    }
+    if (pend.profile) {
+      const pp = await pushCloudProfile();
+      if (pp.error) throw pp.error;
+      pend.profile = false;
+    }
+    saveCloudPending(pend);
+    if (cloudState !== 'ok') { cloudState = 'ok'; render(); }
+  } catch (e) {
+    saveCloudPending(pend); // تبقى معلقة وتُعاد عند عودة الاتصال/الدخول
+    cloudState = isMissingTable(e) ? 'tables-missing' : 'error';
+  }
+}
+async function checkGoogleEnabled() {
+  if (ui.googleEnabled !== null) return;
+  try {
+    const res = await fetch(window.MG_CONFIG.SUPABASE_URL + '/auth/v1/settings',
+      { headers: { apikey: window.MG_CONFIG.SUPABASE_ANON_KEY } });
+    const j = await res.json();
+    ui.googleEnabled = !!(j && j.external && j.external.google);
+  } catch (e) { ui.googleEnabled = false; }
+  if (ui.authOpen) renderSheet();
+}
+function initAuth() {
+  if (!ensureSb()) return;
+  sb.auth.onAuthStateChange((event, session) => {
+    const user = session ? session.user : null;
+    const changed = (user && user.id) !== (authUser && authUser.id);
+    authUser = user;
+    if (!user) { authProfile = null; cloudState = 'guest'; render(); return; }
+    if (location.hash.includes('access_token'))
+      history.replaceState(null, '', location.pathname + location.search); // تنظيف رابط الدخول السحري
+    if (changed || event === 'SIGNED_IN') {
+      ui.authOpen = false; renderSheet();
+      toast('أهلًا ' + authDisplayName() + ' ☁️ جارٍ مزامنة جولاتك وحزمك');
+      setTimeout(() => syncCloud(), 0); // خارج رد النداء حتى لا يتعارض مع قفل الجلسة
+    }
+    render();
+  });
+  sb.auth.getSession().then(({ data }) => {
+    if (data && data.session && !authUser) { authUser = data.session.user; syncCloud(); }
+    render();
+  }).catch(() => {});
+  window.addEventListener('online', () => { if (authUser) syncCloud(); });
+  setInterval(() => { if (authUser) flushCloudPending(); }, 60000);
+}
+function authBarHtml() {
+  if (!authUser)
+    return `<div class="auth-bar"><button class="btn ghost sm auth-login-btn" onclick="MG.openAuth()">☁️ تسجيل الدخول لحفظ جولاتك</button></div>`;
+  const av = authAvatar();
+  return `<div class="auth-bar"><span class="auth-chip">
+    ${av ? `<img class="auth-avatar" src="${esc(av)}" alt="">` : `<span class="auth-emoji">${esc(me.emoji)}</span>`}
+    <b>${esc(authDisplayName())}</b>
+    <span class="muted small">${cloudStatusText()}</span>
+    <button class="tool-btn" onclick="MG.syncNow()" title="مزامنة الآن">🔄</button>
+    <button class="tool-btn" onclick="MG.signOut()">خروج</button>
+  </span></div>`;
+}
+function authSheetHtml() {
+  return `<div class="sheet-back" onclick="if(event.target===this)MG.closeAuth()">
+   <div class="sheet auth-sheet">
+    <div class="center"><div style="font-size:2.6rem">☁️</div>
+    <h2>تسجيل الدخول لحفظ جولاتك</h2>
+    <p class="muted">اختياري تمامًا — اللعب كضيف متاح دائمًا. بحسابك تُحفظ جولاتك وحزم أسئلتك واسمك، فلا تتكرر الأسئلة عليك من أي جهاز.</p></div>
+    <label class="lbl">بريدك الإلكتروني</label>
+    <input class="field" id="auth-email" type="email" dir="ltr" autocomplete="email" placeholder="name@example.com"
+      value="${esc(ui.authEmail)}" oninput="MG.authEmailInput(this.value)">
+    <button class="btn big" style="margin-top:14px" ${ui.authBusy ? 'disabled' : ''} onclick="MG.sendMagicLink()">
+      ${ui.authBusy ? 'جارٍ الإرسال...' : '✉️ أرسل رابط / كود الدخول'}</button>
+    ${ui.authSent ? `<label class="lbl">وصلك كود من ٦ أرقام؟ اكتبه هنا (أو اضغط الرابط بالبريد)</label>
+    <div class="row" style="gap:8px">
+      <input class="field num" id="auth-code" inputmode="numeric" maxlength="8" dir="ltr" placeholder="123456" style="text-align:center;letter-spacing:4px">
+      <button class="btn blue" ${ui.authBusy ? 'disabled' : ''} onclick="MG.verifyAuthCode()">دخول</button>
+    </div>` : ''}
+    <div class="auth-or"><span>أو</span></div>
+    ${ui.googleEnabled === null
+      ? '<p class="muted center small">جارٍ التحقق من خيارات الدخول...</p>'
+      : ui.googleEnabled
+        ? `<button class="btn ghost big google-btn" ${ui.authBusy ? 'disabled' : ''} onclick="MG.googleLogin()"><b>G</b> الدخول بحساب Google</button>`
+        : '<p class="muted center small">الدخول بـ Google غير مفعّل بعد — استخدم بريدك الإلكتروني ✉️</p>'}
+    ${ui.authMsg ? `<p class="center" style="margin-top:14px">${esc(ui.authMsg)}</p>` : ''}
+    <button class="btn ghost big" style="margin-top:14px" onclick="MG.closeAuth()">العب كضيف 🎲</button>
+   </div></div>`;
 }
 
 // ---------- لقطة الجولة النشطة: العودة للوبي دون فقدان الجولة أو النقاط ----------
@@ -1230,6 +1528,11 @@ function moreMenuHtml() {
     ${isHost && S.phase === 'board' ? item("MG.boardAct('undo')", '↩️ تراجع عن آخر خانة') : ''}
     ${isHost && S.phase === 'board' ? item("MG.boardAct('end-board')", '🏁 إنهاء اللوحة') : ''}
     ${isHost && S.buzzer && S.buzzer.enabled ? item('MG.reopenBuzzer()', '🔁 إعادة فتح الجرس') : ''}
+    ${authUser
+      ? `<div class="more-head">${authAvatar() ? `<img class="auth-avatar" src="${esc(authAvatar())}" alt="">` : esc(me.emoji)} ${esc(authDisplayName())}<div class="muted small">${cloudStatusText()}</div></div>`
+        + item('MG.syncNow()', '🔄 مزامنة حسابي الآن')
+        + item('MG.signOut()', '☁️ تسجيل الخروج (يبقى لعبك كضيف)')
+      : item('MG.openAuth()', '☁️ تسجيل الدخول لحفظ جولاتك')}
     ${item('MG.leave()', '🚪 مغادرة الغرفة', 'danger')}
   </div>`;
 }
@@ -1292,9 +1595,10 @@ function render() {
 function homeHtml() {
   const joinMode = ui.mode === 'join' || ui.code;
   return `<div class="wrap">
+    ${authBarHtml()}
     <div class="hero"><img class="app-icon lg" src="icons/icon-192.png" alt="أيقونة ألعاب المجلس الجماعية">
       <h1>ألعاب المجلس الجماعية</h1>
-      <p class="muted">١٢ لعبة عربية للعائلة والأصدقاء — غرفة بكود، بدون حسابات</p></div>
+      <p class="muted">١٢ لعبة عربية للعائلة والأصدقاء — غرفة بكود، واللعب كضيف بدون حساب</p></div>
     ${ui.waiting ? `<div class="card center"><div class="waiting"><span class="dot"></span> جارٍ الاتصال بالغرفة <span class="num">${esc(ui.code.toUpperCase())}</span>...</div></div>` : ''}
     ${ui.joinError ? `<div class="card center" style="border-color:var(--red)">${esc(ui.joinError)}</div>` : ''}
     <div class="card">
@@ -1399,7 +1703,7 @@ function customSheetHtml() {
   return `<div class="sheet-back" onclick="if(event.target===this)MG.closeCustom()">
    <div class="sheet">
     <h2>✍️ أضف سؤالك الخاص</h2>
-    <p class="muted">حزمة من ٦ أسئلة (قيمتان لكل قيمة) تظهر كتصنيف في لوحة الأسئلة وتُحفظ على جهازك</p>
+    <p class="muted">حزمة من ٦ أسئلة (قيمتان لكل قيمة) تظهر كتصنيف في لوحة الأسئلة ${authUser ? 'وتُحفظ في حسابك ☁️' : 'وتُحفظ على جهازك (سجّل دخولك لحفظها عبر أجهزتك)'}</p>
     <label class="lbl">اسم التصنيف</label>
     <input class="field" id="custom-title" maxlength="24" placeholder="مثال: أسئلة العائلة">
     ${vals.map((v, i) => `<label class="lbl">سؤال <span class="num">${v}</span> (${i % 2 + 1})</label>
@@ -1413,6 +1717,7 @@ function customSheetHtml() {
 }
 function renderSheet() {
   const root = $('#sheet-root');
+  if (ui.authOpen) { root.innerHTML = authSheetHtml(); return; }
   if (ui.customOpen) { root.innerHTML = customSheetHtml(); return; }
   if (!ui.briefFor) { root.innerHTML = ''; return; }
   const g = gameDef(ui.briefFor); if (!g) { root.innerHTML = ''; return; }
@@ -1806,6 +2111,46 @@ window.MG = {
   toggleTv() { ui.tv = !ui.tv; ui.moreOpen = false; render(); },
   toggleMore() { ui.moreOpen = !ui.moreOpen; render(); },
   closeMore() { ui.moreOpen = false; render(); },
+  openAuth() { ui.moreOpen = false; ui.authOpen = true; ui.authMsg = ''; renderSheet(); render(); checkGoogleEnabled(); },
+  closeAuth() { ui.authOpen = false; renderSheet(); },
+  authEmailInput(v) { ui.authEmail = v; },
+  async sendMagicLink() {
+    const email = (document.getElementById('auth-email') || {}).value || ui.authEmail;
+    ui.authEmail = String(email || '').trim();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(ui.authEmail)) { ui.authMsg = 'اكتب بريدًا إلكترونيًا صحيحًا ✉️'; renderSheet(); return; }
+    if (!ensureSb()) { ui.authMsg = 'تعذر الاتصال بخدمة الدخول — العب كضيف وجرّب لاحقًا'; renderSheet(); return; }
+    ui.authBusy = true; ui.authMsg = ''; renderSheet();
+    const { error } = await sb.auth.signInWithOtp({ email: ui.authEmail,
+      options: { emailRedirectTo: authRedirect(), shouldCreateUser: true } });
+    ui.authBusy = false;
+    if (error) ui.authMsg = 'ما قدرنا نرسل الرابط الآن — تأكد من البريد وجرّب بعد شوي، أو العب كضيف 🎲';
+    else { ui.authSent = true; ui.authMsg = 'أرسلنا رابط الدخول لبريدك ✉️ افتحه من نفس الجهاز، أو اكتب الكود إن وصلك'; }
+    renderSheet();
+  },
+  async verifyAuthCode() {
+    const token = ((document.getElementById('auth-code') || {}).value || '').trim();
+    if (!token) { ui.authMsg = 'اكتب الكود اللي وصلك بالبريد'; renderSheet(); return; }
+    ui.authBusy = true; renderSheet();
+    const { error } = await sb.auth.verifyOtp({ email: ui.authEmail, token, type: 'email' });
+    ui.authBusy = false;
+    if (error) { ui.authMsg = 'الكود غير صحيح أو انتهت صلاحيته — اطلب رابطًا جديدًا'; renderSheet(); }
+  },
+  async googleLogin() {
+    if (!ensureSb()) return;
+    ui.authBusy = true; renderSheet();
+    const { error } = await sb.auth.signInWithOAuth({ provider: 'google',
+      options: { redirectTo: authRedirect() } });
+    if (error) { ui.authBusy = false; ui.googleEnabled = false;
+      ui.authMsg = 'الدخول بـ Google غير متاح حاليًا — استخدم بريدك الإلكتروني ✉️'; renderSheet(); }
+  },
+  async signOut() {
+    ui.moreOpen = false;
+    try { if (ensureSb()) await sb.auth.signOut(); } catch (e) {}
+    authUser = null; authProfile = null; cloudState = 'guest';
+    toast('سجلت خروجك — بياناتك المحلية باقية وتقدر تلعب كضيف 🎲');
+    render();
+  },
+  syncNow() { ui.moreOpen = false; if (authUser) syncCloud(); render(); },
   setSeason(k) { ui.season = k; render(); },
   setTourneyGames(n) { ui.tourneyGames = n; render(); },
   startTournament() { startTournament(ui.tourneyGames); },
@@ -1904,6 +2249,7 @@ window.MG = {
   togglePlayed() { ui.showPlayed = !ui.showPlayed; ui.moreOpen = false; render(); },
   deletePlayedRound(id) {
     savePlayedRounds(loadPlayedRounds().filter(r => r.id !== id));
+    queueCloudDeleteRound(id);
     if (H && H.currentRound && H.currentRound.id === id) H.currentRound.deleted = true;
     syncExcluded();
     if (isHost && S) pushState(); else render();
@@ -1912,6 +2258,7 @@ window.MG = {
   clearPlayedRounds() {
     if (!confirm('مسح سجل الجولات كاملًا؟ بترجع كل الأسئلة متاحة للتكرار من الصفر.')) return;
     savePlayedRounds([]);
+    queueCloudClearRounds();
     if (H && H.currentRound) H.currentRound.deleted = true;
     syncExcluded();
     if (isHost && S) pushState(); else render();
@@ -1943,6 +2290,7 @@ window.MG = {
     const id = 'custom-' + uid();
     packs.push({ id, title, qs });
     saveCustomPacks(packs);
+    queueCloudPack(id);
     ui.customOpen = false; renderSheet();
     if (ui.boardCfg && ui.boardCfg.cats.length < 6) ui.boardCfg.cats.push(id);
     render(); toast('حُفظت حزمتك الخاصة ✍️ وظهرت كتصنيف');
@@ -1950,7 +2298,10 @@ window.MG = {
   zoomImg(btn) { const img = document.getElementById('qimg'); if (!img) return;
     img.classList.toggle('zoom'); btn.textContent = img.classList.contains('zoom') ? '🔍 تصغير' : '🔍 تكبير'; },
 };
-window.__MG = { get S() { return S; }, get isHost() { return isHost; }, me, MG: window.MG, boardQid, gameQid, loadPlayedRounds, excludedQuestionIds };
+window.__MG = { get S() { return S; }, get isHost() { return isHost; }, me, MG: window.MG, boardQid, gameQid,
+  loadPlayedRounds, excludedQuestionIds, mergePlayedRounds, mergeCustomPacks, loadCloudPending,
+  get authUser() { return authUser; }, get cloudState() { return cloudState; } };
+initAuth();
 render();
 (function autoRejoin() {
   const sv = savedRoom();
