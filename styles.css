@@ -447,3 +447,7 @@ body.play-screen .diff-hard{
   -webkit-backdrop-filter:none!important;
 }
 body.play-screen .timer{transition:none;animation:none}
+
+/* أداء: عناصر القوائم الطويلة خارج الشاشة لا تُرسم حتى تقترب */
+.game-card,.cat-card{content-visibility:auto;contain-intrinsic-size:auto 120px}
+.player,.lb-row,.result-row{content-visibility:auto;contain-intrinsic-size:auto 56px}
