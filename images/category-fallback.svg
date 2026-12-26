@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="600" height="400" viewBox="0 0 600 400">
+<defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
+<stop offset="0" stop-color="#0B0F19"/><stop offset=".55" stop-color="#131A2A"/><stop offset="1" stop-color="#0E2A22"/>
+</linearGradient></defs>
+<rect width="600" height="400" fill="url(#g)"/>
+<circle cx="300" cy="185" r="105" fill="none" stroke="#10C98D" stroke-opacity=".35" stroke-width="3"/>
+<circle cx="300" cy="185" r="82" fill="none" stroke="#F5B544" stroke-opacity=".3" stroke-width="2" stroke-dasharray="10 12"/>
+<text x="300" y="228" font-size="110" text-anchor="middle">🎲</text>
+<text x="300" y="335" font-family="sans-serif" font-size="30" font-weight="700" fill="#9FB0CC" text-anchor="middle">ألعاب المجلس</text>
+</svg>
