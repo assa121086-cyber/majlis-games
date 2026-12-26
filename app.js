@@ -40,6 +40,47 @@ let clockOffset = 0; // فرق ساعة المضيف عن هذا الجهاز ل
 let curCode = '', intentionalLeave = false, reconnectTimer = null, reconnectDelay = 800, lastBackupAt = 0, connGen = 0;
 let drawCtx = null, drawState = { color: '#111827', size: 5, strokes: [], drawing: false, lastSent: 0 };
 let lastViewKey = ''; // لتتبع دخول لوحة الأسئلة/العودة إليها وإعادة التمرير للأعلى
+// كتابة الجوال (iOS Safari): نص الإجابة حالة محلية في عقدة الحقل نفسها؛
+// تحديثات Realtime/المؤقت لا تعيد رسمها ولا تسحب تركيزها ولا تقفز بالتمرير.
+const ANSWER_FIELDS = new Set(['ans-in', 'board-ans', 'guess-in', 'clue-in']);
+let lastInputAt = 0, deferredRenderTimer = null, lastRenderSig = '';
+document.addEventListener('input', e => {
+  if (e.target && /INPUT|TEXTAREA/.test(e.target.tagName)) lastInputAt = Date.now();
+}, true);
+document.addEventListener('focusout', e => {
+  if (e.target && ANSWER_FIELDS.has(e.target.id) && deferredRenderTimer) {
+    clearTimeout(deferredRenderTimer); deferredRenderTimer = null;
+    setTimeout(() => render(), 60); // طبّق التحديث المؤجل بعد مغادرة الحقل
+  }
+}, true);
+// ارتفاع الكيبورد من visualViewport: حشوة سفلية فقط، دون scrollTo أو قفز
+function syncKeyboardInset() {
+  const vv = window.visualViewport;
+  let kb = 0;
+  if (vv) kb = Math.max(0, Math.round(window.innerHeight - vv.height - vv.offsetTop));
+  if (kb < 80) kb = 0; // أشرطة المتصفح العادية ليست كيبوردًا
+  document.documentElement.style.setProperty('--kb', kb + 'px');
+  document.body.classList.toggle('kb-open', kb > 0);
+}
+if (window.visualViewport) {
+  window.visualViewport.addEventListener('resize', syncKeyboardInset);
+  window.visualViewport.addEventListener('scroll', syncKeyboardInset);
+}
+window.addEventListener('orientationchange', () => setTimeout(syncKeyboardInset, 250));
+function focusedAnswerField() {
+  const ae = document.activeElement;
+  return (ae && ANSWER_FIELDS.has(ae.id)) ? ae : null;
+}
+function typingAnswerNow() { return !!focusedAnswerField() && Date.now() - lastInputAt < 1400; }
+// بصمة بنيوية: تغيّرها يعني شاشة/طورًا جديدًا يجب رسمه فورًا حتى أثناء الكتابة
+function renderSig() {
+  if (ui.screen === 'home' || !S) return 'home';
+  const g = S.game, b = S.board;
+  return [S.phase, g && g.id, g && g.round, g && g.sub,
+    S.buzzer && S.buzzer.winner && S.buzzer.winner.id,
+    b && b.open ? (b.open.catId || b.open.catTitle) + ':' + b.open.row + ':' + (b.open.revealed ? 1 : 0) : '',
+  ].join('|');
+}
 let audioCtx = null;
 // سجل واحد للمؤقتات/الاشتراكات/طلبات الشبكة: مرجع واحد لكل منها وتنظيف إلزامي
 // عند مغادرة الغرفة أو تبديل الشاشة، حتى لا تتراكم مع التنقل لوبي↔لعبة.
@@ -1862,12 +1903,28 @@ function leaderboardHtml() {
 function whatsappSummary(title, lines) {
   return `🎲 *${title}*\n` + lines.join('\n') + `\n\nالعبوا معنا: ${inviteLink()} (كود الغرفة ${S.code})`;
 }
+// استبدال HTML مع إبقاء عقدة الحقل المركّز نفسها (نصه وتركيزه ومؤشره وكيبورده):
+// إنشاء عقدة جديدة عند كل تحديث حالة يُغلق كيبورد iOS ويقفز بالصفحة للأعلى.
+function setHtmlKeepFocus(container, html) {
+  const ae = document.activeElement;
+  const keepField = (ae && container.contains(ae) && ae.id && /INPUT|TEXTAREA|SELECT/.test(ae.tagName)) ? ae : null;
+  const sel = keepField ? { start: keepField.selectionStart, end: keepField.selectionEnd } : null;
+  container.innerHTML = html;
+  if (!keepField) return;
+  const byId = document.getElementById(keepField.id);
+  const fresh = (byId && container.contains(byId)) ? byId : null;
+  if (!fresh || fresh.tagName !== keepField.tagName) return;
+  // حدّث خصائص العرض فقط؛ القيمة والنص المحلي يبقيان كما كتبهما المستخدم
+  if (fresh.type && keepField.type !== fresh.type) { try { keepField.type = fresh.type; } catch (e) {} } // زر العين يبدّل password/text على العقدة نفسها
+  keepField.placeholder = fresh.placeholder || keepField.placeholder;
+  keepField.className = fresh.className;
+  keepField.disabled = fresh.disabled;
+  fresh.replaceWith(keepField);
+  if (document.activeElement !== keepField) keepField.focus({ preventScroll: true });
+  try { if (sel && sel.start != null) keepField.setSelectionRange(sel.start, sel.end); } catch (e) {}
+}
 function setAppHtml(html) {
   const app = $('#app');
-  // حفظ تركيز الإدخال الجاري حتى لا يبدو التحديث تجمّدًا أثناء الكتابة
-  const ae = document.activeElement;
-  const focusState = (ae && app.contains(ae) && ae.id && /INPUT|TEXTAREA/.test(ae.tagName))
-    ? { id: ae.id, start: ae.selectionStart, end: ae.selectionEnd } : null;
   // إعادة استخدام عقدة QR ولوحة الرسم: توليد QR ورسم كل الخطوط عند كل تحديث حالة ثقيل
   const oldQr = document.getElementById('qr');
   const oldCanvas = document.getElementById('draw-canvas');
@@ -1877,18 +1934,11 @@ function setAppHtml(html) {
     const k = im.dataset.catId ? 'cat:' + im.dataset.catId : 'icon:' + im.getAttribute('src');
     if (im.complete && im.naturalWidth > 0 && !keep.has(k)) keep.set(k, im);
   });
-  app.innerHTML = html;
+  setHtmlKeepFocus(app, html);
   const newQr = document.getElementById('qr');
   if (oldQr && newQr && oldQr !== newQr && oldQr.dataset.qrKey) newQr.replaceWith(oldQr);
   const newCanvas = document.getElementById('draw-canvas');
   if (oldCanvas && newCanvas && oldCanvas !== newCanvas) newCanvas.replaceWith(oldCanvas);
-  if (focusState) {
-    const el = document.getElementById(focusState.id);
-    if (el && document.activeElement !== el) {
-      el.focus({ preventScroll: true });
-      try { el.setSelectionRange(focusState.start, focusState.end); } catch (e) {}
-    }
-  }
   if (keep.size) app.querySelectorAll('img[data-cat-id], img.app-icon').forEach(im => {
     const k = im.dataset.catId ? 'cat:' + im.dataset.catId : 'icon:' + im.getAttribute('src');
     const old = keep.get(k);
@@ -1917,9 +1967,17 @@ function showRenderError(err, where) {
   const root = $('#sheet-root'); if (root) root.innerHTML = ''; // لا طبقة حاجزة للمس بعد الخطأ
 }
 function render() {
+  // أثناء كتابة الإجابة: المؤقت يحدّث عدّاده مباشرة، وتحديثات Realtime غير
+  // البنيوية تُؤجّل لوقفة كتابة قصيرة أو مغادرة الحقل — لا إعادة رسم ولا قفز.
+  if (typingAnswerNow() && lastRenderSig && renderSig() === lastRenderSig) {
+    clearTimeout(deferredRenderTimer);
+    deferredRenderTimer = setTimeout(() => { deferredRenderTimer = null; render(); }, 1400);
+    return;
+  }
+  clearTimeout(deferredRenderTimer); deferredRenderTimer = null;
   if (renderingNow) { renderQueued = true; return; } // دمج طلبات الرسم المتداخلة بدل تكديسها
   renderingNow = true;
-  try { renderInner(); if (renderError && renderError.where === 'render') renderError = null; }
+  try { renderInner(); lastRenderSig = renderSig(); if (renderError && renderError.where === 'render') renderError = null; }
   catch (e) { showRenderError(e, 'render'); }
   finally {
     renderingNow = false;
@@ -1967,7 +2025,7 @@ function renderInner() {
   const viewKey = S.phase + ':' + (S.phase === 'board' && S.board && S.board.open ? 'open' : 'grid');
   const enteredBoard = S.phase === 'board' && lastViewKey !== viewKey &&
     (!lastViewKey.startsWith('board:') || lastViewKey !== viewKey);
-  if (enteredBoard) requestAnimationFrame(() => window.scrollTo({ top: 0, behavior: 'instant' }));
+  if (enteredBoard && !focusedAnswerField()) requestAnimationFrame(() => { if (!focusedAnswerField()) window.scrollTo({ top: 0, behavior: 'instant' }); });
   lastViewKey = viewKey;
 }
 function homeHtml() {
@@ -2122,8 +2180,8 @@ function renderSheet() {
 }
 function renderSheetInner() {
   const root = $('#sheet-root');
-  if (ui.authOpen) { root.innerHTML = authSheetHtml(); return; }
-  if (ui.customOpen) { root.innerHTML = customSheetHtml(); return; }
+  if (ui.authOpen) { setHtmlKeepFocus(root, authSheetHtml()); return; }
+  if (ui.customOpen) { setHtmlKeepFocus(root, customSheetHtml()); return; }
   if (!ui.briefFor) { root.innerHTML = ''; return; }
   const g = gameDef(ui.briefFor); if (!g) { root.innerHTML = ''; return; }
   const ready = activePlayers().length, enough = ready >= (g.min || 1);
@@ -2199,8 +2257,9 @@ function gameHtml() {
     const type = (g.mech === 'closest' || g.mech === 'auction') ? 'number' : 'text';
     body = `<div class="prompt">${esc(g.prompt)}</div>
       ${mine ? `<div class="card center">✅ وصلت إجابتك — بانتظار البقية</div>` :
-      `<input class="field" id="ans-in" type="${type}" placeholder="${ph}" value="${esc(ui.draft)}"
-         oninput="MG.draft(this.value)" onkeydown="if(event.key==='Enter')MG.submitAnswer()">
+      `<div class="answer-row"><input class="field" id="ans-in" type="${type}" placeholder="${ph}" value="${esc(ui.draft)}"
+         enterkeyhint="send" autocomplete="off"
+         oninput="MG.draft(this.value)" onkeydown="if(event.key==='Enter')MG.submitAnswer()"></div>
        <button class="btn big" style="margin-top:12px" onclick="MG.submitAnswer()">إرسال الإجابة 🔒</button>`}
       ${submittedNote(g)}`;
   } else if (g.mech === 'who' || (g.mech === 'out' && g.sub === 'vote')) {
@@ -2266,7 +2325,8 @@ function gameHtml() {
         const w = priv.word || {};
         body += `<div class="secret" style="padding:14px"><span class="muted">كلمتك:</span> <b style="font-size:1.6rem">${esc(w.word || '...')}</b>
           <div class="muted">الممنوعات: ${(w.forb || []).map(esc).join('، ')}</div></div>
-          <div class="row" style="margin-top:12px"><input class="field" id="clue-in" placeholder="اكتب تلميحًا دون الممنوعات" style="flex:1"
+          <div class="row answer-row" style="margin-top:12px"><input class="field" id="clue-in" placeholder="اكتب تلميحًا دون الممنوعات" style="flex:1"
+            enterkeyhint="send" autocomplete="off" oninput="MG.draft(this.value)"
             onkeydown="if(event.key==='Enter')MG.sendClue()">
           <button class="btn" onclick="MG.sendClue()">إرسال التلميح</button></div>
           ${priv['clue-error'] ? `<p style="color:var(--red)">${esc(priv['clue-error'].msg)}</p>` : ''}`;
@@ -2274,7 +2334,8 @@ function gameHtml() {
       body += `<div class="card"><h3>التلميحات</h3>${(g.clues || []).length ? g.clues.map(c => `<div class="chip" style="margin:3px">${esc(c)}</div>`).join('') : '<span class="muted">لسا ما وصل تلميح</span>'}</div>`;
     }
     if (!iAmActor) {
-      body += `<div class="row" style="margin-top:12px"><input class="field" id="guess-in" placeholder="اكتب تخمينك" style="flex:1"
+      body += `<div class="row answer-row" style="margin-top:12px"><input class="field" id="guess-in" placeholder="اكتب تخمينك" style="flex:1"
+          enterkeyhint="send" autocomplete="off"
           value="${esc(ui.draft)}" oninput="MG.draft(this.value)" onkeydown="if(event.key==='Enter')MG.submitGuess()">
         <button class="btn" onclick="MG.submitGuess()">تخمين</button></div>`;
     }
@@ -2375,7 +2436,7 @@ function boardSetupHtml() {
   <div class="filters no-scrollbar" aria-label="فلتر موسمي">${SEASONS.map(([k, t]) =>
     `<button class="filter-btn ${ui.season === k ? 'sel' : ''}" onclick="MG.setSeason('${k}')">${t}</button>`).join('')}</div>
   ${ui.season !== 'all' ? '<p class="muted small">الفلتر الموسمي يعرض التصنيفات المناسبة للموسم وحزمك الخاصة</p>' : ''}
-  <input class="field" placeholder="🔍 ابحث عن تصنيف" value="${esc(ui.catSearch)}" oninput="MG.catSearch(this.value)">
+  <input class="field" id="cat-search" enterkeyhint="search" autocomplete="off" placeholder="🔍 ابحث عن تصنيف" value="${esc(ui.catSearch)}" oninput="MG.catSearch(this.value)">
   <div class="filters">${groups.map(([k, t]) => {
     const count = k === 'all' ? allCats().length : allCats().filter(c => c.group === k).length;
     return `<button class="filter-btn ${ui.catFilter === k ? 'sel' : ''}" onclick="MG.catFilter('${k}')">${t} <span class="num">${count}</span></button>`; }).join('')}</div>
@@ -2453,7 +2514,8 @@ function boardQuestionHtml(b) {
     ${isSpectator() ? '' : '<div class="center" style="margin:8px 0"><button class="tool-btn" onclick="MG.zoomImg(this)">🔍 تكبير</button></div>'}`;
   if (!o.revealed) {
     html += `<p class="muted center">إجابات سرية وصلت: <span class="num">${b.secretCount}</span> 🔒 (لا تظهر حتى كشف الجواب)</p>`;
-    if (!ui.tv) html += `<div class="row"><input class="field" id="board-ans" placeholder="اكتب إجابتك سرًا من جوالك" style="flex:1"
+    if (!ui.tv) html += `<div class="row answer-row"><input class="field" id="board-ans" placeholder="اكتب إجابتك سرًا من جوالك" style="flex:1"
+        enterkeyhint="send" autocomplete="off"
         value="${esc(ui.draft)}" oninput="MG.draft(this.value)" onkeydown="if(event.key==='Enter')MG.boardAnswer()">
       <button class="btn" onclick="MG.boardAnswer()">إرسال 🔒</button></div>`;
     if (isHost) html += `<div class="row" style="margin-top:14px;justify-content:center">
@@ -2665,8 +2727,8 @@ window.MG = {
   outVoteNow() { if (!isHost || !S.game || S.game.sub !== 'secret') return;
     S.game.sub = 'vote'; S.game.submitted = []; S.game.dur = 30; S.game.endsAt = Date.now() + 30000; pushState(); },
   submitGuess() { const v = ui.draft.trim(); if (!v) return; sendAct('answer', { text: v }); ui.draft = ''; render(); },
-  sendClue() { const el = document.getElementById('clue-in'); if (!el || !el.value.trim()) return;
-    priv['clue-error'] = null; sendAct('clue', { text: el.value.trim() }); el.value = ''; },
+  sendClue() { const el = document.getElementById('clue-in'); if (!el || !(el.value || ui.draft).trim()) return;
+    priv['clue-error'] = null; sendAct('clue', { text: (el.value || ui.draft).trim() }); el.value = ''; ui.draft = ''; },
   photoUpload(input) {
     const file = input.files && input.files[0]; if (!file) return;
     const img = new Image();
@@ -2698,8 +2760,7 @@ window.MG = {
   boardPlayerNames() { S.players.slice(0, 6).forEach((p, i) => ui.boardCfg.names[i] = p.name);
     ui.boardCfg.teamCount = Math.min(6, Math.max(2, S.players.length)); render(); },
   catFilter(f) { ui.catFilter = f; render(); },
-  catSearch(v) { ui.catSearch = v; render(); const el = document.querySelector('input[placeholder*="ابحث"]');
-    if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); } },
+  catSearch(v) { ui.catSearch = v; render(); },
   toggleCat(id) { const cats = ui.boardCfg.cats, i = cats.indexOf(id);
     if (i >= 0) cats.splice(i, 1); else if (cats.length < 6) cats.push(id); else return toast('اخترت ٦ تصنيفات — ألغِ واحدًا أولًا');
     render(); },
