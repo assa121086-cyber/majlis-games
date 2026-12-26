@@ -1,1 +1,1 @@
-{"cleanUrls": true, "rewrites": [{"source": "/auth/callback", "destination": "/index.html"}], "headers": [{"source": "/(.*)", "headers": [{"key": "Cache-Control", "value": "public, max-age=0, must-revalidate"}]}]}
+{"headers":[{"headers":[{"key":"Cache-Control","value":"public, max-age=0, must-revalidate"}],"source":"/(.*)"}],"rewrites":[{"destination":"/","source":"/auth/callback"},{"destination":"/","source":"/auth/callback/"}]}
