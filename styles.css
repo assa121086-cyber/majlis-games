@@ -279,3 +279,5 @@ html{scroll-padding-top:calc(84px + var(--safe-t))}
  .team{padding:12px}
  .team .tp{font-size:1.6rem}
 }
+.played-row{align-items:flex-start;border-top:1px solid var(--line);padding-top:10px}
+.played-row .badge{margin-inline-start:6px}

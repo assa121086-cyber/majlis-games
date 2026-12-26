@@ -24,7 +24,7 @@ let priv = {};              // رسائل خاصة وصلتني (كلمة سري
 let ui = { screen: 'home', mode: 'create', code: new URLSearchParams(location.search).get('room') || '',
   filter: 'all', tv: false, muted: localStorage.getItem('mg-muted') === '1', draft: '', draftKey: '',
   briefFor: null, hideBrief: false, catFilter: 'all', catSearch: '', boardCfg: null, joinError: '', waiting: false,
-  familyMode: localStorage.getItem('mg-family') === '1', showHistory: false, customOpen: false, lastFxId: 0 };
+  familyMode: localStorage.getItem('mg-family') === '1', showHistory: false, showPlayed: false, customOpen: false, lastFxId: 0 };
 let drawCtx = null, drawState = { color: '#111827', size: 5, strokes: [], drawing: false, lastSent: 0 };
 let lastViewKey = ''; // لتتبع دخول لوحة الأسئلة/العودة إليها وإعادة التمرير للأعلى
 let audioCtx = null;
@@ -90,11 +90,12 @@ function confetti() {
 }
 
 // ---------- الشبكة ----------
-function newHostSecrets() { return { answers: {}, votes: {}, secret: {}, used: {}, genUsed: [], boardCells: null, boardOpen: null, snapshot: null }; }
+function newHostSecrets() { return { answers: {}, votes: {}, secret: {}, used: {}, genUsed: [], boardCells: null, boardOpen: null, snapshot: null, currentRound: null }; }
 function freshState(code) {
   return { v: 0, code, hostId: me.id, phase: 'lobby',
     players: [{ id: me.id, name: me.name, emoji: me.emoji, score: 0, host: true, online: true }],
     selected: 'majority', rounds: 3, generated: [], game: null, board: null, prevRanks: {}, activeRoundSnapshot: null,
+    excludedQuestionIds: excludedQuestionIds(),
     sessionId: uid(), lastFx: null,
     buzzer: { enabled: false, open: false, winnerId: null, winnerName: '', winnerEmoji: '' },
     stats: { games: {}, cats: {}, players: {}, teams: {} } };
@@ -172,6 +173,7 @@ function leaveRoom() {
   if (hasActiveRound() && !confirm(isHost
     ? 'فيه جولة نشطة — مغادرتك كمضيف توقف الغرفة على الجميع. متأكد أنك تبي تغادر؟'
     : 'فيه جولة نشطة — متأكد أنك تبي تغادر الغرفة؟')) return;
+  if (isHost) finalizePlayedRound();
   location.href = location.pathname;
 }
 function inviteLink() { return location.origin + location.pathname + '?room=' + (S ? S.code : ''); }
@@ -296,6 +298,109 @@ function historyHtml() {
   </div>`;
 }
 
+// ---------- سجل الجولات الملعوبة ومنع تكرار الأسئلة ----------
+// PlayedRoundRecord: {id, roomCode, playedAt, gameMode, categories, categoryIds,
+//   questionIds, winnerName, scoresSummary}
+// يُحفظ على جهاز المضيف في localStorage، وتُزامن قائمة المعرّفات المستبعدة فقط
+// عبر حالة الغرفة (S.excludedQuestionIds) دون أي نصوص إجابات.
+const PLAYED_KEY = 'majlis_played_rounds_v1';
+const PLAYED_MAX = 100;
+function hashId(str) {
+  // تجزئة نص ثابتة (FNV-1a + djb2) — معرّف قصير مستقر بين النشرات ما دام النص ثابتًا
+  let h1 = 0x811c9dc5, h2 = 5381;
+  const t = String(str);
+  for (let i = 0; i < t.length; i++) {
+    const c = t.charCodeAt(i);
+    h1 ^= c; h1 = Math.imul(h1, 0x01000193) >>> 0;
+    h2 = ((h2 << 5) + h2 + c) >>> 0;
+  }
+  return h1.toString(16).padStart(8, '0') + (h2 & 0xff).toString(16).padStart(2, '0');
+}
+const boardQid = (catId, q) => hashId('board|' + catId + '|' + q);
+const gameQid = (prefix, item, idx) => hashId('game|' + prefix + '|' + idx + '|' + JSON.stringify(item));
+function loadPlayedRounds() {
+  try { const v = JSON.parse(localStorage.getItem(PLAYED_KEY) || '[]'); return Array.isArray(v) ? v : []; }
+  catch (e) { return []; }
+}
+function savePlayedRounds(list) {
+  try { localStorage.setItem(PLAYED_KEY, JSON.stringify(list.slice(0, PLAYED_MAX))); } catch (e) {}
+}
+function excludedQuestionIds() {
+  const seen = new Set(), out = [];
+  loadPlayedRounds().forEach(r => (r.questionIds || []).forEach(id => {
+    if (!seen.has(id)) { seen.add(id); out.push(id); }
+  }));
+  return out;
+}
+function lastSeenMap() {
+  // آخر ظهور لكل سؤال: السجل مرتب الأحدث أولًا، فنمشي من الأقدم للأحدث
+  const map = {}; let seq = 0;
+  [...loadPlayedRounds()].reverse().forEach(r => (r.questionIds || []).forEach(id => { map[id] = ++seq; }));
+  return map;
+}
+function syncExcluded() { if (isHost && S) S.excludedQuestionIds = excludedQuestionIds(); }
+function beginPlayedRound(gameMode, categories, categoryIds) {
+  if (!isHost || !S || !H) return;
+  H.currentRound = { id: uid() + Date.now().toString(36), roomCode: S.code, playedAt: Date.now(),
+    gameMode, categories: categories || [], categoryIds: categoryIds || [],
+    questionIds: [], winnerName: '', scoresSummary: '', deleted: false };
+}
+function scoresSummaryNow() {
+  if (S && S.board && S.board.teams)
+    return [...S.board.teams].sort((a, b) => b.score - a.score)
+      .map(t => `${t.emoji} ${t.name}: ${t.score}`).join('، ');
+  if (S && S.players)
+    return [...S.players].sort((a, b) => b.score - a.score)
+      .map(p => `${p.emoji} ${p.name}: ${p.score}`).join('، ');
+  return '';
+}
+function upsertPlayedRound(winnerName) {
+  const cur = H && H.currentRound;
+  if (!isHost || !cur || cur.deleted || !cur.questionIds.length) return;
+  if (winnerName) cur.winnerName = winnerName;
+  cur.scoresSummary = scoresSummaryNow();
+  const record = { id: cur.id, roomCode: cur.roomCode, playedAt: cur.playedAt,
+    gameMode: cur.gameMode, categories: cur.categories, categoryIds: cur.categoryIds,
+    questionIds: [...cur.questionIds], winnerName: cur.winnerName || '',
+    scoresSummary: cur.scoresSummary || '' };
+  const list = loadPlayedRounds().filter(r => r.id !== cur.id);
+  list.unshift(record);
+  savePlayedRounds(list);
+  syncExcluded();
+}
+// تسجيل سؤال ظهر فعليًا (خانة فُتحت / عنصر لعبة عُرض) وحفظ الجولة فورًا
+function registerQuestion(qid) {
+  const cur = H && H.currentRound;
+  if (!cur || !qid) return;
+  if (!cur.questionIds.includes(qid)) cur.questionIds.push(qid);
+  upsertPlayedRound();
+}
+function finalizePlayedRound(winnerName) { upsertPlayedRound(winnerName); }
+function playedRoundsHtml() {
+  const list = loadPlayedRounds();
+  if (!list.length)
+    return '<div class="card center muted">لسا ما فيه جولات محفوظة — أول جولة تلعبونها بتتسجل هنا، وأسئلتها ما تتكرر بعدها 🚫🔁</div>';
+  return `<div class="card">
+    <div class="row" style="justify-content:space-between">
+      <h3 style="margin:0">🗂️ الجولات السابقة (<span class="num">${list.length}</span>)</h3>
+      <button class="tool-btn" style="color:#FF8A94" onclick="MG.clearPlayedRounds()">🗑️ مسح سجل الجولات</button>
+    </div>
+    <p class="muted small">أسئلة هذه الجولات مستبعدة تلقائيًا من الجولات الجاية حتى تنفد فيُعاد تدوير الأقدم. السجل محفوظ على جهاز المضيف فقط.</p>
+    ${list.map(r => `<div class="result-row played-row">
+      <div style="flex:1">
+        <b>${esc(r.gameMode || 'لعبة')}</b>
+        ${r.winnerName ? `<span class="badge amber">🏆 ${esc(r.winnerName)}</span>` : ''}
+        <div class="muted small">${new Date(r.playedAt).toLocaleString('ar-SA')}
+          ${r.roomCode ? `· غرفة <span class="num">${esc(r.roomCode)}</span>` : ''}
+          · <span class="num">${(r.questionIds || []).length}</span> سؤال</div>
+        ${(r.categories || []).length ? `<div class="muted small">التصنيفات: ${r.categories.map(esc).join('، ')}</div>` : ''}
+        ${r.scoresSummary ? `<div class="muted small">${esc(r.scoresSummary)}</div>` : ''}
+      </div>
+      <button class="tool-btn" onclick="MG.deletePlayedRound('${esc(r.id)}')">حذف جولة</button>
+    </div>`).join('')}
+  </div>`;
+}
+
 // ---------- لقطة الجولة النشطة: العودة للوبي دون فقدان الجولة أو النقاط ----------
 const clone = o => o == null ? null : JSON.parse(JSON.stringify(o));
 function snapshotKey() { return 'mg-snapshot-' + (S ? S.code : ''); }
@@ -328,6 +433,7 @@ function saveActiveSnapshot() {
 }
 function goToLobby() {
   if (!isHost || !S) return;
+  if (['game','board'].includes(S.phase)) finalizePlayedRound();
   if (['game','board','board-setup'].includes(S.phase)) saveActiveSnapshot();
   if (S.phase === 'podium' || S.phase === 'board-podium') clearSnapshot();
   S.phase = 'lobby'; S.game = null; S.board = null;
@@ -372,6 +478,7 @@ function resumeRound() {
 function discardSnapshot() {
   if (!isHost || !S || !S.activeRoundSnapshot) return;
   if (!confirm('بدء جولة جديدة يمسح الجولة المحفوظة فقط، ونقاط اللاعبين تبقى كما هي. متأكد؟')) return;
+  finalizePlayedRound(); if (H) H.currentRound = null;
   clearSnapshot(); S.game = null; S.board = null; S.phase = 'lobby';
   pushState(); toast('مُسحت الجولة المحفوظة — اختر لعبة جديدة 🎲');
 }
@@ -402,10 +509,25 @@ function gameDef(id) { return D.GAMES.find(g => g.id === id) || S.generated.find
 function mechOf(g) { return g.mech || g.id; }
 function pickPrompt(gameId, bank) {
   H.used[gameId] = H.used[gameId] || [];
-  let avail = bank.map((_, i) => i).filter(i => !H.used[gameId].includes(i));
-  if (!avail.length) { H.used[gameId] = []; avail = bank.map((_, i) => i); }
-  const idx = avail[Math.floor(Math.random() * avail.length)];
+  if (!bank.length) return bank[0];
+  const def = gameDef(gameId);
+  const prefix = def && def.generated ? 'gen-' + mechOf(def) : gameId;
+  const qidOf = i => gameQid(prefix, bank[i], i);
+  let candidates = bank.map((_, i) => i).filter(i => !H.used[gameId].includes(i));
+  if (!candidates.length) { H.used[gameId] = []; candidates = bank.map((_, i) => i); }
+  const excluded = new Set(excludedQuestionIds());
+  const avail = candidates.filter(i => !excluded.has(qidOf(i)));
+  let idx;
+  if (avail.length) {
+    idx = avail[Math.floor(Math.random() * avail.length)];
+  } else {
+    // نفدت الأسئلة الجديدة: أعد تدوير الأقدم ظهورًا أولًا
+    const seen = lastSeenMap();
+    idx = [...candidates].sort((a, b) => (seen[qidOf(a)] || 0) - (seen[qidOf(b)] || 0))[0];
+    toast(`تم تجديد أسئلة ${def ? def.title : 'اللعبة'} بعد استنفاد الجولات السابقة`);
+  }
   H.used[gameId].push(idx);
+  registerQuestion(qidOf(idx));
   return bank[idx];
 }
 function startGame(gameId) {
@@ -414,6 +536,9 @@ function startGame(gameId) {
   const need = g.min || 1;
   if (activePlayers().length < need) return toast(`هذه اللعبة تحتاج ${need} لاعبين على الأقل`);
   clearSnapshot();
+  finalizePlayedRound();
+  beginPlayedRound(g.title, [g.cat], [gameId]);
+  syncExcluded();
   statGame(gameId, g.title);
   resetBuzzer(true);
   S.phase = 'game';
@@ -639,7 +764,12 @@ function outFinal() {
 }
 function hostNext() {
   const g = S.game;
-  if (g.round >= g.rounds) { clearSnapshot(); S.phase = 'podium'; S.game = null; confetti(); sndWin(); pushState(); return; }
+  if (g.round >= g.rounds) {
+    const winner = [...S.players].sort((a, b) => b.score - a.score)[0];
+    finalizePlayedRound(winner ? winner.name : '');
+    if (H) H.currentRound = null;
+    clearSnapshot(); S.phase = 'podium'; S.game = null; confetti(); sndWin(); pushState(); return;
+  }
   S.game = { id: g.id, mech: g.mech, title: g.title, round: g.round + 1, rounds: g.rounds };
   setupRound(); sndStart();
 }
@@ -682,6 +812,7 @@ function catById(id) {
 }
 function openBoardSetup() {
   clearSnapshot();
+  finalizePlayedRound(); if (H) H.currentRound = null;
   S.phase = 'board-setup'; S.board = null;
   if (!ui.boardCfg) ui.boardCfg = { teamCount: 2, names: [...TEAM_SUGGEST], cats: ['roshn-league','history','geography','flags','general-culture','dishes'],
     values: [100, 300, 500], timer: 45 };
@@ -696,18 +827,36 @@ function startBoard() {
   H.boardCells = {};
   const cells = [];
   const catMeta = {};
+  finalizePlayedRound();
+  beginPlayedRound('لوحة الأسئلة', cfg.cats.map(id => catById(id).title), [...cfg.cats]);
+  const excluded = new Set(excludedQuestionIds());
+  const seen = lastSeenMap();
+  const renewedCats = [];
   cfg.cats.forEach(catId => {
     const cat = catById(catId);
     catMeta[catId] = { id: catId, title: cat.title, emoji: cat.emoji, image: cat.image || '' };
     statCat(catId, cat.title);
     let items;
     if (cat.custom) {
-      // حزمة خاصة: ٦ أسئلة مرتبة 100،100،300،300،500،500
-      items = [...cat.qs].sort((a, b) => a.value - b.value).map(q => ({ q: q.q, a: q.a, img: 0 }));
+      // حزمة خاصة: ٦ أسئلة مرتبة 100،100،300،300،500،500 — لا بديل عنها، فإن لُعبت قبلًا جُدّدت
+      items = [...cat.qs].sort((a, b) => a.value - b.value)
+        .map(q => ({ q: q.q, a: q.a, img: 0, qid: boardQid(catId, q.q) }));
+      if (items.some(it => excluded.has(it.qid))) renewedCats.push(cat.title);
     } else {
       const bank = D.BOARD_Q[catId];
-      const tiers = [shuffle(bank.slice(0, 4)).slice(0, 2), shuffle(bank.slice(4, 8)).slice(0, 2), shuffle(bank.slice(8, 12)).slice(0, 2)];
-      items = tiers.flat();
+      // لكل مستوى (سهل/متوسط/تحدي): استهلك غير الملعوب أولًا، ثم أعد تدوير الأقدم
+      const tierIdx = [[0,1,2,3],[4,5,6,7],[8,9,10,11]].map(idxs => {
+        const fresh = shuffle(idxs.filter(i => !excluded.has(boardQid(catId, bank[i].q))));
+        const picked = fresh.slice(0, 2);
+        if (picked.length < 2) {
+          const recycled = idxs.filter(i => !picked.includes(i))
+            .sort((a, b) => (seen[boardQid(catId, bank[a].q)] || 0) - (seen[boardQid(catId, bank[b].q)] || 0));
+          picked.push(...recycled.slice(0, 2 - picked.length));
+          if (!renewedCats.includes(cat.title)) renewedCats.push(cat.title);
+        }
+        return picked;
+      });
+      items = tierIdx.flat().map(i => ({ ...bank[i], qid: boardQid(catId, bank[i].q) }));
     }
     items.forEach((item, ri) => {
       const key = catId + ':' + ri;
@@ -715,6 +864,7 @@ function startBoard() {
       cells.push({ cat: catId, row: ri, value: cfg.values[Math.floor(ri / 2)], used: false, winner: null });
     });
   });
+  syncExcluded();
   statGame('board', 'لوحة الأسئلة');
   resetBuzzer(true);
   H.snapshot = null; H.boardOpen = null;
@@ -722,6 +872,8 @@ function startBoard() {
   S.board = { teams, cats: cfg.cats, catMeta, values: cfg.values, timer: cfg.timer, cells, turn: 0, open: null,
     bannedTeam: null, canUndo: false, secretCount: 0 };
   sndStart(); pushState();
+  if (renewedCats.length)
+    toast(renewedCats.map(t => `تم تجديد أسئلة ${t} بعد استنفاد الجولات السابقة`).join(' · '));
 }
 function boardAction(type, from, data) {
   const b = S.board; if (!b) return;
@@ -738,6 +890,7 @@ function boardAction(type, from, data) {
     if (!cell || cell.used || b.open) return;
     const item = H.boardCells[data.cat + ':' + data.row];
     const cat = catById(data.cat); resetBuzzer();
+    registerQuestion(item.qid || boardQid(data.cat, item.q));
     H.boardOpen = { answers: {}, answer: item.a, cell };
     b.open = { cat: data.cat, row: data.row, value: cell.value, q: item.q,
       img: item.img ? cat.image : null, catTitle: cat.title, catEmoji: cat.emoji,
@@ -802,6 +955,10 @@ function boardAction(type, from, data) {
   if (type === 'end-board') return endBoard();
 }
 function endBoard() {
+  const winner = S.board && S.board.teams.length
+    ? [...S.board.teams].sort((a, b) => b.score - a.score)[0] : null;
+  finalizePlayedRound(winner ? winner.name : '');
+  if (H) H.currentRound = null;
   clearSnapshot();
   S.phase = 'board-podium';
   confetti(); sndWin(); pushState();
@@ -927,10 +1084,12 @@ function homeHtml() {
       </div>
     </div>
     <p class="muted center small" style="margin-top:18px">المضيف ينشئ الغرفة ويشارك الكود أو رابط الدعوة، والكل يدخل من جواله</p>
-    <div class="center" style="margin-top:14px">
+    <div class="center row" style="margin-top:14px;justify-content:center">
       <button class="btn ghost" onclick="MG.toggleHistory()">🏆 أفضل النتائج ${ui.showHistory ? '▲' : '▼'}</button>
+      <button class="btn ghost" onclick="MG.togglePlayed()">🗂️ الجولات السابقة ${ui.showPlayed ? '▲' : '▼'}</button>
     </div>
     ${ui.showHistory ? historyHtml() : ''}
+    ${ui.showPlayed ? playedRoundsHtml() : ''}
   </div>`;
 }
 function lobbyHtml() {
@@ -963,8 +1122,11 @@ function lobbyHtml() {
     <b class="num">${p.score}</b>
     ${isHost && !p.host ? `<button class="tool-btn" onclick="MG.kick('${p.id}')">طرد</button>` : ''}
   </div>`).join('')}</div>
+  ${(S.excludedQuestionIds || []).length ? `<p class="muted small center">🚫 <span class="num">${S.excludedQuestionIds.length}</span> سؤال من جولات سابقة مستبعد حتى لا يتكرر</p>` : ''}
   ${isHost ? `<div class="row" style="margin-top:10px">
-    <button class="tool-btn" onclick="MG.resetScores()">🔄 إعادة ضبط النقاط</button></div>` : ''}
+    <button class="tool-btn" onclick="MG.resetScores()">🔄 إعادة ضبط النقاط</button>
+    <button class="tool-btn" onclick="MG.togglePlayed()">🗂️ الجولات السابقة ${ui.showPlayed ? '▲' : '▼'}</button></div>
+  ${ui.showPlayed ? playedRoundsHtml() : ''}` : ''}
   ${S.activeRoundSnapshot ? `<div class="card resume-card" role="region" aria-label="جولة غير مكتملة">
     <div class="resume-text">
       <b>⏸️ فيه جولة غير مكتملة: ${esc(S.activeRoundSnapshot.title || '')}</b>
@@ -1459,6 +1621,22 @@ window.MG = {
   boardAnswer() { const v = ui.draft.trim(); if (!v) return toast('اكتب إجابتك أولًا');
     sendAct('board-answer', { text: v }); ui.draft = ''; toast('وصلت إجابتك سرًا 🔒'); render(); },
   toggleHistory() { ui.showHistory = !ui.showHistory; render(); },
+  togglePlayed() { ui.showPlayed = !ui.showPlayed; render(); },
+  deletePlayedRound(id) {
+    savePlayedRounds(loadPlayedRounds().filter(r => r.id !== id));
+    if (H && H.currentRound && H.currentRound.id === id) H.currentRound.deleted = true;
+    syncExcluded();
+    if (isHost && S) pushState(); else render();
+    toast('حُذفت الجولة — أسئلتها صارت متاحة من جديد');
+  },
+  clearPlayedRounds() {
+    if (!confirm('مسح سجل الجولات كاملًا؟ بترجع كل الأسئلة متاحة للتكرار من الصفر.')) return;
+    savePlayedRounds([]);
+    if (H && H.currentRound) H.currentRound.deleted = true;
+    syncExcluded();
+    if (isHost && S) pushState(); else render();
+    toast('مُسح سجل الجولات — بداية من الصفر 🗂️');
+  },
   buzz() { sendAct('buzz', {}); },
   toggleBuzzer() { toggleBuzzer(); },
   reopenBuzzer() { reopenBuzzer(); },
@@ -1492,7 +1670,7 @@ window.MG = {
   zoomImg(btn) { const img = document.getElementById('qimg'); if (!img) return;
     img.classList.toggle('zoom'); btn.textContent = img.classList.contains('zoom') ? '🔍 تصغير' : '🔍 تكبير'; },
 };
-window.__MG = { get S() { return S; }, get isHost() { return isHost; }, me, MG: window.MG };
+window.__MG = { get S() { return S; }, get isHost() { return isHost; }, me, MG: window.MG, boardQid, gameQid, loadPlayedRounds, excludedQuestionIds };
 render();
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
   navigator.serviceWorker.register('sw.js').catch(() => {});
