@@ -89,20 +89,31 @@ document.addEventListener('focusout', e => {
   }
 }, true);
 // ارتفاع الكيبورد من visualViewport: حشوة سفلية فقط، دون scrollTo أو قفز
-function syncKeyboardInset() {
+let lastViewportBox = '';
+function syncKeyboardInset(event) {
   const vv = window.visualViewport;
   let kb = 0;
   if (vv) kb = Math.max(0, Math.round(window.innerHeight - vv.height - vv.offsetTop));
   if (kb < 80) kb = 0; // أشرطة المتصفح العادية ليست كيبوردًا
   kb = Math.min(kb, Math.round(window.innerHeight * 0.6)); // مسافة سفلية فقط، لا ضغط للمحتوى لارتفاع صفري
-  document.documentElement.style.setProperty('--kb', kb + 'px');
   // الارتفاع المرئي الفعلي فوق الكيبورد: حاوية «خمّن الرسمة» تُضبط عليه
   // فتصغر الرسمة قليلًا بدل أن تُرفع الصفحة أو تختفي خلف الكيبورد.
   const vvh = Math.max(260, vv ? Math.round(vv.height) : window.innerHeight);
-  document.documentElement.style.setProperty('--vvh', vvh + 'px');
-  document.documentElement.style.setProperty('--vvt', (vv ? Math.round(vv.offsetTop) : 0) + 'px');
-  document.body.classList.toggle('kb-open', kb > 0);
-  fitDrawCanvas();
+  const vvt = vv ? Math.round(vv.offsetTop) : 0;
+  const box = kb + '|' + vvh + '|' + vvt;
+  const sameBox = box === lastViewportBox;
+  if (sameBox && event && event.type === 'scroll') return; // scroll مكرر لا يلمس التخطيط ولا الكتابة
+  const sizeChanged = !lastViewportBox || lastViewportBox.split('|').slice(0, 2).join('|') !== kb + '|' + vvh;
+  lastViewportBox = box;
+  if (!sameBox) {
+    document.documentElement.style.setProperty('--kb', kb + 'px');
+    document.documentElement.style.setProperty('--vvh', vvh + 'px');
+    document.documentElement.style.setProperty('--vvt', vvt + 'px');
+    document.body.classList.toggle('kb-open', kb > 0);
+  }
+  // resize يعيد قياس الرسمة حتى لو ثبتت الأبعاد (قد تكون ظهرت بعد استقرار viewport)،
+  // أما إزاحة scroll البصرية وحدها فلا تستدعي إعادة القياس.
+  if (sizeChanged || !event || event.type === 'resize') fitDrawCanvas();
 }
 function fitDrawCanvas() {
   const cv = document.getElementById('draw-canvas');
@@ -1965,8 +1976,8 @@ function moreMenuHtml() {
   </div>`;
 }
 function timerHtml(endsAt, dur, paused, remain) {
-  return `<div class="timer num" id="timer-num" data-ends="${endsAt || 0}" data-dur="${dur || 30}" data-paused="${paused ? 1 : 0}" data-remain="${remain || 0}">--</div>
-  <div class="tbar"><div id="timer-bar" style="width:100%"></div></div>`;
+  // المؤقت رقم فقط داخل span معزول: لا شريط تقدم ولا حركة width تضغط GPU كل ثانية
+  return `<span class="timer num" id="timer-num" data-ends="${endsAt || 0}" data-paused="${paused ? 1 : 0}" data-remain="${remain || 0}">--</span>`;
 }
 let lastTickKey = '';
 clearTimerRef('timer');
@@ -1976,15 +1987,16 @@ timers.timer = setInterval(() => {
   let remain;
   if (el.dataset.paused === '1') remain = Number(el.dataset.remain);
   else remain = Math.max(0, Math.ceil((Number(el.dataset.ends) - (Date.now() + clockOffset)) / 1000));
-  el.textContent = remain;
+  // تحديث نص الرقم فقط عند تغيّره فعليًا؛ لا إعادة رسم شاشة ولا لمس عقدة الإدخال
+  const remainText = String(remain);
+  if (el.textContent !== remainText) el.textContent = remainText;
   if (el.dataset.paused !== '1' && Number(el.dataset.ends) > 0) {
     const key = el.dataset.ends + ':' + remain;
     if (remain >= 1 && remain <= 5 && key !== lastTickKey) { lastTickKey = key; sndTick(); }
     if (remain === 0 && key !== lastTickKey) { lastTickKey = key; sndWhistle(); }
   }
-  el.classList.toggle('low', remain <= 5);
-  const bar = document.getElementById('timer-bar');
-  if (bar) bar.style.width = Math.min(100, remain / Math.max(1, Number(el.dataset.dur)) * 100) + '%';
+  const low = remain <= 5;
+  if (el.classList.contains('low') !== low) el.classList.toggle('low', low);
 }, 250);
 function leaderboardHtml() {
   const sorted = [...S.players].sort((a, b) => b.score - a.score);
@@ -2121,7 +2133,7 @@ function renderInner() {
     if (cloudSyncing) abortCloud();
   }
   lastScreenKey = screenKey;
-  if (ui.screen === 'home' || !S) { document.body.classList.remove('draw-lock'); setAppHtml(homeHtml()); lastViewKey = 'home'; syncWakeLock(); return; }
+  if (ui.screen === 'home' || !S) { document.body.classList.remove('draw-lock', 'play-screen'); setAppHtml(homeHtml()); lastViewKey = 'home'; syncWakeLock(); return; }
   let body = '';
   if (S.phase === 'lobby') body = lobbyHtml();
   else if (S.phase === 'game') body = gameHtml();
@@ -2132,6 +2144,8 @@ function renderInner() {
   else if (S.phase === 'tournament-podium') body = tournamentPodiumHtml();
   const drawPlay = S.phase === 'game' && S.game && S.game.mech === 'draw' && S.game.sub !== 'reveal' && !ui.tv && !isSpectator();
   document.body.classList.toggle('draw-lock', !!drawPlay);
+  // أداء شاشة اللعب: إلغاء الظلال/البلور الثقيل أثناء الألعاب واللوحة فقط
+  document.body.classList.toggle('play-screen', S.phase === 'game' || S.phase === 'board');
   const wrapHtml = `<div class="wrap ${ui.tv ? 'tv stage' : 'remote'} ${isSpectator() ? 'display-stage' : ''} ${S.phase === 'lobby' ? 'lobby-wrap' : ''} ${drawPlay ? 'draw-wrap' : ''}">${body}</div>`;
   setAppHtml(drawPlay
     ? `<div class="draw-shell">${headerHtml()}${wrapHtml}</div>` + bottomBarHtml()
