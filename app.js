@@ -26,6 +26,7 @@ const isSpectator = () => myRole === 'display';
 let me = { id: localStorage.getItem('mg-id') || uid(), name: localStorage.getItem('mg-name') || '', emoji: localStorage.getItem('mg-emoji') || '🦁', role: myRole, isSpectator: isSpectator() };
 localStorage.setItem('mg-id', me.id);
 let isHost = false, channel = null, sb = null, connected = false;
+let connShown = false, connGraceTimer = null, channelKey = ''; // مؤشر الاتصال المعروض (مهلة قبل «إعادة اتصال»)
 let S = null;               // الحالة العامة المبثوثة
 let H = null;               // أسرار المضيف فقط (لا تُبث)
 let priv = {};              // رسائل خاصة وصلتني (كلمة سرية إلخ)
@@ -42,6 +43,17 @@ let lastViewKey = ''; // لتتبع دخول لوحة الأسئلة/العود�
 let audioCtx = null;
 
 function toast(msg) { const t = $('#toast'); t.textContent = msg; t.hidden = false; clearTimeout(t._h); t._h = setTimeout(() => t.hidden = true, 2600); }
+// شريط خفيف أعلى الشاشة لرسائل الحساب/السحابة — يختفي بعد ٣ ثوانٍ ولا يحجب منتصف الشاشة
+function notice(msg, ms = 3000) { const t = $('#notice'); if (!t) return toast(msg);
+  t.textContent = msg; t.hidden = false; clearTimeout(t._h); t._h = setTimeout(() => t.hidden = true, ms); }
+// مهلة ٢.٥ ثانية قبل إظهار «إعادة اتصال» حتى لا يرمش المؤشر عند انقطاعات لحظية/إعادة اشتراك
+function setConnected(raw) {
+  connected = raw;
+  if (raw) { clearTimeout(connGraceTimer); connGraceTimer = null; connShown = true; }
+  else if (connShown && !connGraceTimer) {
+    connGraceTimer = setTimeout(() => { connGraceTimer = null; if (!connected) { connShown = false; render(); } }, 2500);
+  }
+}
 function beep(freq, dur = .15, delay = 0) {
   if (ui.muted) return;
   try {
@@ -113,11 +125,21 @@ function freshState(code) {
     stats: { games: {}, cats: {}, players: {}, teams: {} } };
 }
 function connect(code, asHost) {
+  // اشتراك واحد يعتمد على كود الغرفة والدور فقط: لا يُعاد إنشاؤه عند الفلاتر/السكرول/النقاط/إعادة الرسم
+  const key = code + '|' + (asHost ? 'host' : (isSpectator() ? 'display' : 'player'));
+  if (channel && channelKey === key && ['joined', 'joining'].includes(channel.state)) {
+    isHost = asHost; curCode = code; intentionalLeave = false; return;
+  }
   isHost = asHost; curCode = code; intentionalLeave = false;
   if (asHost) { myRole = 'player'; me.role = 'player'; me.isSpectator = false; }
   const presenceId = isSpectator() ? displayId : me.id;
   const gen = ++connGen; // ردود القنوات القديمة بعد إعادة الاتصال تُتجاهل
   ensureSb(); // عميل واحد للحساب والغرف يُعاد استخدامه عند إعادة الاتصال
+  if (channel && sb) { const old = channel; channel = null; sb.removeChannel(old).catch(() => {}); }
+  channelKey = key;
+  connected = false; connShown = true; // عرض متفائل + مهلة: «إعادة اتصال» لا تظهر إلا إن طال الانقطاع
+  clearTimeout(connGraceTimer);
+  connGraceTimer = setTimeout(() => { connGraceTimer = null; if (!connected) { connShown = false; render(); } }, 2500);
   channel = sb.channel('room:' + code, { config: { broadcast: { self: false }, presence: { key: presenceId } } });
   channel.on('broadcast', { event: 'state' }, ({ payload }) => {
     if (gen !== connGen || isHost) return;
@@ -146,7 +168,7 @@ function connect(code, asHost) {
   });
   channel.subscribe(async (status) => {
     if (gen !== connGen) return;
-    connected = status === 'SUBSCRIBED';
+    setConnected(status === 'SUBSCRIBED');
     if (connected) {
       reconnectDelay = 800;
       await channel.track(isSpectator()
@@ -520,6 +542,7 @@ function playedRoundsHtml() {
 // وتصبح السحابة المصدر الأساسي مع نسخة محلية احتياطية تعمل دون اتصال.
 // الجداول وسياسات RLS في supabase-auth.sql — إن لم تُنشأ بعد يبقى كل شيء محليًا بهدوء.
 let authUser = null, authProfile = null, cloudState = 'guest', cloudSyncing = false, cloudFlushTimer = null;
+let cloudSyncQueued = false, cloudRetryTimer = null, cloudRetryDelay = 3000;
 function ensureSb() {
   if (!sb && window.supabase && window.MG_CONFIG)
     sb = window.supabase.createClient(window.MG_CONFIG.SUPABASE_URL, window.MG_CONFIG.SUPABASE_ANON_KEY);
@@ -538,12 +561,12 @@ function authAvatar() {
 function cloudStatusText() {
   if (!authUser) return '';
   if (cloudSyncing) return '☁️ جارٍ المزامنة...';
-  if (cloudState === 'tables-missing') return '☁️ الحفظ السحابي بانتظار التفعيل — بياناتك محفوظة على جهازك';
-  if (cloudState === 'error') return '☁️ تعذرت المزامنة مؤقتًا — بنعيد المحاولة تلقائيًا';
+  // «نشطة» فقط بعد نجاح فعلي لاستعلام/رفع؛ أي فشل = وضع محلي هادئ دون إزعاج
+  if (cloudState !== 'ok') return '☁️ وضع محلي نشط — بياناتك محفوظة على جهازك';
   const pend = loadCloudPending();
   if (pend.rounds.length || pend.packs.length || pend.delRounds.length || pend.clearRounds || pend.profile)
-    return '☁️ فيه تغييرات بانتظار الرفع';
-  return '☁️ متزامن مع حسابك';
+    return '☁️ مزامنة سحابية نشطة — فيه تغييرات بانتظار الرفع';
+  return '☁️ مزامنة سحابية نشطة';
 }
 // قائمة انتظار الرفع: تُحفظ محليًا حتى لا يضيع شيء عند انقطاع الاتصال
 const CLOUD_PENDING_KEY = 'mg-cloud-pending-v1';
@@ -585,8 +608,16 @@ function scheduleCloudFlush() {
   clearTimeout(cloudFlushTimer);
   cloudFlushTimer = setTimeout(() => flushCloudPending(), 1200);
 }
-const isMissingTable = err => !!err && (err.code === '42P01' || err.code === 'PGRST205' ||
+const isMissingTable = err => !!err && (err.code === '42P01' || err.code === 'PGRST205' || err.status === 404 ||
   /does not exist|schema cache|Could not find the table/i.test(err.message || ''));
+// إعادة محاولة تلقائية متدرجة: إن سجّل الدخول قبل إنشاء الجداول أو تأخر تحديث مخطط
+// PostgREST، لا تعلق الحالة على وضع الانتظار — تُعاد المزامنة حتى تنجح فعليًا
+function scheduleCloudRetry() {
+  if (!authUser || cloudRetryTimer) return;
+  const delay = cloudRetryDelay; cloudRetryDelay = Math.min(60000, cloudRetryDelay * 2);
+  cloudRetryTimer = setTimeout(() => { cloudRetryTimer = null; if (authUser && cloudState !== 'ok') syncCloud(); }, delay);
+}
+function cloudOk() { cloudState = 'ok'; cloudRetryDelay = 3000; clearTimeout(cloudRetryTimer); cloudRetryTimer = null; }
 // تحويلات محلي <-> سحابة. مفتاح الدمج الثابت: id المحلي = client_key بالسحابة
 const roundToCloud = r => ({ user_id: authUser.id, client_key: r.id, room_code: r.roomCode || null,
   game_mode: r.gameMode || '', categories: r.categories || [], category_ids: r.categoryIds || [],
@@ -644,7 +675,8 @@ async function pushCloudProfile() {
 }
 // مزامنة كاملة: اسحب السحابة، ادمج مع المحلي دون حذف، احفظ محليًا، ثم ارفع المدمج
 async function syncCloud() {
-  if (!authUser || cloudSyncing || !ensureSb()) return;
+  if (!authUser || !ensureSb()) return;
+  if (cloudSyncing) { cloudSyncQueued = true; return; }
   cloudSyncing = true; render();
   try {
     const [prof, rounds, packs] = await Promise.all([
@@ -681,20 +713,23 @@ async function syncCloud() {
     const pend = loadCloudPending();
     pend.rounds = []; pend.packs = []; pend.profile = false; // المدمج رُفع كله
     saveCloudPending(pend);
-    cloudState = 'ok';
+    cloudOk(); // نجاح فعلي للسحب والرفع معًا
     if (isHost && S) pushState(); else render();
     await flushCloudPending(true); // حذف/مسح معلّق من قبل تسجيل الدخول
   } catch (e) {
     cloudState = isMissingTable(e) ? 'tables-missing' : 'error';
-    if (cloudState === 'tables-missing')
-      toast('تسجيل الدخول شغال ☁️ والحفظ السحابي بانتظار التفعيل — لعبك وسجلك المحلي كما هما');
-  } finally { cloudSyncing = false; render(); }
+    scheduleCloudRetry();
+  } finally { cloudSyncing = false; render();
+    if (cloudSyncQueued) { cloudSyncQueued = false; setTimeout(() => syncCloud(), 0); } }
 }
 // رفع التغييرات المعلقة فقط (جولة/حزمة جديدة، حذف، مسح، ملف) — فشلها لا يوقف اللعب
 async function flushCloudPending(force) {
   if (!authUser || !ensureSb() || (cloudSyncing && !force)) return;
   const pend = loadCloudPending();
-  if (!pend.rounds.length && !pend.packs.length && !pend.delRounds.length && !pend.clearRounds && !pend.profile) return;
+  if (!pend.rounds.length && !pend.packs.length && !pend.delRounds.length && !pend.clearRounds && !pend.profile) {
+    if (cloudState !== 'ok' && !cloudSyncing) syncCloud(); // فحص فعلي بدل بقاء حالة قديمة معلقة
+    return;
+  }
   try {
     if (pend.clearRounds) {
       const { error } = await sb.from('played_rounds').delete().eq('user_id', authUser.id);
@@ -731,10 +766,11 @@ async function flushCloudPending(force) {
       pend.profile = false;
     }
     saveCloudPending(pend);
-    if (cloudState !== 'ok') { cloudState = 'ok'; render(); }
+    if (cloudState !== 'ok') { cloudOk(); render(); }
   } catch (e) {
     saveCloudPending(pend); // تبقى معلقة وتُعاد عند عودة الاتصال/الدخول
     cloudState = isMissingTable(e) ? 'tables-missing' : 'error';
+    scheduleCloudRetry();
   }
 }
 async function checkGoogleEnabled() {
@@ -758,7 +794,7 @@ function initAuth() {
       history.replaceState(null, '', location.pathname + location.search); // تنظيف رابط الدخول السحري
     if (changed || event === 'SIGNED_IN') {
       ui.authOpen = false; renderSheet();
-      toast('أهلًا ' + authDisplayName() + ' ☁️ جارٍ مزامنة جولاتك وحزمك');
+      notice('أهلًا ' + authDisplayName() + ' ☁️ جارٍ مزامنة جولاتك وحزمك');
       setTimeout(() => syncCloud(), 0); // خارج رد النداء حتى لا يتعارض مع قفل الجلسة
     }
     render();
@@ -768,7 +804,7 @@ function initAuth() {
     render();
   }).catch(() => {});
   window.addEventListener('online', () => { if (authUser) syncCloud(); });
-  setInterval(() => { if (authUser) flushCloudPending(); }, 60000);
+  setInterval(() => { if (!authUser) return; if (cloudState !== 'ok') syncCloud(); else flushCloudPending(); }, 60000);
 }
 function authBarHtml() {
   if (!authUser)
@@ -1556,7 +1592,7 @@ function headerHtml() {
     <span class="brand"><img class="app-icon sm" src="icons/icon-192.png" alt="" aria-hidden="true"> <span class="brand-text">ألعاب المجلس</span></span>
     <span class="header-primary">
       <span class="chip code-chip num" title="كود الغرفة">${esc(S.code)}</span>
-      <span class="chip conn-chip"><span class="dot ${connected ? '' : 'off'}"></span>${connected ? 'متصل' : 'إعادة اتصال'}</span>
+      <span class="chip conn-chip"><span class="dot ${connShown ? '' : 'off'}"></span>${connShown ? 'متصل' : 'إعادة اتصال'}</span>
       <span class="chip display-chip">📺 شاشة عرض فقط</span>
     </span>
     <span class="spacer"></span>
@@ -1567,7 +1603,7 @@ function headerHtml() {
     <span class="header-primary">
       <span class="chip code-chip num" title="كود الغرفة">${esc(S.code)}</span>
       <button class="icon-btn" onclick="MG.copyCode()" title="نسخ الكود" aria-label="نسخ كود الغرفة">📋</button>
-      <span class="chip conn-chip"><span class="dot ${connected ? '' : 'off'}"></span>${connected ? 'متصل' : 'إعادة اتصال'}</span>
+      <span class="chip conn-chip"><span class="dot ${connShown ? '' : 'off'}"></span>${connShown ? 'متصل' : 'إعادة اتصال'}</span>
       ${isHost ? `<button class="tool-btn games-btn ${S.phase === 'lobby' ? 'on' : ''}" onclick="MG.goToLobby()" title="العودة لاختيار الألعاب دون تفكيك الغرفة أو فقدان الجولة">🎲 الألعاب</button>` : ''}
     </span>
     <span class="spacer"></span>
@@ -1630,9 +1666,24 @@ function leaderboardHtml() {
 function whatsappSummary(title, lines) {
   return `🎲 *${title}*\n` + lines.join('\n') + `\n\nالعبوا معنا: ${inviteLink()} (كود الغرفة ${S.code})`;
 }
+function setAppHtml(html) {
+  const app = $('#app');
+  // إعادة استخدام عقد الصور المحمّلة نفسها بمفتاح ثابت (تصنيف/أيقونة) حتى لا تومض أو تُعاد عند الفلترة وتحديثات الحالة
+  const keep = new Map();
+  app.querySelectorAll('img[data-cat-id], img.app-icon').forEach(im => {
+    const k = im.dataset.catId ? 'cat:' + im.dataset.catId : 'icon:' + im.getAttribute('src');
+    if (im.complete && im.naturalWidth > 0 && !keep.has(k)) keep.set(k, im);
+  });
+  app.innerHTML = html;
+  if (keep.size) app.querySelectorAll('img[data-cat-id], img.app-icon').forEach(im => {
+    const k = im.dataset.catId ? 'cat:' + im.dataset.catId : 'icon:' + im.getAttribute('src');
+    const old = keep.get(k);
+    if (old && old !== im && old.getAttribute('src') === im.getAttribute('src')) { im.replaceWith(old); keep.delete(k); }
+  });
+}
 function render() {
   const app = $('#app');
-  if (ui.screen === 'home' || !S) { app.innerHTML = homeHtml(); lastViewKey = 'home'; return; }
+  if (ui.screen === 'home' || !S) { setAppHtml(homeHtml()); lastViewKey = 'home'; return; }
   let body = '';
   if (S.phase === 'lobby') body = lobbyHtml();
   else if (S.phase === 'game') body = gameHtml();
@@ -1641,7 +1692,7 @@ function render() {
   else if (S.phase === 'podium') body = podiumHtml(false);
   else if (S.phase === 'board-podium') body = podiumHtml(true);
   else if (S.phase === 'tournament-podium') body = tournamentPodiumHtml();
-  app.innerHTML = headerHtml() + `<div class="wrap ${ui.tv ? 'tv stage' : 'remote'} ${isSpectator() ? 'display-stage' : ''} ${S.phase === 'lobby' ? 'lobby-wrap' : ''}">${body}</div>` + bottomBarHtml();
+  setAppHtml(headerHtml() + `<div class="wrap ${ui.tv ? 'tv stage' : 'remote'} ${isSpectator() ? 'display-stage' : ''} ${S.phase === 'lobby' ? 'lobby-wrap' : ''}">${body}</div>` + bottomBarHtml());
   if (S.phase === 'podium') saveSessionHistory(false);
   if (S.phase === 'board-podium') saveSessionHistory(true);
   syncWakeLock();
@@ -2011,8 +2062,12 @@ function podiumHtml(isBoard) {
         : '<div class="card center" style="margin:0">المضيف يختار اللعبة التالية — خلكم في الغرفة 🎉</div>'}
     </div>`;
 }
-function catImgHtml(cat, h) {
-  return `<img src="${cat.image}" alt="" loading="lazy" onerror="this.outerHTML='<div class=fallback>${cat.emoji}</div>'">`;
+const CAT_FALLBACK = 'images/category-fallback.svg';
+function catImgHtml(cat, idx = 99) {
+  const eager = idx < 6; // أول ٦ ظاهرة تُحمّل فورًا، والباقي كسول
+  return `<img src="${esc(cat.image || CAT_FALLBACK)}" alt="" data-cat-id="${esc(cat.id)}"
+    loading="${eager ? 'eager' : 'lazy'}" decoding="async"${eager ? ' fetchpriority="high"' : ''}
+    onerror="this.onerror=null;this.src='${CAT_FALLBACK}'">`;
 }
 function boardSetupHtml() {
   if (!isHost) return `<div class="card center"><div style="font-size:3rem">🏆</div><h2>المضيف يجهّز لوحة الأسئلة</h2>
@@ -2049,10 +2104,10 @@ function boardSetupHtml() {
   <div class="filters">${groups.map(([k, t]) => {
     const count = k === 'all' ? allCats().length : allCats().filter(c => c.group === k).length;
     return `<button class="filter-btn ${ui.catFilter === k ? 'sel' : ''}" onclick="MG.catFilter('${k}')">${t} <span class="num">${count}</span></button>`; }).join('')}</div>
-  <div class="cat-grid">${shown.map(cat => {
+  <div class="cat-grid">${shown.map((cat, ci) => {
     const idx = cfg.cats.indexOf(cat.id);
     return `<button class="cat-card ${idx >= 0 ? 'sel' : ''}" onclick="MG.toggleCat('${cat.id}')">
-      ${idx >= 0 ? `<span class="order num">${idx + 1}</span>` : ''}${cat.custom ? '<div class="fallback">✍️</div>' : catImgHtml(cat)}
+      ${idx >= 0 ? `<span class="order num">${idx + 1}</span>` : ''}${cat.custom ? '<div class="fallback">✍️</div>' : catImgHtml(cat, ci)}
       <div class="ct">${cat.emoji} ${esc(cat.title)} ${cat.custom ? '<span class="badge violet">حزمة خاصة</span>' : ''}</div></button>`; }).join('') ||
       '<p class="muted">ما لقينا تصنيف بهذا الاسم</p>'}</div>
   <div class="card pb36 scroll-mb36"><h3>قيم النقاط</h3>
@@ -2083,8 +2138,8 @@ function boardHtml() {
   if (b.open) html += boardQuestionHtml(b);
   else {
     html += `<div class="board-scroll"><div class="board ${ui.tv ? 'tv' : ''}">
-      ${b.cats.map(catId => { const cat = catById(catId);
-        return `<div class="bhead">${cat.image ? catImgHtml(cat) : `<div class="fallback">${cat.emoji}</div>`}<span>${esc(cat.title)}</span></div>`; }).join('')}
+      ${b.cats.map((catId, ci) => { const cat = catById(catId);
+        return `<div class="bhead">${cat.image ? catImgHtml(cat, ci) : `<div class="fallback">${cat.emoji}</div>`}<span>${esc(cat.title)}</span></div>`; }).join('')}
       ${[0,1,2,3,4,5].map(row => b.cats.map(catId => {
         const cell = b.cells.find(c => c.cat === catId && c.row === row);
         const tier = 'v' + (Math.floor(row / 2) + 1); // صفان لكل قيمة: 100 أزرق، 300 ذهبي، 500 بنفسجي
@@ -2119,7 +2174,7 @@ function boardQuestionHtml(b) {
     ${timerHtml(o.endsAt, o.dur, o.paused, o.remain)}
     ${o.timeUp ? '<p class="center" style="color:var(--red);font-weight:800">⏰ انتهى الوقت!</p>' : ''}
     <div class="prompt">${esc(o.q)}</div>`;
-  if (o.img) html += `<img class="qimg" id="qimg" src="${o.img}" alt="" onerror="this.remove()">
+  if (o.img) html += `<img class="qimg" id="qimg" src="${esc(o.img)}" alt="" decoding="async" onerror="this.onerror=null;this.src='${CAT_FALLBACK}'">
     ${isSpectator() ? '' : '<div class="center" style="margin:8px 0"><button class="tool-btn" onclick="MG.zoomImg(this)">🔍 تكبير</button></div>'}`;
   if (!o.revealed) {
     html += `<p class="muted center">إجابات سرية وصلت: <span class="num">${b.secretCount}</span> 🔒 (لا تظهر حتى كشف الجواب)</p>`;
@@ -2384,7 +2439,9 @@ window.MG = {
 };
 window.__MG = { get S() { return S; }, get isHost() { return isHost; }, get role() { return myRole; }, get isSpectator() { return isSpectator(); }, get displayId() { return displayId; }, me, MG: window.MG, boardQid, gameQid,
   loadPlayedRounds, excludedQuestionIds, mergePlayedRounds, mergeCustomPacks, loadCloudPending,
-  get authUser() { return authUser; }, get cloudState() { return cloudState; } };
+  get authUser() { return authUser; }, get cloudState() { return cloudState; },
+  get connected() { return connected; }, get connShown() { return connShown; },
+  get channelState() { return channel ? channel.state : null; }, cloudStatusText };
 initAuth();
 render();
 (function autoRejoin() {

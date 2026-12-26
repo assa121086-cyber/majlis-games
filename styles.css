@@ -95,6 +95,7 @@ label.lbl{display:block;margin:14px 0 6px;font-weight:600;color:var(--muted)}
 .badges3{display:flex;gap:8px;flex-wrap:wrap;margin:14px 0}
 .badges3 .chip{font-weight:700}
 .example{background:#0D1424;border:1px dashed var(--line);border-radius:.9rem;padding:12px 14px;color:var(--muted)}
+.notice{position:fixed;top:calc(10px + var(--safe-t));left:50%;transform:translateX(-50%);background:rgba(30,42,68,.96);color:var(--text);border:1px solid var(--line);padding:8px 16px;border-radius:999px;z-index:95;font-weight:700;font-size:.88rem;max-width:92vw;text-align:center;box-shadow:0 10px 30px rgba(0,0,0,.45)}
 .toast{position:fixed;bottom:calc(96px + var(--safe-b));left:50%;transform:translateX(-50%);background:#1E2A44;color:#fff;border:1px solid var(--line);padding:12px 20px;border-radius:999px;z-index:90;font-weight:700;max-width:92vw;text-align:center}
 #confetti{position:fixed;inset:0;pointer-events:none;z-index:80}
 .podium{display:flex;align-items:flex-end;justify-content:center;gap:14px;margin:30px 0}
