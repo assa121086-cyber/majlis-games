@@ -38,7 +38,159 @@ let ui = { screen: 'home', mode: 'create', code: new URLSearchParams(location.se
   authOpen: false, authTab: 'login', authEmail: '', authPassword: '', authName: '', authShowPass: false, authMsg: '', authBusy: false };
 let clockOffset = 0; // فرق ساعة المضيف عن هذا الجهاز لحساب المؤقت من endsAt
 let curCode = '', intentionalLeave = false, reconnectTimer = null, reconnectDelay = 800, lastBackupAt = 0, connGen = 0;
-let drawCtx = null, drawState = { color: '#111827', size: 5, strokes: [], drawing: false, lastSent: 0 };
+let drawCtx = null, drawState = { color: '#111827', size: 5, strokes: [], drawing: false, lastSent: 0,
+  key: '', nextStroke: 1, batchSeq: 0, cur: null, flushTimer: null, version: 0 };
+// مخزن ضربات المخمّنين/شاشة العرض (مرجع ثابت): يُرسم منه فقط عند ضربات جديدة أو
+// لقطة أو تغيّر جولة — تحديثات المؤقت/الحضور لا تمسحه ولا تعيد رسمه.
+const drawRemote = { key: '', seq: 0, strokes: new Map(), img: '', dirty: true, lastSyncReq: 0 };
+const DRAW_W = 640, DRAW_H = 480; // نسبة 4/3
+const flatPts = pts => pts.flatMap(p => [Math.round(p.x), Math.round(p.y)]);
+const unflatPts = p => { const out = []; for (let i = 0; i + 1 < (p || []).length; i += 2) out.push({ x: p[i], y: p[i + 1] }); return out; };
+const compactStroke = st => ({ i: st.id, c: st.color, s: st.size, p: flatPts(st.pts) });
+const expandStroke = cs => ({ id: cs.i, color: cs.c || '#111827', size: cs.s || 5, pts: unflatPts(cs.p), sent: (cs.p || []).length / 2 });
+function applyBatchToStroke(st, batch) {
+  // دمج نقاط دفعة عند إزاحتها: دفعة مفقودة لا تفسد ما بعدها، ولقطة لاحقة تسد الفجوة
+  const pts = unflatPts(batch.pts), off = batch.off || 0;
+  pts.forEach((pt, i) => { st.pts[off + i] = pt; });
+  st.pts = st.pts.filter(Boolean);
+  if (batch.color) st.color = batch.color;
+  if (batch.size) st.size = batch.size;
+  return st;
+}
+function resetDrawLocal(key) {
+  clearTimeout(drawState.flushTimer); drawState.flushTimer = null;
+  drawState.key = key || ''; drawState.strokes = []; drawState.cur = null;
+  drawState.nextStroke = 1; drawState.batchSeq = 0; drawState.drawing = false; drawState.version++;
+}
+function ensureDrawRemoteKey(key) {
+  if (key && drawRemote.key !== key) {
+    drawRemote.key = key; drawRemote.seq = 0; drawRemote.strokes = new Map(); drawRemote.img = ''; drawRemote.dirty = true;
+  }
+}
+function currentDrawGame() {
+  return (S && S.phase === 'game' && S.game && S.game.mech === 'draw') ? S.game : null;
+}
+function requestDrawSnapshot(force) {
+  const g = currentDrawGame(); if (!g || !g.drawKey) return;
+  const now = Date.now();
+  if (!force && now - drawRemote.lastSyncReq < 1200) return; // مهلة مزامنة هادئة
+  drawRemote.lastSyncReq = now;
+  sendAct('draw-sync', { key: g.drawKey, haveSeq: drawRemote.seq });
+}
+function paintStrokes(ctx, strokes, w, h) {
+  ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, w, h);
+  strokes.forEach(st => drawStroke(ctx, st));
+}
+function paintDrawView() {
+  const cv = document.getElementById('draw-view-canvas'); if (!cv) return;
+  const g = currentDrawGame();
+  if (g && g.drawKey) ensureDrawRemoteKey(g.drawKey);
+  const img = drawRemote.img || (g && g.img) || '';
+  const paintKey = drawRemote.key + ':' + drawRemote.seq + ':' + drawRemote.strokes.size + ':' + (img ? img.length : 0);
+  const hint = document.getElementById('draw-wait-hint');
+  if (hint) hint.hidden = !!(drawRemote.strokes.size || img);
+  if (cv._mgPainted === paintKey && !drawRemote.dirty) return;
+  cv._mgPainted = paintKey; drawRemote.dirty = false;
+  const ctx = cv.getContext('2d'); if (!ctx) return;
+  if (drawRemote.strokes.size) { paintStrokes(ctx, [...drawRemote.strokes.values()], cv.width, cv.height); return; }
+  ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, cv.width, cv.height);
+  if (img) { // لقطة صورة احتياطية (استئناف/جولة قديمة) حتى تصل الضربات
+    const im = new Image();
+    im.onload = () => { if (cv._mgPainted === paintKey && !drawRemote.strokes.size) ctx.drawImage(im, 0, 0, cv.width, cv.height); };
+    im.src = img;
+  }
+}
+function applyDrawEvent(payload) {
+  if (!payload) return;
+  if (payload.to && payload.to !== '*' && payload.to !== me.id && payload.to !== displayId) return;
+  const g = currentDrawGame();
+  if (payload.key) ensureDrawRemoteKey(payload.key);
+  if (payload.kind === 'snapshot') {
+    drawRemote.strokes = new Map((payload.strokes || []).map(cs => [cs.i, expandStroke(cs)]));
+    drawRemote.seq = payload.seq || 0;
+    if (payload.img) drawRemote.img = payload.img;
+    drawRemote.dirty = true;
+    // رسّام حدّث صفحته: يستعيد ضرباته من اللقطة ليكمل/يتراجع، وإن عنده ضربات محلية لا تُستبدل
+    if (g && g.actorId === me.id && !drawState.strokes.length && drawRemote.strokes.size) {
+      drawState.key = payload.key;
+      drawState.strokes = [...drawRemote.strokes.values()];
+      drawState.nextStroke = Math.max(0, ...drawState.strokes.map(st => st.id || 0)) + 1;
+      drawState.version++;
+      render(); return;
+    }
+  } else if (payload.kind === 'batch' && payload.batch) {
+    const b = payload.batch;
+    let st = drawRemote.strokes.get(b.strokeId);
+    if (!st) { st = { id: b.strokeId, color: b.color, size: b.size, pts: [] }; drawRemote.strokes.set(b.strokeId, st); }
+    applyBatchToStroke(st, b);
+    drawRemote.seq = Math.max(drawRemote.seq, payload.seq || 0);
+    drawRemote.dirty = true;
+  } else if (payload.kind === 'op') {
+    if (payload.op === 'clear') drawRemote.strokes.clear();
+    else if (payload.op === 'undo') {
+      if (payload.strokeId != null) drawRemote.strokes.delete(payload.strokeId);
+      else { const ks = [...drawRemote.strokes.keys()]; if (ks.length) drawRemote.strokes.delete(ks[ks.length - 1]); }
+    }
+    drawRemote.seq = Math.max(drawRemote.seq, payload.seq || 0);
+    drawRemote.dirty = true;
+  } else if (payload.kind === 'img') {
+    if (payload.img) drawRemote.img = payload.img;
+    drawRemote.dirty = true;
+  } else return;
+  // رسم مباشر على الكانفاس دون إعادة رسم الشاشة: الكتابة والكيبورد لا يتأثران
+  if (document.getElementById('draw-view-canvas')) paintDrawView();
+  else if (g && !(g.actorId === me.id)) render();
+}
+function broadcastDraw(payload) {
+  if (channel && connected) channel.send({ type: 'broadcast', event: 'draw', payload });
+}
+function hostDrawStore() {
+  const g = currentDrawGame(); if (!g) return null;
+  if (!H.drawSync || H.drawSync.key !== (g.drawKey || '')) {
+    H.drawSync = { key: g.drawKey || '', strokes: [], seq: g.drawSeq || 0, seen: {}, img: g.img || '' };
+  }
+  return H.drawSync;
+}
+function hostDrawSnapshot(to) {
+  const g = currentDrawGame(); if (!g || !isHost) return;
+  const store = hostDrawStore();
+  const payload = { kind: 'snapshot', to: to || '*', key: g.drawKey || store.key,
+    seq: store.seq, strokes: store.strokes, img: g.img || store.img || '' };
+  if (payload.to === me.id) applyDrawEvent(payload);
+  else broadcastDraw(payload);
+}
+function hostApplyDrawBatch(from, data) {
+  const g = currentDrawGame();
+  if (!g || from !== g.actorId || !data || (g.drawKey && data.key !== g.drawKey)) return;
+  const store = hostDrawStore();
+  const seenKey = data.strokeId + ':' + data.batch;
+  if (store.seen[seenKey]) return; // دفعة مكررة
+  store.seen[seenKey] = 1;
+  let cs = store.strokes.find(x => x.i === data.strokeId);
+  if (!cs) { cs = { i: data.strokeId, c: data.color, s: data.size, p: [] }; store.strokes.push(cs); }
+  const st = expandStroke(cs); applyBatchToStroke(st, data);
+  Object.assign(cs, compactStroke(st));
+  store.seq++; g.drawSeq = store.seq;
+  const payload = { kind: 'batch', key: g.drawKey, seq: store.seq, batch: data };
+  if (g.actorId !== me.id) applyDrawEvent(payload); // المضيف المخمّن يرسم فورًا دون انتظار بثه
+  broadcastDraw(payload);
+  saveHostBackup();
+}
+function hostApplyDrawOp(from, data) {
+  const g = currentDrawGame();
+  if (!g || from !== g.actorId || !data || (g.drawKey && data.key !== g.drawKey)) return;
+  const store = hostDrawStore();
+  if (data.op === 'clear') store.strokes = [];
+  else if (data.op === 'undo') {
+    if (data.strokeId != null) store.strokes = store.strokes.filter(x => x.i !== data.strokeId);
+    else store.strokes.pop();
+  } else return;
+  store.seq++; g.drawSeq = store.seq;
+  const payload = { kind: 'op', key: g.drawKey, seq: store.seq, op: data.op, strokeId: data.strokeId };
+  if (g.actorId !== me.id) applyDrawEvent(payload);
+  broadcastDraw(payload);
+  saveHostBackup();
+}
 let lastViewKey = ''; // لتتبع دخول لوحة الأسئلة/العودة إليها وإعادة التمرير للأعلى
 // كتابة الجوال (iOS Safari): نص الإجابة حالة محلية في عقدة الحقل نفسها؛
 // تحديثات Realtime/المؤقت لا تعيد رسمها ولا تسحب تركيزها ولا تقفز بالتمرير.
@@ -116,14 +268,16 @@ function syncKeyboardInset(event) {
   if (sizeChanged || !event || event.type === 'resize') fitDrawCanvas();
 }
 function fitDrawCanvas() {
-  const cv = document.getElementById('draw-canvas');
-  if (!cv || !cv.parentElement) return;
-  const wrap = cv.parentElement;
-  const availW = wrap.clientWidth, availH = wrap.clientHeight;
-  if (!availW || !availH) return; // تخطيط لم يُقَس بعد (jsdom/إخفاء): CSS يحفظ النسبة
-  const scale = Math.min(availW / cv.width, availH / cv.height);
-  cv.style.width = Math.max(1, Math.floor(cv.width * scale)) + 'px';
-  cv.style.height = Math.max(1, Math.floor(cv.height * scale)) + 'px';
+  ['draw-canvas', 'draw-view-canvas'].forEach(id => {
+    const cv = document.getElementById(id);
+    if (!cv || !cv.parentElement) return;
+    const wrap = cv.parentElement;
+    const availW = wrap.clientWidth, availH = wrap.clientHeight;
+    if (!availW || !availH) return; // تخطيط لم يُقَس بعد (jsdom/إخفاء): CSS يحفظ النسبة
+    const scale = Math.min(availW / cv.width, availH / cv.height);
+    cv.style.width = Math.max(1, Math.floor(cv.width * scale)) + 'px';
+    cv.style.height = Math.max(1, Math.floor(cv.height * scale)) + 'px';
+  });
 }
 if (window.visualViewport) {
   window.visualViewport.addEventListener('resize', syncKeyboardInset);
@@ -293,9 +447,14 @@ function connect(code, asHost) {
       if (payload.sentAt) clockOffset = payload.sentAt - Date.now();
       if ((S.phase === 'podium' || S.phase === 'board-podium' || S.phase === 'tournament-podium') && wasPhase !== S.phase) { confetti(); sndWin(); }
       if (S.lastFx && S.lastFx.id !== ui.lastFxId) { ui.lastFxId = S.lastFx.id; playFx(S.lastFx.kind); }
-      render(); }
+      render();
+      // متأخر/معاد اتصال: إن فاتتنا ضربات نطلب لقطة كاملة بدل كانفاس أبيض
+      const dg = currentDrawGame();
+      if (dg && dg.drawKey && (drawRemote.key !== dg.drawKey || (dg.drawSeq || 0) > drawRemote.seq))
+        requestDrawSnapshot(); }
   });
   channel.on('broadcast', { event: 'act' }, ({ payload }) => { if (gen === connGen && isHost) hostAction(payload); });
+  channel.on('broadcast', { event: 'draw' }, ({ payload }) => { if (gen === connGen) applyDrawEvent(payload); });
   channel.on('broadcast', { event: 'priv' }, ({ payload }) => {
     if (gen !== connGen) return;
     if (!isSpectator() && payload.to === me.id) { priv[payload.kind] = payload.data; render(); }
@@ -320,9 +479,10 @@ function connect(code, asHost) {
       await channel.track(isSpectator()
         ? { id: displayId, role: 'display', isSpectator: true, host: false }
         : { id: me.id, name: me.name, emoji: me.emoji, host: isHost, role: isHost ? 'host' : 'player', isSpectator: false });
-      if (isHost) pushState();
+      if (isHost) { pushState(); hostDrawSnapshot('*'); }
       else if (isSpectator()) sendAct('sync', { role: 'display', isSpectator: true });
       else { sendAct('join', { name: me.name, emoji: me.emoji, role: 'player' }); sendAct('sync', {}); }
+      if (!isHost) requestDrawSnapshot(true); // إعادة اتصال: لقطة رسمة فورية
     } else if (!intentionalLeave && ['CHANNEL_ERROR','TIMED_OUT','CLOSED'].includes(status)) {
       scheduleReconnect();
     }
@@ -356,7 +516,7 @@ function pushState() {
 }
 function sendAct(type, data = {}) {
   // شاشة العرض مستمع فقط: لا إجابة ولا تصويت ولا جرس ولا أي فعل لعب
-  if (isSpectator() && type !== 'sync') return;
+  if (isSpectator() && type !== 'sync' && type !== 'draw-sync') return; // العرض يطلب لقطة رسمة فقط، لا أفعال لعب
   const payload = { type, from: isSpectator() ? displayId : me.id,
     role: isSpectator() ? 'display' : (isHost ? 'host' : 'player'),
     isSpectator: isSpectator(), data };
@@ -496,7 +656,7 @@ function activePlayers() { return S.players.filter(p => p.online !== false); }
 function hostAction({ type, from, data }) {
   if (!S) return;
   if (type === 'join') {
-    if (data && (data.role === 'display' || data.isSpectator)) { pushState(); return; }
+    if (data && (data.role === 'display' || data.isSpectator)) { pushState(); hostDrawSnapshot(from); return; }
     let p = playerById(from);
     if (!p) { p = { id: from, name: data.name || 'لاعب', emoji: data.emoji || '🙂', score: 0, host: false, online: true }; S.players.push(p); }
     else { p.name = data.name || p.name; p.emoji = data.emoji || p.emoji; p.online = true; }
@@ -504,9 +664,10 @@ function hostAction({ type, from, data }) {
     pushState();
     // إعادة إرسال الأسرار الخاصة لهذا اللاعب إن كانت الجولة جارية
     if (H.secret && H.secret.priv && H.secret.priv[from]) Object.entries(H.secret.priv[from]).forEach(([k, v]) => sendPriv(from, k, v));
+    hostDrawSnapshot(from); // لاعب متأخر يستلم الرسمة كاملة فور دخوله
     return;
   }
-  if (type === 'sync') { pushState(); return; }
+  if (type === 'sync' || type === 'draw-sync') { pushState(); hostDrawSnapshot(from); return; }
   // أي فعل لعب من جهاز ليس لاعبًا مسجلًا (شاشة عرض أو غريب) يُتجاهل بالكامل
   if (!playerById(from)) return;
   // إعادة محاولة الإرسال المتفائل تحمل نفس _mid: المكرر يُتجاهل حتى لا تتضاعف إجابة/تخمين
@@ -1258,6 +1419,7 @@ function resumeRound() {
     Object.entries(H.secret.priv).forEach(([pid, kinds]) =>
       Object.entries(kinds).forEach(([k, v]) => sendPriv(pid, k, v)));
   pushState();
+  hostDrawSnapshot('*'); // استئناف: الرسمة تعود لكل الأجهزة بلقطة كاملة
   toast('استؤنفت الجولة من حيث وقفت ▶️');
 }
 function discardSnapshot() {
@@ -1505,7 +1667,9 @@ function setupRound() {
   } else if (mech === 'draw' || mech === 'forbidden') {
     const actor = players[(round - 1) % players.length];
     base.actorId = actor.id; base.guesses = []; base.img = null; base.clues = [];
-    if (mech === 'draw') { const w = pickPrompt(S.game.id, bank); H.secret.word = w; base.prompt = 'خمّنوا الرسمة!'; setPriv(actor.id, 'word', { word: w }); }
+    if (mech === 'draw') { const w = pickPrompt(S.game.id, bank); H.secret.word = w; base.prompt = 'خمّنوا الرسمة!'; setPriv(actor.id, 'word', { word: w });
+      base.drawKey = uid(); base.drawSeq = 0;
+      H.drawSync = { key: base.drawKey, strokes: [], seq: 0, seen: {}, img: '' }; }
     else { const [w, forb] = pickPrompt(S.game.id, bank); H.secret = { word: w, forb }; base.prompt = 'خمّنوا الكلمة من تلميحات الشارح'; setPriv(actor.id, 'word', { word: w, forb }); }
   }
   base.endsAt = Date.now() + base.dur * 1000;
@@ -1542,7 +1706,15 @@ function gameAction(type, from, data) {
     }
     return pushState();
   }
-  if (type === 'draw-img' && from === g.actorId) { g.img = data.img; return pushState(); }
+  if (type === 'draw-batch') return hostApplyDrawBatch(from, data);
+  if (type === 'draw-op') return hostApplyDrawOp(from, data);
+  if (type === 'draw-img' && from === g.actorId) {
+    // لقطة صورة احتياطية فقط: لا بث حالة كاملة عند كل ضربة
+    g.img = data.img; const store = hostDrawStore(); if (store) store.img = data.img;
+    if (g.actorId !== me.id) applyDrawEvent({ kind: 'img', key: g.drawKey, img: data.img });
+    broadcastDraw({ kind: 'img', key: g.drawKey, img: data.img });
+    saveHostBackup(); return;
+  }
   if (type === 'clue' && from === g.actorId) {
     const t = String(data.text || '').trim(); if (!t) return;
     const bad = (H.secret.forb || []).find(f => norm(t).includes(norm(f)));
@@ -1975,9 +2147,16 @@ function moreMenuHtml() {
     ${item('MG.leave()', '🚪 مغادرة الغرفة', 'danger')}
   </div>`;
 }
+let lastTimerKnown = null; // آخر رقم معروف: تأخر tick/مزامنة لا يعرض --
 function timerHtml(endsAt, dur, paused, remain) {
   // المؤقت رقم فقط داخل span معزول: لا شريط تقدم ولا حركة width تضغط GPU كل ثانية
-  return `<span class="timer num" id="timer-num" data-ends="${endsAt || 0}" data-paused="${paused ? 1 : 0}" data-remain="${remain || 0}">--</span>`;
+  let initial;
+  if (paused) initial = Math.max(0, Math.round(remain || 0));
+  else if (endsAt) initial = Math.max(0, Math.ceil((endsAt - (Date.now() + clockOffset)) / 1000));
+  else initial = lastTimerKnown != null ? lastTimerKnown : (dur || 0);
+  if (dur) initial = Math.min(initial, dur);
+  lastTimerKnown = initial;
+  return `<span class="timer num" id="timer-num" data-ends="${endsAt || 0}" data-paused="${paused ? 1 : 0}" data-remain="${remain || 0}">${initial}</span>`;
 }
 let lastTickKey = '';
 clearTimerRef('timer');
@@ -1986,7 +2165,9 @@ timers.timer = setInterval(() => {
   const el = document.getElementById('timer-num'); if (!el) return;
   let remain;
   if (el.dataset.paused === '1') remain = Number(el.dataset.remain);
-  else remain = Math.max(0, Math.ceil((Number(el.dataset.ends) - (Date.now() + clockOffset)) / 1000));
+  else if (Number(el.dataset.ends) > 0) remain = Math.max(0, Math.ceil((Number(el.dataset.ends) - (Date.now() + clockOffset)) / 1000));
+  else remain = lastTimerKnown != null ? lastTimerKnown : 0; // مهلة مزامنة هادئة: آخر رقم معروف
+  lastTimerKnown = remain;
   // تحديث نص الرقم فقط عند تغيّره فعليًا؛ لا إعادة رسم شاشة ولا لمس عقدة الإدخال
   const remainText = String(remain);
   if (el.textContent !== remainText) el.textContent = remainText;
@@ -2036,6 +2217,7 @@ function setAppHtml(html) {
   // إعادة استخدام عقدة QR ولوحة الرسم: توليد QR ورسم كل الخطوط عند كل تحديث حالة ثقيل
   const oldQr = document.getElementById('qr');
   const oldCanvas = document.getElementById('draw-canvas');
+  const oldViewCanvas = document.getElementById('draw-view-canvas');
   // عقدة AnswerInputBar نفسها تبقى عبر تحديثات المؤقت/الحضور/Realtime (نص وتركيز وحالة إرسال)
   const focusedBarId = focusedAnswerField() ? focusedAnswerField().id : null;
   const oldBars = new Map();
@@ -2052,6 +2234,8 @@ function setAppHtml(html) {
   if (oldQr && newQr && oldQr !== newQr && oldQr.dataset.qrKey) newQr.replaceWith(oldQr);
   const newCanvas = document.getElementById('draw-canvas');
   if (oldCanvas && newCanvas && oldCanvas !== newCanvas) newCanvas.replaceWith(oldCanvas);
+  const newViewCanvas = document.getElementById('draw-view-canvas');
+  if (oldViewCanvas && newViewCanvas && oldViewCanvas !== newViewCanvas) newViewCanvas.replaceWith(oldViewCanvas);
   app.querySelectorAll('.answer-bar[data-answer-field]').forEach(b => {
     const old = oldBars.get(b.dataset.answerField + '|' + b.dataset.answerCtx);
     if (old && old !== b) {
@@ -2361,7 +2545,7 @@ function gameHtml() {
     else if (g.mech === 'out' && g.sub === 'rescue')
       stage = `<div class="prompt">🛟 انكشف اللي برا السالفة ويحاول يخمّن الكلمة من جواله…</div>`;
     else if (g.mech === 'draw')
-      stage = `<div class="prompt">🎨 خمّنوا الرسمة!</div>${g.img ? `<img class="qimg" style="background:#fff" src="${g.img}" alt="الرسمة" decoding="async">` : '<div class="card center">الرسّام يرسم الحين…</div>'}
+      stage = `<div class="prompt">🎨 خمّنوا الرسمة!</div><div class="draw-canvas-wrap tv-draw"><canvas class="draw" id="draw-view-canvas" width="640" height="480" aria-label="الرسمة"></canvas><div class="draw-wait-hint" id="draw-wait-hint">الرسّام يرسم الحين… 🎨</div></div>
         ${(g.guesses || []).length ? `<div class="card"><h3>التخمينات</h3>${g.guesses.slice(-6).map(x => `<div>${x.emoji} <b>${esc(x.name)}:</b> ${esc(x.text)}</div>`).join('')}</div>` : ''}`;
     else if (g.mech === 'forbidden')
       stage = `<div class="prompt">🚫 خمّنوا الكلمة من التلميحات</div>
@@ -2450,8 +2634,8 @@ function gameHtml() {
              <button class="tool-btn" onclick="MG.drawUndo()">↩️ تراجع</button>
              <button class="tool-btn" onclick="MG.drawClear()">🧹 مسح</button>
            </div>
-           <div class="draw-canvas-wrap"><canvas class="draw" id="draw-canvas" width="640" height="420"></canvas></div>`
-        : `<div class="draw-canvas-wrap">${g.img ? `<img class="draw-img" src="${g.img}" alt="الرسمة" decoding="async">` : `<div class="card center draw-wait">الرسّام يرسم الحين... 🎨</div>`}</div>`;
+           <div class="draw-canvas-wrap"><canvas class="draw" id="draw-canvas" width="640" height="480"></canvas></div>`
+        : `<div class="draw-canvas-wrap"><canvas class="draw" id="draw-view-canvas" width="640" height="480" aria-label="الرسمة"></canvas><div class="draw-wait-hint" id="draw-wait-hint">الرسّام يرسم الحين... 🎨</div></div>`;
     } else {
       if (iAmActor) {
         const w = priv.word || {};
@@ -2475,9 +2659,11 @@ function gameHtml() {
 }
 function revealHtml(g) {
   const r = g.reveal || { rows: [], mult: 1 };
+  const drawFinal = g.mech === 'draw'
+    ? `<div class="draw-canvas-wrap reveal-draw"><canvas class="draw" id="draw-view-canvas" width="640" height="480" aria-label="الرسمة النهائية"></canvas></div>` : '';
   const maxCount = Math.max(1, ...r.rows.map(x => x.count || 0));
   return `<div class="prompt">النتيجة 🎉${r.mult === 2 ? ' <span class="badge amber">مضاعفة ×٢</span>' : ''}</div>
-    ${g.revealNote ? `<p class="center" style="font-size:1.15rem">${esc(g.revealNote)}</p>` : ''}
+    ${g.revealNote ? `<p class="center" style="font-size:1.15rem">${esc(g.revealNote)}</p>` : ''}${drawFinal}
     <div class="card">${r.rows.map(row => `<div class="result-row">
       ${row.img ? `<img src="${row.img}" style="width:74px;height:56px;object-fit:cover;border-radius:8px" alt="" decoding="async" loading="lazy">` : ''}
       <div style="flex:1"><b>${esc(row.label)}</b>${row.detail ? `<div class="muted small">${esc(row.detail)}</div>` : ''}
@@ -2671,32 +2857,55 @@ function afterRender() {
     }
   }
   initDrawCanvas();
+  paintDrawView();
   fitDrawCanvas();
+}
+function queueDrawFlush(force) {
+  const cur = drawState.cur; if (!cur) return;
+  const flush = () => {
+    drawState.flushTimer = null;
+    const c = drawState.cur; if (!c) return;
+    const from = c.sent || 0;
+    if (from >= c.pts.length && !force) return;
+    const pts = c.pts.slice(from);
+    c.sent = c.pts.length;
+    sendAct('draw-batch', { key: drawState.key, strokeId: c.id, batch: ++drawState.batchSeq,
+      color: c.color, size: c.size, off: from, pts: flatPts(pts), done: !!force });
+  };
+  if (force) { clearTimeout(drawState.flushTimer); flush(); return; }
+  if (!drawState.flushTimer) drawState.flushTimer = setTimeout(flush, 60); // تجميع 60ms
 }
 function initDrawCanvas() {
   const cv = document.getElementById('draw-canvas');
   if (!cv) { drawCtx = null; return; }
+  const g = currentDrawGame();
+  if (g && g.drawKey && drawState.key !== g.drawKey) resetDrawLocal(g.drawKey); // جولة جديدة: لا رسمة سابقة
   drawCtx = cv.getContext('2d');
   if (cv._mgInit) {
-    // نفس العقدة المحفوظة: لا إعادة رسم كل الخطوط إلا عند تراجع/مسح فعلي
-    if (cv._mgStrokeCount !== drawState.strokes.length) {
-      drawCtx.fillStyle = '#fff'; drawCtx.fillRect(0, 0, cv.width, cv.height);
-      drawState.strokes.forEach(st => drawStroke(drawCtx, st));
-      cv._mgStrokeCount = drawState.strokes.length;
+    // نفس العقدة المحفوظة: إعادة رسم من مخزن الضربات فقط عند تراجع/مسح/استعادة
+    if (cv._mgVersion !== drawState.version) {
+      paintStrokes(drawCtx, drawState.strokes, cv.width, cv.height);
+      cv._mgVersion = drawState.version;
     }
     return;
   }
-  cv._mgInit = true; cv._mgStrokeCount = drawState.strokes.length;
-  drawCtx.fillStyle = '#fff'; drawCtx.fillRect(0, 0, cv.width, cv.height);
-  drawState.strokes.forEach(st => drawStroke(drawCtx, st));
-  let cur = null;
+  cv._mgInit = true; cv._mgVersion = drawState.version;
+  paintStrokes(drawCtx, drawState.strokes, cv.width, cv.height);
   const pos = e => { const r = cv.getBoundingClientRect();
     return { x: (e.clientX - r.left) / r.width * cv.width, y: (e.clientY - r.top) / r.height * cv.height }; };
-  cv.onpointerdown = e => { cv.setPointerCapture(e.pointerId); cur = { color: drawState.color, size: drawState.size, pts: [pos(e)] }; drawState.drawing = true; };
-  cv.onpointermove = e => { if (!cur) return; const pts = cur.pts; const last = pts[pts.length - 1]; const p = pos(e);
-    if (last && Math.hypot(p.x - last.x, p.y - last.y) < 2) return; // تخفيف نقاط الرسم المتقاربة
-    pts.push(p); drawStroke(drawCtx, cur, true); sendDrawImg(cv); };
-  cv.onpointerup = () => { if (cur) { drawState.strokes.push(cur); cur = null; cv._mgStrokeCount = drawState.strokes.length; } drawState.drawing = false; sendDrawImg(cv, true); };
+  cv.onpointerdown = e => { try { cv.setPointerCapture(e.pointerId); } catch (err) {}
+    drawState.cur = { id: drawState.nextStroke++, color: drawState.color, size: drawState.size, pts: [pos(e)], sent: 0 };
+    drawState.drawing = true; queueDrawFlush(); };
+  cv.onpointermove = e => { const cur = drawState.cur; if (!cur) return;
+    const last = cur.pts[cur.pts.length - 1]; const p = pos(e);
+    if (last && Math.hypot(p.x - last.x, p.y - last.y) < 2) return;
+    cur.pts.push(p); drawStroke(drawCtx, cur, true); queueDrawFlush(); };
+  const endStroke = () => { const cur = drawState.cur; if (!cur) return;
+    queueDrawFlush(true);
+    drawState.strokes.push(cur); drawState.cur = null; drawState.drawing = false;
+    sendDrawImg(cv); }; // لقطة صورة احتياطية عند نهاية الضربة (مخنوقة)
+  cv.onpointerup = endStroke;
+  cv.onpointercancel = endStroke;
 }
 function drawStroke(ctx, st, onlyLast) {
   ctx.strokeStyle = st.color; ctx.lineWidth = st.size; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
@@ -2708,11 +2917,11 @@ function drawStroke(ctx, st, onlyLast) {
 }
 function sendDrawImg(cv, force) {
   const now = Date.now();
-  if (!force && now - drawState.lastSent < 700) return;
+  if (!force && now - drawState.lastSent < 1200) return; // احتياطي فقط، الضربات هي الأساس
   drawState.lastSent = now;
-  const small = document.createElement('canvas'); small.width = 480; small.height = 315;
-  small.getContext('2d').drawImage(cv, 0, 0, 480, 315);
-  sendAct('draw-img', { img: small.toDataURL('image/jpeg', .65) });
+  const small = document.createElement('canvas'); small.width = 480; small.height = 360;
+  small.getContext('2d').drawImage(cv, 0, 0, 480, 360);
+  sendAct('draw-img', { key: drawState.key, img: small.toDataURL('image/jpeg', .65) });
 }
 
 // ---------- أفعال الواجهة ----------
@@ -2903,8 +3112,12 @@ window.MG = {
   },
   drawColor(c) { drawState.color = c; render(); },
   drawSize() { drawState.size = drawState.size >= 12 ? 3 : drawState.size + 3; render(); },
-  drawUndo() { drawState.strokes.pop(); render(); const cv = document.getElementById('draw-canvas'); if (cv) sendDrawImg(cv, true); },
-  drawClear() { drawState.strokes = []; render(); const cv = document.getElementById('draw-canvas'); if (cv) sendDrawImg(cv, true); },
+  drawUndo() { const st = drawState.strokes.pop(); drawState.version++; render();
+    sendAct('draw-op', { key: drawState.key, op: 'undo', strokeId: st ? st.id : null });
+    const cv = document.getElementById('draw-canvas'); if (cv) sendDrawImg(cv, true); },
+  drawClear() { drawState.strokes = []; drawState.version++; render();
+    sendAct('draw-op', { key: drawState.key, op: 'clear' });
+    const cv = document.getElementById('draw-canvas'); if (cv) sendDrawImg(cv, true); },
   next() { if (isHost) hostNext(); },
   backToLobby() { goToLobby(); },
   goToLobby() { goToLobby(); },
@@ -2993,6 +3206,7 @@ window.__MG = { get S() { return S; }, get isHost() { return isHost; }, get role
   get connected() { return connected; }, get connShown() { return connShown; },
   get channelState() { return channel ? channel.state : null; }, cloudStatusText,
   render, renderSheet, syncWakeLock, cleanupRoomRuntime, AnswerInputBar, answerLocal, sendActReliable,
+  drawState, drawRemote, applyDrawEvent, requestDrawSnapshot, paintDrawView, queueDrawFlush,
   get renderError() { return renderError; },
   get wakeLockHeld() { return !!wakeLock; },
   get wakeLockPending() { return wakeLockPending; },
