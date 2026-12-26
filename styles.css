@@ -3,7 +3,8 @@
 html{-webkit-text-size-adjust:100%;text-size-adjust:100%}
 html,body{margin:0;padding:0;background:var(--bg);color:var(--text);font-family:"IBM Plex Sans Arabic",system-ui,sans-serif}
 body{min-height:100dvh;background:radial-gradient(900px 500px at 85% -10%,rgba(16,201,141,.16),transparent 60%),radial-gradient(800px 500px at 10% 0%,rgba(46,155,255,.14),transparent 60%),var(--bg)}
-button{font-family:inherit;cursor:pointer}
+button{font-family:inherit;cursor:pointer;touch-action:manipulation}
+input,select,textarea,label.btn,a{touch-action:manipulation}
 input,select,textarea{font-family:inherit;font-size:16px}
 .wrap{max-width:980px;margin:0 auto;padding:calc(14px + var(--safe-t)) 16px calc(9rem + var(--safe-b) + var(--kb))}
 .wrap.tv{max-width:1400px}
@@ -409,3 +410,11 @@ canvas.draw{max-width:100%;max-height:100%;aspect-ratio:640/420;object-fit:conta
   .draw-answer .field{padding:13px 14px;font-size:max(16px,1.05rem)}
   .draw-answer .btn{min-height:50px;padding:12px 18px}
 }
+
+/* AnswerInputBar موحّد: إرسال فوري بلا تأخير لمس، وحالة «تم الإرسال» محلية */
+.answer-bar{margin-top:12px}
+.answer-bar .answer-row{margin-top:0}
+.answer-bar.big .answer-row{flex-direction:column;align-items:stretch}
+.answer-send{touch-action:manipulation;flex:none}
+.answer-bar.big .answer-send{width:100%}
+.sent-status{color:#5EE8B5;font-weight:700;text-align:center;margin-top:8px;font-size:.95rem}

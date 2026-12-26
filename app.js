@@ -43,6 +43,41 @@ let lastViewKey = ''; // لتتبع دخول لوحة الأسئلة/العود�
 // كتابة الجوال (iOS Safari): نص الإجابة حالة محلية في عقدة الحقل نفسها؛
 // تحديثات Realtime/المؤقت لا تعيد رسمها ولا تسحب تركيزها ولا تقفز بالتمرير.
 const ANSWER_FIELDS = new Set(['ans-in', 'board-ans', 'guess-in', 'clue-in']);
+// AnswerInputBar موحّد لكل ألعاب الكتابة/التخمين: النص حالة محلية خاصة بالمكوّن
+// فقط، لا يرتبط بحالة الصفحة أو المؤقت أو Realtime أثناء الكتابة، وعقدته
+// المركّزة ثابتة فلا إعادة رسم عند timer ticks أو تحديثات الحضور/المتصلين.
+const answerLocal = { ctx: '', values: {}, sent: {}, inFlight: new Map(), lastKey: {} };
+function answerContext() {
+  if (!S) return 'home';
+  if (S.phase === 'board' && S.board && S.board.open)
+    return 'board:' + S.board.open.cat + ':' + S.board.open.row;
+  const g = S.game;
+  return S.phase + ':' + (g ? g.id + ':' + g.round + ':' + g.sub : '');
+}
+function syncAnswerContext() {
+  const c = answerContext();
+  if (answerLocal.ctx !== c) { answerLocal.ctx = c; answerLocal.values = {}; answerLocal.sent = {}; answerLocal.lastKey = {}; ui.draft = ''; }
+  return c;
+}
+function setAnswerSent(id, msg) {
+  answerLocal.sent[id] = msg || '';
+  const el = document.querySelector(`[data-sent-for="${id}"]`);
+  if (el) { el.textContent = msg || ''; el.hidden = !msg; }
+}
+function AnswerInputBar(o) {
+  const ctx = syncAnswerContext();
+  const sent = answerLocal.sent[o.id] || '';
+  return `<div class="answer-bar${o.big ? ' big' : ''} ${o.rowCls || ''}" data-answer-field="${o.id}" data-answer-ctx="${esc(ctx)}">
+    <div class="row answer-row">
+      <input class="field" id="${o.id}" type="${o.type || 'text'}" placeholder="${esc(o.placeholder || '')}"
+        value="${esc(answerLocal.values[o.id] || '')}" enterkeyhint="send" autocomplete="off"
+        oninput="MG.answerInput('${o.id}',this.value)"
+        onkeydown="if(event.key==='Enter'){event.preventDefault();MG.submitAnswerBar('${o.id}')}">
+      <button type="button" class="btn answer-send${o.big ? ' big' : ''}" onclick="MG.submitAnswerBar('${o.id}')">${o.label}</button>
+    </div>
+    <div class="sent-status" data-sent-for="${o.id}" role="status" ${sent ? '' : 'hidden'}>${esc(sent)}</div>
+  </div>`;
+}
 let lastInputAt = 0, deferredRenderTimer = null, lastRenderSig = '';
 document.addEventListener('input', e => {
   if (e.target && /INPUT|TEXTAREA/.test(e.target.tagName)) lastInputAt = Date.now();
@@ -59,10 +94,11 @@ function syncKeyboardInset() {
   let kb = 0;
   if (vv) kb = Math.max(0, Math.round(window.innerHeight - vv.height - vv.offsetTop));
   if (kb < 80) kb = 0; // أشرطة المتصفح العادية ليست كيبوردًا
+  kb = Math.min(kb, Math.round(window.innerHeight * 0.6)); // مسافة سفلية فقط، لا ضغط للمحتوى لارتفاع صفري
   document.documentElement.style.setProperty('--kb', kb + 'px');
   // الارتفاع المرئي الفعلي فوق الكيبورد: حاوية «خمّن الرسمة» تُضبط عليه
   // فتصغر الرسمة قليلًا بدل أن تُرفع الصفحة أو تختفي خلف الكيبورد.
-  const vvh = vv ? Math.round(vv.height) : window.innerHeight;
+  const vvh = Math.max(260, vv ? Math.round(vv.height) : window.innerHeight);
   document.documentElement.style.setProperty('--vvh', vvh + 'px');
   document.documentElement.style.setProperty('--vvt', (vv ? Math.round(vv.offsetTop) : 0) + 'px');
   document.body.classList.toggle('kb-open', kb > 0);
@@ -316,6 +352,40 @@ function sendAct(type, data = {}) {
   if (isHost) hostAction(payload);
   else if (channel) channel.send({ type: 'broadcast', event: 'act', payload });
 }
+// إرسال متفائل بالخلفية: حارس منع تكرار (نفس النص/الجولة)، timeout لكل محاولة،
+// وretry هادئ عند تعثر الاتصال — نفس _mid في كل محاولة والمضيف يتجاهل المكرر.
+function sendActReliable(type, data, dedupeKey) {
+  if (isSpectator()) return Promise.resolve(false);
+  const key = dedupeKey || (type + ':' + JSON.stringify(data));
+  if (answerLocal.inFlight.has(key)) return answerLocal.inFlight.get(key);
+  const payload = { ...data, _mid: uid() + '-' + Date.now().toString(36) };
+  const delays = [0, 600, 1400, 3000];
+  const attempt = n => new Promise(resolve => {
+    const go = () => {
+      if (isHost) { try { sendAct(type, payload); resolve(true); } catch (e) { resolve(false); } return; }
+      if (!channel || !connected) { resolve(false); return; }
+      let settled = false;
+      const done = ok => { if (!settled) { settled = true; resolve(ok); } };
+      const to = setTimeout(() => done(false), 3500); // timeout المحاولة
+      try {
+        const r = channel.send({ type: 'broadcast', event: 'act',
+          payload: { type, from: me.id, role: 'player', isSpectator: false, data: payload } });
+        if (r && typeof r.then === 'function')
+          r.then(res => { clearTimeout(to); done(res === 'ok' || res == null); })
+           .catch(() => { clearTimeout(to); done(false); });
+        else { clearTimeout(to); done(true); }
+      } catch (e) { clearTimeout(to); done(false); }
+    };
+    if (delays[n]) setTimeout(go, delays[n]); else go();
+  });
+  const job = (async () => {
+    for (let n = 0; n < delays.length; n++) if (await attempt(n)) return true;
+    return false;
+  })();
+  answerLocal.inFlight.set(key, job);
+  job.then(() => { if (answerLocal.inFlight.get(key) === job) answerLocal.inFlight.delete(key); });
+  return job;
+}
 function sendPriv(to, kind, data) {
   if (to === me.id) { priv[kind] = data; return; }
   if (channel) channel.send({ type: 'broadcast', event: 'priv', payload: { to, kind, data } });
@@ -428,6 +498,15 @@ function hostAction({ type, from, data }) {
   if (type === 'sync') { pushState(); return; }
   // أي فعل لعب من جهاز ليس لاعبًا مسجلًا (شاشة عرض أو غريب) يُتجاهل بالكامل
   if (!playerById(from)) return;
+  // إعادة محاولة الإرسال المتفائل تحمل نفس _mid: المكرر يُتجاهل حتى لا تتضاعف إجابة/تخمين
+  if (data && data._mid) {
+    H.seenMsgs = H.seenMsgs || {};
+    const mk = from + ':' + data._mid;
+    if (H.seenMsgs[mk]) return;
+    H.seenMsgs[mk] = Date.now();
+    const keys = Object.keys(H.seenMsgs);
+    if (keys.length > 300) keys.slice(0, keys.length - 300).forEach(k => delete H.seenMsgs[k]);
+  }
   if (type === 'card') return cardAction(from, data);
   if (type === 'buzz') {
     ensureStats();
@@ -1924,7 +2003,7 @@ function whatsappSummary(title, lines) {
 // إنشاء عقدة جديدة عند كل تحديث حالة يُغلق كيبورد iOS ويقفز بالصفحة للأعلى.
 function setHtmlKeepFocus(container, html) {
   const ae = document.activeElement;
-  const keepField = (ae && container.contains(ae) && ae.id && /INPUT|TEXTAREA|SELECT/.test(ae.tagName)) ? ae : null;
+  const keepField = (ae && container.contains(ae) && ae.id && /INPUT|TEXTAREA|SELECT/.test(ae.tagName) && !ae.closest('.answer-bar')) ? ae : null;
   const sel = keepField ? { start: keepField.selectionStart, end: keepField.selectionEnd } : null;
   container.innerHTML = html;
   if (!keepField) return;
@@ -1945,6 +2024,11 @@ function setAppHtml(html) {
   // إعادة استخدام عقدة QR ولوحة الرسم: توليد QR ورسم كل الخطوط عند كل تحديث حالة ثقيل
   const oldQr = document.getElementById('qr');
   const oldCanvas = document.getElementById('draw-canvas');
+  // عقدة AnswerInputBar نفسها تبقى عبر تحديثات المؤقت/الحضور/Realtime (نص وتركيز وحالة إرسال)
+  const focusedBarId = focusedAnswerField() ? focusedAnswerField().id : null;
+  const oldBars = new Map();
+  app.querySelectorAll('.answer-bar[data-answer-field]').forEach(b =>
+    oldBars.set(b.dataset.answerField + '|' + b.dataset.answerCtx, b));
   // إعادة استخدام عقد الصور المحمّلة نفسها بمفتاح ثابت (تصنيف/أيقونة) حتى لا تومض أو تُعاد عند الفلترة وتحديثات الحالة
   const keep = new Map();
   app.querySelectorAll('img[data-cat-id], img.app-icon').forEach(im => {
@@ -1956,6 +2040,18 @@ function setAppHtml(html) {
   if (oldQr && newQr && oldQr !== newQr && oldQr.dataset.qrKey) newQr.replaceWith(oldQr);
   const newCanvas = document.getElementById('draw-canvas');
   if (oldCanvas && newCanvas && oldCanvas !== newCanvas) newCanvas.replaceWith(oldCanvas);
+  app.querySelectorAll('.answer-bar[data-answer-field]').forEach(b => {
+    const old = oldBars.get(b.dataset.answerField + '|' + b.dataset.answerCtx);
+    if (old && old !== b) {
+      const freshIn = b.querySelector('input'), oldIn = old.querySelector('input');
+      const freshBtn = b.querySelector('.answer-send'), oldBtn = old.querySelector('.answer-send');
+      if (freshIn && oldIn) oldIn.placeholder = freshIn.placeholder;
+      if (freshBtn && oldBtn) oldBtn.textContent = freshBtn.textContent;
+      b.replaceWith(old);
+      if (oldIn && focusedBarId === oldIn.id && document.activeElement !== oldIn)
+        oldIn.focus({ preventScroll: true });
+    }
+  });
   if (keep.size) app.querySelectorAll('img[data-cat-id], img.app-icon').forEach(im => {
     const k = im.dataset.catId ? 'cat:' + im.dataset.catId : 'icon:' + im.getAttribute('src');
     const old = keep.get(k);
@@ -2017,6 +2113,7 @@ window.addEventListener('unhandledrejection', e => {
 });
 function renderInner() {
   const app = $('#app');
+  const hadFocusedAnswer = !!focusedAnswerField(); // لا قفز تمرير إن كان المستخدم يكتب قبل الانتقال
   const screenKey = (ui.screen === 'home' || !S) ? 'home' : (S.phase + '|' + (isSpectator() ? 'tv' : 'player'));
   if (lastScreenKey && screenKey !== lastScreenKey) {
     // تبديل شاشة رئيسي: ألغِ طلبات الشاشة السابقة القابلة للإلغاء (سحابة)
@@ -2047,7 +2144,7 @@ function renderInner() {
   const viewKey = S.phase + ':' + (S.phase === 'board' && S.board && S.board.open ? 'open' : 'grid');
   const enteredBoard = S.phase === 'board' && lastViewKey !== viewKey &&
     (!lastViewKey.startsWith('board:') || lastViewKey !== viewKey);
-  if (enteredBoard && !focusedAnswerField()) requestAnimationFrame(() => { if (!focusedAnswerField()) window.scrollTo({ top: 0, behavior: 'instant' }); });
+  if (enteredBoard && !hadFocusedAnswer && !focusedAnswerField()) requestAnimationFrame(() => { if (!focusedAnswerField()) window.scrollTo({ top: 0, behavior: 'instant' }); });
   lastViewKey = viewKey;
 }
 function homeHtml() {
@@ -2278,11 +2375,9 @@ function gameHtml() {
       g.mech === 'emoji' ? 'وش الكلمة؟' : 'اكتب الرقم';
     const type = (g.mech === 'closest' || g.mech === 'auction') ? 'number' : 'text';
     body = `<div class="prompt">${esc(g.prompt)}</div>
-      ${mine ? `<div class="card center">✅ وصلت إجابتك — بانتظار البقية</div>` :
-      `<div class="answer-row"><input class="field" id="ans-in" type="${type}" placeholder="${ph}" value="${esc(ui.draft)}"
-         enterkeyhint="send" autocomplete="off"
-         oninput="MG.draft(this.value)" onkeydown="if(event.key==='Enter')MG.submitAnswer()"></div>
-       <button class="btn big" style="margin-top:12px" onclick="MG.submitAnswer()">إرسال الإجابة 🔒</button>`}
+      ${AnswerInputBar({ id: 'ans-in', type, big: true,
+          placeholder: mine ? 'وصلت إجابتك — تقدر تحدّثها قبل الكشف' : ph,
+          label: mine ? 'تحديث الإجابة 🔒' : 'إرسال الإجابة 🔒' })}
       ${submittedNote(g)}`;
   } else if (g.mech === 'who' || (g.mech === 'out' && g.sub === 'vote')) {
     body = `<div class="prompt">${esc(g.mech === 'who' ? g.prompt : 'مين اللي برا السالفة؟ صوّتوا بسرية')}</div>
@@ -2348,20 +2443,15 @@ function gameHtml() {
         const w = priv.word || {};
         body += `<div class="secret" style="padding:14px"><span class="muted">كلمتك:</span> <b style="font-size:1.6rem">${esc(w.word || '...')}</b>
           <div class="muted">الممنوعات: ${(w.forb || []).map(esc).join('، ')}</div></div>
-          <div class="row answer-row" style="margin-top:12px"><input class="field" id="clue-in" placeholder="اكتب تلميحًا دون الممنوعات" style="flex:1"
-            enterkeyhint="send" autocomplete="off" oninput="MG.draft(this.value)"
-            onkeydown="if(event.key==='Enter')MG.sendClue()">
-          <button class="btn" onclick="MG.sendClue()">إرسال التلميح</button></div>
+          <div style="margin-top:12px">${AnswerInputBar({ id: 'clue-in', placeholder: 'اكتب تلميحًا دون الممنوعات', label: 'إرسال التلميح' })}</div>
           ${priv['clue-error'] ? `<p style="color:var(--red)">${esc(priv['clue-error'].msg)}</p>` : ''}`;
       }
       body += `<div class="card"><h3>التلميحات</h3>${(g.clues || []).length ? g.clues.map(c => `<div class="chip" style="margin:3px">${esc(c)}</div>`).join('') : '<span class="muted">لسا ما وصل تلميح</span>'}</div>`;
     }
     const guessesHtml = (g.guesses || []).length ? `<div class="card ${isDraw ? 'draw-guesses' : ''}"><h3>التخمينات</h3>
       ${g.guesses.slice(-8).map(x => `<div>${x.emoji} <b>${esc(x.name)}:</b> ${esc(x.text)}</div>`).join('')}</div>` : '';
-    const guessRow = !iAmActor ? `<div class="row answer-row ${isDraw ? 'draw-answer' : ''}"><input class="field" id="guess-in" placeholder="اكتب تخمينك" style="flex:1"
-          enterkeyhint="send" autocomplete="off"
-          value="${esc(ui.draft)}" oninput="MG.draft(this.value)" onkeydown="if(event.key==='Enter')MG.submitGuess()">
-        <button class="btn" onclick="MG.submitGuess()">تخمين</button></div>` : '';
+    const guessRow = !iAmActor ? AnswerInputBar({ id: 'guess-in', placeholder: 'اكتب تخمينك', label: 'تخمين',
+          rowCls: isDraw ? 'draw-answer' : '' }) : '';
     // في «خمّن الرسمة» التخمينات شريط مضغوط فوق حقل الإجابة الملتصق أسفل الشاشة
     body += isDraw ? guessesHtml + guessRow : guessRow + guessesHtml;
   }
@@ -2539,10 +2629,7 @@ function boardQuestionHtml(b) {
     ${isSpectator() ? '' : '<div class="center" style="margin:8px 0"><button class="tool-btn" onclick="MG.zoomImg(this)">🔍 تكبير</button></div>'}`;
   if (!o.revealed) {
     html += `<p class="muted center">إجابات سرية وصلت: <span class="num">${b.secretCount}</span> 🔒 (لا تظهر حتى كشف الجواب)</p>`;
-    if (!ui.tv) html += `<div class="row answer-row"><input class="field" id="board-ans" placeholder="اكتب إجابتك سرًا من جوالك" style="flex:1"
-        enterkeyhint="send" autocomplete="off"
-        value="${esc(ui.draft)}" oninput="MG.draft(this.value)" onkeydown="if(event.key==='Enter')MG.boardAnswer()">
-      <button class="btn" onclick="MG.boardAnswer()">إرسال 🔒</button></div>`;
+    if (!ui.tv) html += AnswerInputBar({ id: 'board-ans', placeholder: 'اكتب إجابتك سرًا من جوالك', label: 'إرسال 🔒' });
     if (isHost) html += `<div class="row" style="margin-top:14px;justify-content:center">
       <button class="btn ghost" onclick="MG.boardAct('toggle-timer')">${o.paused ? '▶️ استئناف المؤقت' : '⏸️ إيقاف المؤقت'}</button>
       <button class="btn amber" onclick="MG.boardAct('reveal-answer')">👁️ إظهار الإجابة</button></div>`;
@@ -2740,21 +2827,52 @@ window.MG = {
   generate() { if (isHost) generateGame(); },
   regen() { if (isHost) generateGame(); },
   saveGen() { const g = S.generated.find(x => x.id === ui.briefFor); if (g) { g.saved = true; pushState(); renderSheet(); toast('حُفظت في قائمة الغرفة 💾'); } },
-  draft(v) { ui.draft = v; },
-  submitAnswer() {
-    const g = S.game; let v = ui.draft.trim(); if (!v) return toast('اكتب إجابتك أولًا');
-    if (g.mech === 'emoji') v = { text: v, t: Date.now() };
-    if (isSpectator()) return;
-    sendAct('answer', { value: v }); ui.draft = '';
-    if (!isHost) { g.submitted.push(me.id); render(); }
+  draft(v, id) { ui.draft = v; if (id) answerLocal.values[id] = v; },
+  answerInput(id, v) { answerLocal.values[id] = v; ui.draft = v; },
+  // إرسال متفائل موحّد: إفراغ فوري + «تم الإرسال» محليًا + بقاء التركيز،
+  // والإرسال الفعلي بالخلفية بحارس تكرار وtimeout وretry دون فقدان النص عند الفشل
+  submitAnswerBar(id) {
+    if (isSpectator() || !S) return;
+    syncAnswerContext();
+    const el = document.getElementById(id);
+    const raw = String((el && el.value) || answerLocal.values[id] || ui.draft || '').trim();
+    if (!raw) return toast(id === 'guess-in' ? 'اكتب تخمينك أولًا' : 'اكتب إجابتك أولًا');
+    const dedupeKey = answerLocal.ctx + '|' + id + '|' + norm(raw);
+    if (answerLocal.lastKey[id] === dedupeKey) { // نفس النص/الجولة: لا تكرار
+      setAnswerSent(id, 'تم الإرسال ✅');
+      if (el) { el.value = ''; el.focus({ preventScroll: true }); }
+      return;
+    }
+    answerLocal.lastKey[id] = dedupeKey;
+    // تفاؤليًا فورًا قبل أي شبكة
+    answerLocal.values[id] = ''; ui.draft = '';
+    if (el) { el.value = ''; el.focus({ preventScroll: true }); }
+    setAnswerSent(id, id === 'board-ans' ? 'تم الإرسال سرًا ✅🔒' : 'تم الإرسال ✅');
+    let type, data;
+    if (id === 'ans-in') {
+      const g = S.game; if (!g) return;
+      type = 'answer'; data = { value: g.mech === 'emoji' ? { text: raw, t: Date.now() } : raw };
+      if (!isHost && !g.submitted.includes(me.id)) g.submitted.push(me.id); // عدّاد متفائل بلا إعادة رسم
+    } else if (id === 'guess-in') { type = 'answer'; data = { text: raw }; }
+    else if (id === 'clue-in') { priv['clue-error'] = null; type = 'clue'; data = { text: raw }; }
+    else if (id === 'board-ans') { type = 'board-answer'; data = { text: raw }; }
+    else return;
+    sendActReliable(type, data, dedupeKey).then(ok => {
+      if (ok) return;
+      // فشل بعد كل المحاولات: أعد النص للحقل حتى لا تضيع الإجابة، واسمح بإعادة الإرسال
+      if (answerLocal.lastKey[id] === dedupeKey) delete answerLocal.lastKey[id];
+      const el2 = document.getElementById(id);
+      if (el2 && !el2.value) { el2.value = raw; answerLocal.values[id] = raw; }
+      setAnswerSent(id, 'تعذر الإرسال — نصك محفوظ، تحقق من الاتصال وحاول مجددًا');
+    });
   },
+  submitAnswer() { this.submitAnswerBar('ans-in'); },
   vote(v) { if (isSpectator()) return; sendAct('vote', { value: v }); if (!isHost) { S.game.submitted.push(me.id); render(); } },
   rescue(v) { sendAct('rescue', { value: v }); },
   outVoteNow() { if (!isHost || !S.game || S.game.sub !== 'secret') return;
     S.game.sub = 'vote'; S.game.submitted = []; S.game.dur = 30; S.game.endsAt = Date.now() + 30000; pushState(); },
-  submitGuess() { const v = ui.draft.trim(); if (!v) return; sendAct('answer', { text: v }); ui.draft = ''; render(); },
-  sendClue() { const el = document.getElementById('clue-in'); if (!el || !(el.value || ui.draft).trim()) return;
-    priv['clue-error'] = null; sendAct('clue', { text: (el.value || ui.draft).trim() }); el.value = ''; ui.draft = ''; },
+  submitGuess() { this.submitAnswerBar('guess-in'); },
+  sendClue() { this.submitAnswerBar('clue-in'); },
   photoUpload(input) {
     const file = input.files && input.files[0]; if (!file) return;
     const img = new Image();
@@ -2798,8 +2916,7 @@ window.MG = {
   boardAdjust(team, delta) { sendAct('adjust', { team, delta }); },
   boardTool(type, team) { sendAct(type, { team }); },
   award(team) { sendAct('award', { team }); },
-  boardAnswer() { if (isSpectator()) return; const v = ui.draft.trim(); if (!v) return toast('اكتب إجابتك أولًا');
-    sendAct('board-answer', { text: v }); ui.draft = ''; toast('وصلت إجابتك سرًا 🔒'); render(); },
+  boardAnswer() { this.submitAnswerBar('board-ans'); },
   toggleHistory() { ui.showHistory = !ui.showHistory; ui.moreOpen = false; render(); },
   togglePlayed() { ui.showPlayed = !ui.showPlayed; ui.moreOpen = false; render(); },
   deletePlayedRound(id) {
@@ -2861,7 +2978,7 @@ window.__MG = { get S() { return S; }, get isHost() { return isHost; }, get role
   get authUser() { return authUser; }, get cloudState() { return cloudState; },
   get connected() { return connected; }, get connShown() { return connShown; },
   get channelState() { return channel ? channel.state : null; }, cloudStatusText,
-  render, renderSheet, syncWakeLock, cleanupRoomRuntime,
+  render, renderSheet, syncWakeLock, cleanupRoomRuntime, AnswerInputBar, answerLocal, sendActReliable,
   get renderError() { return renderError; },
   get wakeLockHeld() { return !!wakeLock; },
   get wakeLockPending() { return wakeLockPending; },
