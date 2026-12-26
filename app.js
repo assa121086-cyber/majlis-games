@@ -1063,7 +1063,7 @@ function render() {
 function homeHtml() {
   const joinMode = ui.mode === 'join' || ui.code;
   return `<div class="wrap">
-    <div class="hero"><img class="app-icon lg" src="icons/icon-512.png" alt="أيقونة ألعاب المجلس الجماعية">
+    <div class="hero"><img class="app-icon lg" src="icons/icon-192.png" alt="أيقونة ألعاب المجلس الجماعية">
       <h1>ألعاب المجلس الجماعية</h1>
       <p class="muted">١٢ لعبة عربية للعائلة والأصدقاء — غرفة بكود، بدون حسابات</p></div>
     ${ui.waiting ? `<div class="card center"><div class="waiting"><span class="dot"></span> جارٍ الاتصال بالغرفة <span class="num">${esc(ui.code.toUpperCase())}</span>...</div></div>` : ''}
