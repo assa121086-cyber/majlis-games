@@ -281,3 +281,32 @@ html{scroll-padding-top:calc(84px + var(--safe-t))}
 }
 .played-row{align-items:flex-start;border-top:1px solid var(--line);padding-top:10px}
 .played-row .badge{margin-inline-start:6px}
+
+/* ===== هيكلة التحكم/العرض: هيدر مختصر، قائمة المزيد، ريموت، بطولة ===== */
+.header-in{flex-wrap:nowrap}
+.more-btn{font-size:1.5rem;font-weight:800;line-height:1}
+.tourney-chip{border-color:var(--amber);color:var(--amber);font-weight:800;white-space:nowrap}
+.more-menu{max-width:980px;margin:10px auto 2px;background:var(--card);border:1px solid var(--line);border-radius:1rem;padding:8px;display:flex;flex-direction:column;gap:4px;box-shadow:0 18px 44px rgba(0,0,0,.5)}
+.header.tv .more-menu{max-width:1400px}
+.more-head{padding:10px 14px;color:var(--muted);font-weight:700;border-bottom:1px solid var(--line)}
+.more-item{background:transparent;border:0;color:var(--text);text-align:right;font-size:1.05rem;font-weight:700;padding:15px 14px;border-radius:.8rem;min-height:54px}
+.more-item:hover,.more-item:active{background:var(--card2)}
+.more-item.danger{color:#FF8A94}
+/* ريموت الجوال: أهداف لمس كبيرة للإبهام */
+.wrap.remote .btn.big{min-height:66px;font-size:1.3rem;border-radius:1.2rem}
+.wrap.remote .vote-btn{min-height:76px;font-size:1.15rem}
+.wrap.remote .field{padding:17px 16px;font-size:1.15rem}
+.wrap.remote .filter-btn{padding:12px 20px}
+/* شاشة عرض التلفزيون النظيفة */
+.wrap.stage .prompt{font-size:2.7rem}
+.wrap.stage .timer{font-size:3.6rem}
+.wrap.stage .lb-row{font-size:1.35rem;padding:16px 20px}
+.wrap.stage .buzzer-win{font-size:2.4rem}
+.stage-note{padding:30px 18px}
+.tourney-card{border-color:rgba(245,181,68,.55);background:linear-gradient(180deg,rgba(245,181,68,.08),transparent)}
+.tourney-card select.field{padding:11px 12px}
+@media(max-width:640px){
+ .header-in{gap:6px}
+ .tourney-chip{display:none}
+ .more-menu{margin:8px 0 2px}
+}
