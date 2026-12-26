@@ -875,6 +875,22 @@ async function flushCloudPending(force) {
 // وتندمج البيانات المحلية مع السحابة. أي فشل/رفض: رسالة هادئة أسفل زر Google
 // داخل النافذة دون إغلاقها أو حجب «العب كضيف»، ولا توست بمنتصف الشاشة.
 let authCallbackDone = false;
+// رسالة عربية هادئة حسب خطأ Google/Supabase، تظهر أسفل الزر داخل النافذة فقط.
+function googleErrorMsg(e) {
+  const raw = String((e && (e.code || e.error_code || e.message || e.error_description || e.error)) || e || '').toLowerCase();
+  if (/not enabled|provider.*disabled|validation_failed|unsupported provider|oauth.*not/.test(raw))
+    return 'دخول Google لم يُفعّل بعد في لوحة Supabase — جرّب الدخول بالبريد أو العب كضيف 🎲';
+  if (/access_denied|user cancelled|canceled|cancelled/.test(raw))
+    return 'ألغيت الدخول بـ Google — تقدر تجرب مرة ثانية، أو تدخل بالبريد، أو تلعب كضيف 🎲';
+  return 'ما اكتمل الدخول بـ Google — جرّب مرة ثانية، أو استخدم بريدك، أو العب كضيف 🎲';
+}
+// next آمن: مسار داخلي فقط (لا روابط خارجية ولا // ولا حلقة callback).
+function safeNextPath(v) {
+  const s = String(v || '').trim();
+  if (!s.startsWith('/') || s.startsWith('//') || s.includes('\\') || /[\u0000-\u001f]/.test(s)) return null;
+  if (/^\/auth\/callback\/?([?#]|$)/.test(s)) return null;
+  return s;
+}
 async function handleAuthCallback() {
   if (authCallbackDone || !ensureSb()) return false;
   const q = new URLSearchParams(location.search);
@@ -885,16 +901,17 @@ async function handleAuthCallback() {
   const isCallback = /\/auth\/callback\/?$/.test(location.pathname);
   if (!isCallback && !code && !err && !accessToken) return false;
   authCallbackDone = true;
+  const next = safeNextPath(q.get('next') || h.get('next'));
   const cleanUrl = () => {
-    if (isCallback) { history.replaceState(null, '', '/'); return; }
-    q.delete('code'); q.delete('state'); q.delete('error'); q.delete('error_description');
+    if (isCallback || next) { history.replaceState(null, '', next || '/'); return; }
+    q.delete('code'); q.delete('state'); q.delete('error'); q.delete('error_description'); q.delete('next');
     const rest = q.toString();
     history.replaceState(null, '', location.pathname + (rest ? '?' + rest : ''));
   };
-  const fail = () => {
+  const fail = (e) => {
     cleanUrl();
     ui.authOpen = true; ui.authBusy = false;
-    ui.googleMsg = 'ما اكتمل الدخول بـ Google — جرّب مرة ثانية، أو استخدم بريدك، أو العب كضيف 🎲';
+    ui.googleMsg = googleErrorMsg(e || err);
     renderSheet(); render();
   };
   if (err && !code && !accessToken) { fail(); return true; }
@@ -924,7 +941,7 @@ async function handleAuthCallback() {
       render(); syncCloud(); // إنشاء/تحديث profiles ودمج السجل والحزم تلقائيًا
     }
     return true;
-  } catch (e) { fail(); return true; }
+  } catch (e) { fail(e); return true; }
 }
 function initAuth() {
   if (authInitDone || !ensureSb()) return;
@@ -2547,7 +2564,7 @@ window.MG = {
       if (error) throw error;
     } catch (e) {
       ui.authBusy = false;
-      ui.googleMsg = 'الدخول بـ Google غير متاح حاليًا — استخدم بريدك الإلكتروني أو العب كضيف 🎲';
+      ui.googleMsg = googleErrorMsg(e);
       renderSheet(); // النافذة تبقى مفتوحة والرسالة أسفل الزر
     }
   },
@@ -2713,7 +2730,7 @@ window.MG = {
 };
 window.__MG = { get S() { return S; }, get isHost() { return isHost; }, get role() { return myRole; }, get isSpectator() { return isSpectator(); }, get displayId() { return displayId; }, me, MG: window.MG, boardQid, gameQid,
   loadPlayedRounds, excludedQuestionIds, mergePlayedRounds, mergeCustomPacks, loadCloudPending,
-  loadUsedQuestionIds, foldUsedQuestions, verifyCloudUser, authRedirect, syncCloud, flushCloudPending, handleAuthCallback, authSheetHtml,
+  loadUsedQuestionIds, foldUsedQuestions, verifyCloudUser, authRedirect, syncCloud, flushCloudPending, handleAuthCallback, authSheetHtml, googleErrorMsg, safeNextPath,
   get authUser() { return authUser; }, get cloudState() { return cloudState; },
   get connected() { return connected; }, get connShown() { return connShown; },
   get channelState() { return channel ? channel.state : null; }, cloudStatusText,
