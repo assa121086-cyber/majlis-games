@@ -833,7 +833,7 @@ function headerHtml() {
   if (!S) return '';
   const p = myPlayer();
   return `<div class="header ${ui.tv ? 'tv' : ''}"><div class="header-in">
-    <span class="brand" aria-hidden="true">🎲 <span class="brand-text">ألعاب المجلس</span></span>
+    <span class="brand"><img class="app-icon sm" src="icons/icon-192.png" alt="" aria-hidden="true"> <span class="brand-text">ألعاب المجلس</span></span>
     <span class="header-primary">
       <span class="chip code-chip num" title="كود الغرفة">${esc(S.code)}</span>
       <button class="icon-btn" onclick="MG.copyCode()" title="نسخ الكود" aria-label="نسخ كود الغرفة">📋</button>
@@ -906,7 +906,7 @@ function render() {
 function homeHtml() {
   const joinMode = ui.mode === 'join' || ui.code;
   return `<div class="wrap">
-    <div class="hero"><div class="big-emoji">🎲</div>
+    <div class="hero"><img class="app-icon lg" src="icons/icon-512.png" alt="أيقونة ألعاب المجلس الجماعية">
       <h1>ألعاب المجلس الجماعية</h1>
       <p class="muted">١٢ لعبة عربية للعائلة والأصدقاء — غرفة بكود، بدون حسابات</p></div>
     ${ui.waiting ? `<div class="card center"><div class="waiting"><span class="dot"></span> جارٍ الاتصال بالغرفة <span class="num">${esc(ui.code.toUpperCase())}</span>...</div></div>` : ''}
@@ -1299,7 +1299,8 @@ function boardQuestionHtml(b) {
   let html = `<div class="card">
     <div class="row" style="justify-content:space-between">
       <span class="chip">${o.catEmoji} ${esc(o.catTitle)}</span>
-      <span class="badge amber" style="font-size:1rem"><span class="num">${o.value}</span> نقطة</span>
+      ${(() => { const t = Math.floor((o.row || 0) / 2); const d = [['سهل','diff-easy'],['متوسط','diff-med'],['تحدي','diff-hard']][t] || ['سهل','diff-easy'];
+        return `<span class="badge diff-badge ${d[1]}"><span class="num">${o.value}</span> نقطة · ${d[0]}</span>`; })()}
       <span class="chip">دور ${b.teams[b.turn].emoji} ${esc(b.teams[b.turn].name)}</span>
     </div>
     ${timerHtml(o.endsAt, o.dur, o.paused, o.remain)}
