@@ -15,14 +15,22 @@ const EMOJIS = ['🦁','🦊','🐼','🦉','🐸','🦄','🐙','🦋','🌟','
 const TEAM_SUGGEST = ['الصقور','التمور','الذيب','الأسود','النجوم','الفرسان'];
 const TEAM_EMOJI = ['🦅','🌴','🐺','🦁','⭐','🐎'];
 
-let me = { id: localStorage.getItem('mg-id') || uid(), name: localStorage.getItem('mg-name') || '', emoji: localStorage.getItem('mg-emoji') || '🦁' };
+const urlParams = new URLSearchParams(location.search);
+const displayRequested = ['tv','display','spectator'].includes((urlParams.get('mode') || '').toLowerCase());
+// جهاز العرض المستقل له هوية اتصال منفصلة تمامًا عن هوية اللاعب المحفوظة،
+// حتى لو فُتح رابط التلفزيون من متصفح المضيف نفسه في تبويب آخر.
+let myRole = displayRequested ? 'display' : 'player';
+let displayId = sessionStorage.getItem('mg-display-id') || ('display-' + uid());
+try { sessionStorage.setItem('mg-display-id', displayId); } catch (e) {}
+const isSpectator = () => myRole === 'display';
+let me = { id: localStorage.getItem('mg-id') || uid(), name: localStorage.getItem('mg-name') || '', emoji: localStorage.getItem('mg-emoji') || '🦁', role: myRole, isSpectator: isSpectator() };
 localStorage.setItem('mg-id', me.id);
 let isHost = false, channel = null, sb = null, connected = false;
 let S = null;               // الحالة العامة المبثوثة
 let H = null;               // أسرار المضيف فقط (لا تُبث)
 let priv = {};              // رسائل خاصة وصلتني (كلمة سرية إلخ)
 let ui = { screen: 'home', mode: 'create', code: new URLSearchParams(location.search).get('room') || '',
-  filter: 'all', tv: false, muted: localStorage.getItem('mg-muted') === '1', draft: '', draftKey: '',
+  filter: 'all', tv: displayRequested, muted: localStorage.getItem('mg-muted') === '1', draft: '', draftKey: '',
   briefFor: null, hideBrief: false, catFilter: 'all', catSearch: '', boardCfg: null, joinError: '', waiting: false,
   familyMode: localStorage.getItem('mg-family') === '1', showHistory: false, showPlayed: false, customOpen: false, lastFxId: 0,
   moreOpen: false, season: 'all', tourneyGames: 3, cardTarget: '',
@@ -100,15 +108,17 @@ function freshState(code) {
     players: [{ id: me.id, name: me.name, emoji: me.emoji, score: 0, host: true, online: true }],
     selected: 'majority', rounds: 3, generated: [], game: null, board: null, prevRanks: {}, activeRoundSnapshot: null,
     excludedQuestionIds: excludedQuestionIds(),
-    sessionId: uid(), lastFx: null, tournament: null, sentAt: Date.now(),
+    sessionId: uid(), lastFx: null, tournament: null, sentAt: Date.now(), displayCount: 0,
     buzzer: { enabled: false, open: false, winnerId: null, winnerName: '', winnerEmoji: '', roundId: 0, openedAt: null, winnerAt: null },
     stats: { games: {}, cats: {}, players: {}, teams: {} } };
 }
 function connect(code, asHost) {
   isHost = asHost; curCode = code; intentionalLeave = false;
+  if (asHost) { myRole = 'player'; me.role = 'player'; me.isSpectator = false; }
+  const presenceId = isSpectator() ? displayId : me.id;
   const gen = ++connGen; // ردود القنوات القديمة بعد إعادة الاتصال تُتجاهل
   ensureSb(); // عميل واحد للحساب والغرف يُعاد استخدامه عند إعادة الاتصال
-  channel = sb.channel('room:' + code, { config: { broadcast: { self: false }, presence: { key: me.id } } });
+  channel = sb.channel('room:' + code, { config: { broadcast: { self: false }, presence: { key: presenceId } } });
   channel.on('broadcast', { event: 'state' }, ({ payload }) => {
     if (gen !== connGen || isHost) return;
     if (!S || payload.v > S.v) { const wasPhase = S && S.phase; S = payload; ui.waiting = false; ui.screen = 'room';
@@ -120,12 +130,17 @@ function connect(code, asHost) {
   channel.on('broadcast', { event: 'act' }, ({ payload }) => { if (gen === connGen && isHost) hostAction(payload); });
   channel.on('broadcast', { event: 'priv' }, ({ payload }) => {
     if (gen !== connGen) return;
-    if (payload.to === me.id) { priv[payload.kind] = payload.data; render(); }
+    if (!isSpectator() && payload.to === me.id) { priv[payload.kind] = payload.data; render(); }
   });
   channel.on('presence', { event: 'sync' }, () => {
     if (gen !== connGen || !isHost || !S) return;
-    const present = new Set(Object.keys(channel.presenceState()));
+    const presence = channel.presenceState();
+    const present = new Set(Object.keys(presence));
+    // شاشات العرض تُعدّ منفصلة للعرض فقط، ولا تدخل players أو عدّاد اللاعبين أبدًا
+    const displays = Object.entries(presence).filter(([id, metas]) =>
+      id !== me.id && (metas || []).some(m => m && (m.role === 'display' || m.isSpectator))).length;
     let changed = false;
+    if ((S.displayCount || 0) !== displays) { S.displayCount = displays; changed = true; }
     S.players.forEach(p => { const on = present.has(p.id) || p.id === me.id; if (p.online !== on) { p.online = on; changed = true; } });
     if (changed) pushState();
   });
@@ -134,9 +149,12 @@ function connect(code, asHost) {
     connected = status === 'SUBSCRIBED';
     if (connected) {
       reconnectDelay = 800;
-      await channel.track({ id: me.id, name: me.name, emoji: me.emoji, host: isHost });
+      await channel.track(isSpectator()
+        ? { id: displayId, role: 'display', isSpectator: true, host: false }
+        : { id: me.id, name: me.name, emoji: me.emoji, host: isHost, role: isHost ? 'host' : 'player', isSpectator: false });
       if (isHost) pushState();
-      else { sendAct('join', { name: me.name, emoji: me.emoji }); sendAct('sync', {}); }
+      else if (isSpectator()) sendAct('sync', { role: 'display', isSpectator: true });
+      else { sendAct('join', { name: me.name, emoji: me.emoji, role: 'player' }); sendAct('sync', {}); }
     } else if (!intentionalLeave && ['CHANNEL_ERROR','TIMED_OUT','CLOSED'].includes(status)) {
       scheduleReconnect();
     }
@@ -169,7 +187,11 @@ function pushState() {
   render();
 }
 function sendAct(type, data = {}) {
-  const payload = { type, from: me.id, data };
+  // شاشة العرض مستمع فقط: لا إجابة ولا تصويت ولا جرس ولا أي فعل لعب
+  if (isSpectator() && type !== 'sync') return;
+  const payload = { type, from: isSpectator() ? displayId : me.id,
+    role: isSpectator() ? 'display' : (isHost ? 'host' : 'player'),
+    isSpectator: isSpectator(), data };
   if (isHost) hostAction(payload);
   else if (channel) channel.send({ type: 'broadcast', event: 'act', payload });
 }
@@ -178,6 +200,7 @@ function sendPriv(to, kind, data) {
   if (channel) channel.send({ type: 'broadcast', event: 'priv', payload: { to, kind, data } });
 }
 function createRoom() {
+  myRole = 'player'; me.role = 'player'; me.isSpectator = false; ui.tv = false;
   if (!me.name.trim()) return toast('اكتب اسمك أولًا');
   saveIdentity();
   const chars = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
@@ -188,6 +211,7 @@ function createRoom() {
   connect(code, true); render();
 }
 function joinRoom() {
+  myRole = 'player'; me.role = 'player'; me.isSpectator = false; ui.tv = false;
   if (!me.name.trim()) return toast('اكتب اسمك أولًا');
   const code = ui.code.trim().toUpperCase();
   if (code.length !== 4) return toast('اكتب كود الغرفة من ٤ خانات');
@@ -197,11 +221,27 @@ function joinRoom() {
   connect(code, false); render();
   setTimeout(() => { if (!S && ui.waiting) { ui.joinError = 'ما لقينا غرفة بهذا الكود — تأكد أن المضيف فاتح الغرفة ومتصل'; ui.waiting = false; render(); } }, 6000);
 }
+function joinDisplay(codeArg) {
+  const code = String(codeArg || ui.code || '').trim().toUpperCase();
+  if (code.length !== 4) return toast('اكتب كود الغرفة من ٤ خانات');
+  myRole = 'display'; me.role = 'display'; me.isSpectator = true; ui.tv = true; ui.code = code;
+  priv = {}; S = null; ui.waiting = true; ui.joinError = ''; ui.screen = 'home';
+  try { sessionStorage.setItem('mg-display-room', code); } catch (e) {}
+  connect(code, false); render();
+  setTimeout(() => { if (!S && ui.waiting && isSpectator()) {
+    ui.joinError = 'ما لقينا غرفة بهذا الكود — تأكد أن المضيف فاتح الغرفة ومتصل';
+    ui.waiting = false; render(); } }, 6000);
+}
 function saveIdentity() { localStorage.setItem('mg-name', me.name); localStorage.setItem('mg-emoji', me.emoji); queueCloudProfile(); }
 function hasActiveRound() {
   return !!(S && (S.activeRoundSnapshot || ['game','board','board-setup'].includes(S.phase)));
 }
 function leaveRoom() {
+  if (isSpectator()) {
+    intentionalLeave = true;
+    try { sessionStorage.removeItem('mg-display-room'); } catch (e) {}
+    location.href = location.pathname; return;
+  }
   if (hasActiveRound() && !confirm(isHost
     ? 'فيه جولة نشطة — مغادرتك كمضيف توقف الغرفة على الجميع. متأكد أنك تبي تغادر؟'
     : 'فيه جولة نشطة — متأكد أنك تبي تغادر الغرفة؟')) return;
@@ -211,6 +251,14 @@ function leaveRoom() {
   location.href = location.pathname;
 }
 function inviteLink() { return location.origin + location.pathname + '?room=' + (S ? S.code : ''); }
+function tvLink() { return inviteLink() + '&mode=tv'; }
+async function toggleFullscreen() {
+  try {
+    if (document.fullscreenElement) await document.exitFullscreen();
+    else if (document.documentElement.requestFullscreen) await document.documentElement.requestFullscreen();
+    else toast('ملء الشاشة غير مدعوم في هذا المتصفح');
+  } catch (e) { toast('تعذر ملء الشاشة هنا — كبّر نافذة المتصفح يدويًا'); }
+}
 function savedRoom() { try { return JSON.parse(localStorage.getItem('mg-room') || 'null'); } catch (e) { return null; } }
 function hostBackup() { try { return JSON.parse(localStorage.getItem('mg-host-backup') || 'null'); } catch (e) { return null; } }
 function restoreHostRoom() {
@@ -243,6 +291,7 @@ function activePlayers() { return S.players.filter(p => p.online !== false); }
 function hostAction({ type, from, data }) {
   if (!S) return;
   if (type === 'join') {
+    if (data && (data.role === 'display' || data.isSpectator)) { pushState(); return; }
     let p = playerById(from);
     if (!p) { p = { id: from, name: data.name || 'لاعب', emoji: data.emoji || '🙂', score: 0, host: false, online: true }; S.players.push(p); }
     else { p.name = data.name || p.name; p.emoji = data.emoji || p.emoji; p.online = true; }
@@ -253,6 +302,8 @@ function hostAction({ type, from, data }) {
     return;
   }
   if (type === 'sync') { pushState(); return; }
+  // أي فعل لعب من جهاز ليس لاعبًا مسجلًا (شاشة عرض أو غريب) يُتجاهل بالكامل
+  if (!playerById(from)) return;
   if (type === 'card') return cardAction(from, data);
   if (type === 'buzz') {
     ensureStats();
@@ -944,7 +995,7 @@ function tournamentHtml(compact) {
       <span class="nm">${esc(p.name)}${p.id === me.id ? ' (أنت)' : ''}${t.armedDouble[p.id] ? ' <span class="badge amber">×٢ مفعّلة</span>' : ''}${t.frozen[p.id] ? ' <span class="badge blue">🧊 مجمّد</span>' : ''}</span>
       <b class="num">${p.tScore}</b></div>`).join('')}</div>
     ${t.played.length ? `<p class="muted small">انلعبت: ${t.played.map(g => esc(g.title)).join(' ← ')}</p>` : ''}
-    ${!compact && t.active ? `<h3>🃏 بطاقاتك التكتيكية (مرة واحدة بالبطولة)</h3>
+    ${!compact && t.active && !ui.tv && !isSpectator() ? `<h3>🃏 بطاقاتك التكتيكية (مرة واحدة بالبطولة)</h3>
     <div class="row">
       <button class="btn sm amber" ${myCards.double ? '' : 'disabled'} onclick="MG.useCard('double')">🃏 مضاعفة ×٢ ${myCards.double ? '' : '(مستخدمة)'}</button>
       ${others.length ? `<select class="field" style="width:auto;flex:1;min-width:140px" onchange="MG.setCardTarget(this.value)">
@@ -969,7 +1020,7 @@ function tournamentPodiumHtml() {
       <div class="small" style="color:var(--amber);font-weight:700">بطل بطولة المجلس</div></div></div>` : ''}
     ${tournamentHtml(true)}
     <div class="grid2" style="margin-top:18px">
-      <button class="btn amber big" onclick='MG.copySummary(${JSON.stringify('بطولة المجلس')}, ${JSON.stringify(lines)})'>📲 نسخ ملخص الواتساب</button>
+      ${isSpectator() ? '<div class="card center" style="margin:0">📺 شاشة عرض فقط — الملخص عند المضيف واللاعبين</div>' : `<button class="btn amber big" onclick='MG.copySummary(${JSON.stringify('بطولة المجلس')}, ${JSON.stringify(lines)})'>📲 نسخ ملخص الواتساب</button>`}
       ${isHost ? '<button class="btn big" onclick="MG.finishTournament()">🎲 رجوع للألعاب</button>'
         : '<div class="card center" style="margin:0">المضيف يرجع بكم للألعاب — خلكم في الغرفة 🎉</div>'}
     </div>`;
@@ -990,8 +1041,8 @@ function buzzerHtml() {
   if (!S || !S.buzzer || !S.buzzer.enabled) return '';
   const bz = S.buzzer;
   if (bz.winnerId) return `<div class="buzzer-win">${bz.winnerEmoji} <b>${esc(bz.winnerName)}</b> ضغط أولًا! 🔔
-    ${isHost ? '<button class="btn sm amber" onclick="MG.reopenBuzzer()">🔁 إعادة فتح الجرس</button>' : ''}</div>`;
-  if (ui.tv) return `<div class="buzzer-win">🔔 جرس الأسرع مفتوح — مين يضغط «أنا!» من جواله أولًا؟</div>`;
+    ${isHost && !ui.tv ? '<button class="btn sm amber" onclick="MG.reopenBuzzer()">🔁 إعادة فتح الجرس</button>' : ''}</div>`;
+  if (ui.tv || isSpectator()) return `<div class="buzzer-win">🔔 جرس الأسرع مفتوح — مين يضغط «أنا!» من جواله أولًا؟</div>`;
   return `<button class="btn buzzer-btn" onclick="MG.buzz()">🔔 أنا!</button>
     <p class="muted center small">جرس الأسرع: أول ضغطة تقفل الباقين</p>`;
 }
@@ -1501,6 +1552,16 @@ function generateGame() {
 function myPlayer() { return S ? playerById(me.id) : null; }
 function headerHtml() {
   if (!S) return '';
+  if (isSpectator()) return `<div class="header tv display-header"><div class="header-in">
+    <span class="brand"><img class="app-icon sm" src="icons/icon-192.png" alt="" aria-hidden="true"> <span class="brand-text">ألعاب المجلس</span></span>
+    <span class="header-primary">
+      <span class="chip code-chip num" title="كود الغرفة">${esc(S.code)}</span>
+      <span class="chip conn-chip"><span class="dot ${connected ? '' : 'off'}"></span>${connected ? 'متصل' : 'إعادة اتصال'}</span>
+      <span class="chip display-chip">📺 شاشة عرض فقط</span>
+    </span>
+    <span class="spacer"></span>
+    <button class="tool-btn fullscreen-btn" onclick="MG.fullscreen()">⛶ ملء الشاشة</button>
+  </div></div>`;
   return `<div class="header ${ui.tv ? 'tv' : ''}"><div class="header-in">
     <span class="brand"><img class="app-icon sm" src="icons/icon-192.png" alt="" aria-hidden="true"> <span class="brand-text">ألعاب المجلس</span></span>
     <span class="header-primary">
@@ -1580,7 +1641,7 @@ function render() {
   else if (S.phase === 'podium') body = podiumHtml(false);
   else if (S.phase === 'board-podium') body = podiumHtml(true);
   else if (S.phase === 'tournament-podium') body = tournamentPodiumHtml();
-  app.innerHTML = headerHtml() + `<div class="wrap ${ui.tv ? 'tv stage' : 'remote'} ${S.phase === 'lobby' ? 'lobby-wrap' : ''}">${body}</div>` + bottomBarHtml();
+  app.innerHTML = headerHtml() + `<div class="wrap ${ui.tv ? 'tv stage' : 'remote'} ${isSpectator() ? 'display-stage' : ''} ${S.phase === 'lobby' ? 'lobby-wrap' : ''}">${body}</div>` + bottomBarHtml();
   if (S.phase === 'podium') saveSessionHistory(false);
   if (S.phase === 'board-podium') saveSessionHistory(true);
   syncWakeLock();
@@ -1593,6 +1654,18 @@ function render() {
   lastViewKey = viewKey;
 }
 function homeHtml() {
+  if (isSpectator()) return `<div class="wrap tv display-stage display-home">
+    <div class="hero"><img class="app-icon lg" src="icons/icon-192.png" alt="أيقونة ألعاب المجلس الجماعية">
+      <h1>📺 شاشة التلفزيون</h1>
+      <p class="muted">شاشة عرض فقط — ما تنحسب كلاعب ولا تحتاج اسمًا أو إيموجي</p></div>
+    ${ui.joinError ? `<div class="card center" style="border-color:var(--red)">${esc(ui.joinError)}</div>` : ''}
+    <div class="card center">
+      <div class="waiting"><span class="dot"></span> ${ui.waiting ? 'جارٍ الاتصال بالغرفة' : 'بانتظار انضمام بقية المجلس...'} <span class="num">${esc(ui.code.toUpperCase())}</span></div>
+      <div class="row" style="justify-content:center;margin-top:18px">
+        <button class="btn big blue" onclick="MG.fullscreen()">⛶ ملء الشاشة</button>
+        <button class="btn big ghost" onclick="MG.leaveDisplay()">الخروج من شاشة العرض</button>
+      </div>
+    </div></div>`;
   const joinMode = ui.mode === 'join' || ui.code;
   return `<div class="wrap">
     ${authBarHtml()}
@@ -1614,6 +1687,7 @@ function homeHtml() {
         <input class="field num" id="code-in" maxlength="4" style="text-transform:uppercase;text-align:center;letter-spacing:6px;font-size:1.5rem"
           placeholder="XXXX" value="${esc(ui.code.toUpperCase())}" oninput="MG.setCode(this.value)">
         <button class="btn blue big" style="margin-top:12px" onclick="MG.join()">🚪 انضم لغرفة</button>
+        <button class="btn ghost big" style="margin-top:10px" onclick="MG.joinDisplay()">📺 دخول كشاشة تلفزيون (بدون لاعب)</button>
       </div>
     </div>
     ${(() => { const sv = savedRoom(), bak = hostBackup(); let h = '';
@@ -1645,6 +1719,11 @@ function lobbyHtml() {
         <button class="btn sm blue" onclick="MG.copyInvite()">🔗 نسخ رابط الدعوة</button>
         <button class="btn sm ghost" onclick="MG.copyCode()">📋 نسخ الكود</button>
       </div>
+      ${isSpectator() ? '<div class="row room-actions"><button class="btn blue" onclick="MG.fullscreen()">⛶ ملء الشاشة</button></div>' : `<div class="row room-actions">
+        <button class="btn sm violet" onclick="MG.openTv()">📺 فتح شاشة التلفزيون (بدون دخول كلاعب)</button>
+        <button class="btn sm ghost" onclick="MG.copyTv()">🔗 نسخ رابط التلفزيون</button>
+      </div>`}
+      ${(S.displayCount || 0) ? `<p class="muted small">📺 شاشات عرض متصلة: <span class="num">${S.displayCount}</span> (لا تُحسب ضمن اللاعبين)</p>` : ''}
       <div class="waiting"><span class="dot"></span> بانتظار انضمام بقية المجلس...</div>
     </div>
     <div class="room-qr">
@@ -1927,7 +2006,7 @@ function podiumHtml(isBoard) {
     ${isBoard ? '' : leaderboardHtml()}
     ${!isBoard && S.tournament && S.tournament.active ? tournamentHtml(false) : ''}
     <div class="grid2" style="margin-top:18px">
-      <button class="btn amber big" onclick='MG.copySummary(${JSON.stringify(title)}, ${JSON.stringify(lines)})'>📲 نسخ ملخص الواتساب</button>
+      ${isSpectator() ? '<div class="card center" style="margin:0">📺 شاشة عرض فقط — الملخص عند المضيف واللاعبين</div>' : `<button class="btn amber big" onclick='MG.copySummary(${JSON.stringify(title)}, ${JSON.stringify(lines)})'>📲 نسخ ملخص الواتساب</button>`}
       ${isHost ? `<button class="btn big" onclick="MG.backToLobby()">${S.tournament && S.tournament.active ? '🏆 اللعبة التالية في البطولة' : '🎲 جولة جديدة / اختيار لعبة أخرى'}</button>`
         : '<div class="card center" style="margin:0">المضيف يختار اللعبة التالية — خلكم في الغرفة 🎉</div>'}
     </div>`;
@@ -2041,7 +2120,7 @@ function boardQuestionHtml(b) {
     ${o.timeUp ? '<p class="center" style="color:var(--red);font-weight:800">⏰ انتهى الوقت!</p>' : ''}
     <div class="prompt">${esc(o.q)}</div>`;
   if (o.img) html += `<img class="qimg" id="qimg" src="${o.img}" alt="" onerror="this.remove()">
-    <div class="center" style="margin:8px 0"><button class="tool-btn" onclick="MG.zoomImg(this)">🔍 تكبير</button></div>`;
+    ${isSpectator() ? '' : '<div class="center" style="margin:8px 0"><button class="tool-btn" onclick="MG.zoomImg(this)">🔍 تكبير</button></div>'}`;
   if (!o.revealed) {
     html += `<p class="muted center">إجابات سرية وصلت: <span class="num">${b.secretCount}</span> 🔒 (لا تظهر حتى كشف الجواب)</p>`;
     if (!ui.tv) html += `<div class="row"><input class="field" id="board-ans" placeholder="اكتب إجابتك سرًا من جوالك" style="flex:1"
@@ -2065,7 +2144,7 @@ function boardQuestionHtml(b) {
 }
 function afterRender() {
   const qrEl = document.getElementById('qr');
-  if (qrEl && window.QRCode) { qrEl.innerHTML = ''; const sz = ui.tv ? 300 : 176; new QRCode(qrEl, { text: inviteLink(), width: sz, height: sz }); }
+  if (qrEl && window.QRCode) { qrEl.innerHTML = ''; const sz = isSpectator() ? 340 : ui.tv ? 300 : 176; new QRCode(qrEl, { text: inviteLink(), width: sz, height: sz }); }
   initDrawCanvas();
 }
 function initDrawCanvas() {
@@ -2103,12 +2182,16 @@ window.MG = {
   setName(v) { me.name = v; },
   setEmoji(e) { me.emoji = e; saveIdentity(); render(); },
   setCode(v) { ui.code = v.toUpperCase(); },
-  create: createRoom, join: joinRoom,
+  create: createRoom, join: joinRoom, joinDisplay() { joinDisplay(); },
+  leaveDisplay() { leaveRoom(); },
+  fullscreen() { toggleFullscreen(); },
+  openTv() { window.open(tvLink(), '_blank', 'noopener'); },
+  copyTv() { copyText(tvLink(), 'تم نسخ رابط شاشة التلفزيون 📺'); },
   leave() { ui.moreOpen = false; leaveRoom(); },
   copyCode() { copyText(S.code, 'تم نسخ الكود ✅'); },
   copyInvite() { copyText(inviteLink(), 'تم نسخ رابط الدعوة ✅'); },
   toggleMute() { ui.muted = !ui.muted; localStorage.setItem('mg-muted', ui.muted ? '1' : '0'); render(); },
-  toggleTv() { ui.tv = !ui.tv; ui.moreOpen = false; render(); },
+  toggleTv() { if (isSpectator()) return; ui.tv = !ui.tv; ui.moreOpen = false; render(); },
   toggleMore() { ui.moreOpen = !ui.moreOpen; render(); },
   closeMore() { ui.moreOpen = false; render(); },
   openAuth() { ui.moreOpen = false; ui.authOpen = true; ui.authMsg = ''; renderSheet(); render(); checkGoogleEnabled(); },
@@ -2189,10 +2272,11 @@ window.MG = {
   submitAnswer() {
     const g = S.game; let v = ui.draft.trim(); if (!v) return toast('اكتب إجابتك أولًا');
     if (g.mech === 'emoji') v = { text: v, t: Date.now() };
+    if (isSpectator()) return;
     sendAct('answer', { value: v }); ui.draft = '';
     if (!isHost) { g.submitted.push(me.id); render(); }
   },
-  vote(v) { sendAct('vote', { value: v }); if (!isHost) { S.game.submitted.push(me.id); render(); } },
+  vote(v) { if (isSpectator()) return; sendAct('vote', { value: v }); if (!isHost) { S.game.submitted.push(me.id); render(); } },
   rescue(v) { sendAct('rescue', { value: v }); },
   outVoteNow() { if (!isHost || !S.game || S.game.sub !== 'secret') return;
     S.game.sub = 'vote'; S.game.submitted = []; S.game.dur = 30; S.game.endsAt = Date.now() + 30000; pushState(); },
@@ -2243,7 +2327,7 @@ window.MG = {
   boardAdjust(team, delta) { sendAct('adjust', { team, delta }); },
   boardTool(type, team) { sendAct(type, { team }); },
   award(team) { sendAct('award', { team }); },
-  boardAnswer() { const v = ui.draft.trim(); if (!v) return toast('اكتب إجابتك أولًا');
+  boardAnswer() { if (isSpectator()) return; const v = ui.draft.trim(); if (!v) return toast('اكتب إجابتك أولًا');
     sendAct('board-answer', { text: v }); ui.draft = ''; toast('وصلت إجابتك سرًا 🔒'); render(); },
   toggleHistory() { ui.showHistory = !ui.showHistory; ui.moreOpen = false; render(); },
   togglePlayed() { ui.showPlayed = !ui.showPlayed; ui.moreOpen = false; render(); },
@@ -2264,7 +2348,7 @@ window.MG = {
     if (isHost && S) pushState(); else render();
     toast('مُسح سجل الجولات — بداية من الصفر 🗂️');
   },
-  buzz() { sendAct('buzz', { roundId: S && S.buzzer ? S.buzzer.roundId : null, clientTs: Date.now() + clockOffset }); },
+  buzz() { if (isSpectator()) return; sendAct('buzz', { roundId: S && S.buzzer ? S.buzzer.roundId : null, clientTs: Date.now() + clockOffset }); },
   toggleBuzzer() { toggleBuzzer(); },
   reopenBuzzer() { reopenBuzzer(); },
   toggleFamilyMode() {
@@ -2298,14 +2382,15 @@ window.MG = {
   zoomImg(btn) { const img = document.getElementById('qimg'); if (!img) return;
     img.classList.toggle('zoom'); btn.textContent = img.classList.contains('zoom') ? '🔍 تصغير' : '🔍 تكبير'; },
 };
-window.__MG = { get S() { return S; }, get isHost() { return isHost; }, me, MG: window.MG, boardQid, gameQid,
+window.__MG = { get S() { return S; }, get isHost() { return isHost; }, get role() { return myRole; }, get isSpectator() { return isSpectator(); }, get displayId() { return displayId; }, me, MG: window.MG, boardQid, gameQid,
   loadPlayedRounds, excludedQuestionIds, mergePlayedRounds, mergeCustomPacks, loadCloudPending,
   get authUser() { return authUser; }, get cloudState() { return cloudState; } };
 initAuth();
 render();
 (function autoRejoin() {
-  const sv = savedRoom();
   const urlCode = new URLSearchParams(location.search).get('room');
+  if (displayRequested && urlCode) { ui.code = urlCode.toUpperCase(); joinDisplay(urlCode); return; }
+  const sv = savedRoom();
   if (sv && !sv.host && urlCode && sv.code === urlCode.toUpperCase() && me.name.trim()) {
     ui.code = sv.code; joinRoom();
   }
