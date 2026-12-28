@@ -373,6 +373,7 @@ function syncKeyboardInset(event) {
   lastViewportBox = box;
   if (!sameBox) {
     document.documentElement.style.setProperty('--kb', kb + 'px');
+    document.documentElement.style.setProperty('--kb-offset', kb + 'px');
     document.documentElement.style.setProperty('--vvh', vvh + 'px');
     document.documentElement.style.setProperty('--vvt', vvt + 'px');
     document.body.classList.toggle('kb-open', kb > 0);
@@ -905,6 +906,11 @@ function updateLightDom() {
     if (dot) dot.classList.toggle('off', p.online === false);
   });
   qa('[data-ready-count]').forEach(el => el.textContent = activePlayers().length);
+  qa('[data-player-count]').forEach(el => el.textContent = S.players.length);
+  if (S.game) qa('[data-vote-status]').forEach(el => {
+    const done = (S.game.submitted || []).includes(el.dataset.voteStatus);
+    el.textContent = done ? 'صوّت ✅' : 'ينتظر ⏳';
+  });
   const bz = q('[data-buzzer]');
   if (bz) bz.innerHTML = buzzerHtml();
   else if (S.buzzer && S.buzzer.enabled && ['game', 'board'].includes(S.phase)) return false;
@@ -1078,8 +1084,10 @@ function restoreHostRoom() {
     saveActiveSnapshot();
     S.phase = 'lobby'; S.game = null; S.board = null;
   }
+  S.hostId = me.id; // تاج واحد فقط لصاحب hostId
+  S.players.forEach(pl => { pl.host = pl.id === S.hostId; });
   const meP = playerById(me.id);
-  if (meP) { meP.host = true; meP.online = true; }
+  if (meP) { meP.online = true; }
   ui.screen = 'room';
   connect(bak.code, true); render();
   toast('استُعيدت غرفتك كمضيف — اللاعبون يقدرون يرجعون بنفس الكود 👑');
@@ -3182,13 +3190,15 @@ function lobbyHtml() {
       <div class="muted small center">امسح الرمز للانضمام مباشرة 📷</div>
     </div>
   </div>
-  <h2>اللاعبون (<span class="num" data-ready-count>${ready}</span>)</h2>
+  <h2>اللاعبون (<span class="num" data-player-count>${S.players.length}</span>)${ready !== S.players.length ? ` <span class="muted small">— الجاهزون الآن <span class="num" data-ready-count>${ready}</span></span>` : ''}</h2>
   <div class="players">${S.players.map(p => `<div class="player">
-    <span class="em">${p.emoji}</span><span class="nm">${esc(p.name)}${p.host ? ' 👑' : ''}${p.id === me.id ? ' (أنت)' : ''}</span>
+    <span class="em">${p.emoji}</span><span class="nm">${esc(p.name)}${p.id === S.hostId ? ' 👑' : ''}${p.id === me.id ? ' (أنت)' : ''}</span>
     <span class="dot ${p.online === false ? 'off' : ''}" data-player-dot="${p.id}"></span>
     <b class="num">${p.score}</b>
-    ${isHost && !p.host ? `<button class="tool-btn" onclick="MG.kick('${p.id}')">طرد</button>` : ''}
+    ${isHost && p.id !== S.hostId ? `<button class="tool-btn" onclick="MG.kick('${p.id}')">طرد</button>` : ''}
   </div>`).join('')}</div>
+  ${isHost && S.players.some(p => p.online === false && p.id !== S.hostId)
+    ? `<div class="row" style="margin-top:10px"><button class="tool-btn" onclick="MG.cleanupAbsent()">🧹 تنظيف الغائبين (<span class="num">${S.players.filter(p => p.online === false && p.id !== S.hostId).length}</span>)</button></div>` : ''}
   ${((S.excludedCount != null ? S.excludedCount : (S.excludedQuestionIds || []).length)) ? `<p class="muted small center">🚫 <span class="num">${S.excludedCount != null ? S.excludedCount : S.excludedQuestionIds.length}</span> سؤال من جولات سابقة مستبعد حتى لا يتكرر</p>` : ''}
   ${ui.showHistory ? historyHtml() : ''}
   ${ui.showPlayed ? playedRoundsHtml() : ''}
@@ -3486,7 +3496,8 @@ function gameHtml() {
     body = `<div class="prompt">${esc(g.mech === 'who' ? g.prompt : 'مين اللي برا السالفة؟ صوّتوا بسرية')}</div>
       <div class="vote-grid">${S.players.filter(p => p.online !== false).map(p =>
         `<button class="vote-btn ${mine ? 'sel' : ''}" ${mine || p.id === me.id ? 'disabled' : ''} onclick="MG.vote('${p.id}',this)">
-          <span class="em">${p.emoji}</span>${esc(p.name)}</button>`).join('')}</div>
+          <span class="em">${p.emoji}</span>${esc(p.name)}
+          <span class="vote-status" data-vote-status="${p.id}">${g.submitted.includes(p.id) ? 'صوّت ✅' : 'ينتظر ⏳'}</span></button>`).join('')}</div>
       <p class="center" data-vote-done ${mine ? '' : 'hidden'}>✅ وصل تصويتك</p>${submittedNote(g)}`;
   } else if (g.mech === 'truthlie') {
     body = `<div class="prompt">أي عبارة هي الكذبة؟ 🤥</div>
@@ -3911,6 +3922,15 @@ function sendDrawImg(cv, force) {
 }
 
 // ---------- أفعال الواجهة ----------
+function removePlayerData(pid) {
+  S.players = S.players.filter(p => p.id !== pid);
+  if (H) { delete (H.answers||{})[pid]; delete (H.votes||{})[pid];
+    if (H.secret && H.secret.priv) delete H.secret.priv[pid];
+    if (H.tournStart) delete H.tournStart[pid]; }
+  if (S.game) { S.game.submitted = (S.game.submitted||[]).filter(id => id !== pid);
+    if (S.game.participants) S.game.participants = S.game.participants.filter(id => id !== pid); }
+  if (S.tournament) { delete S.tournament.scores[pid]; delete S.tournament.cards[pid]; }
+}
 window.MG = {
   setName(v) { me.name = v; },
   setEmoji(e) { me.emoji = e; saveIdentity(); render(); },
@@ -4069,16 +4089,20 @@ window.MG = {
   startSelected() { startGame(S.selected); },
   setRounds(n) { S.rounds = n; pushState(); },
   kick(pid) {
+    if (!isHost || !S || pid === S.hostId) return;
     S.banned = [...new Set([...(S.banned || []), pid])];
     sendPriv(pid, 'kicked', { msg: 'أخرجك المضيف من الغرفة' });
-    S.players = S.players.filter(p => p.id !== pid);
-    if (H) { delete (H.answers||{})[pid]; delete (H.votes||{})[pid];
-      if (H.secret && H.secret.priv) delete H.secret.priv[pid];
-      if (H.tournStart) delete H.tournStart[pid]; }
-    if (S.game) { S.game.submitted = (S.game.submitted||[]).filter(id => id !== pid);
-      if (S.game.participants) S.game.participants = S.game.participants.filter(id => id !== pid); }
-    if (S.tournament) { delete S.tournament.scores[pid]; delete S.tournament.cards[pid]; }
+    removePlayerData(pid);
     if (!maybeCompleteRound()) pushState();
+  },
+  cleanupAbsent() {
+    if (!isHost || !S) return;
+    const absent = S.players.filter(p => p.online === false && p.id !== S.hostId);
+    if (!absent.length) return toast('ما فيه غائبون لتنظيفهم');
+    if (!confirm('إزالة ' + absent.length + ' لاعب غائب من القائمة؟ يقدرون يرجعون بنفس الكود.')) return;
+    absent.forEach(p => removePlayerData(p.id)); // بلا حظر: التنظيف ليس طردًا
+    if (!maybeCompleteRound()) pushState();
+    toast('نُظّف الغائبون 🧹');
   },
   resetScores() {
     if (!isHost) return;
