@@ -46,7 +46,7 @@ let ui = { screen: 'home', mode: 'create', code: new URLSearchParams(location.se
   filter: 'all', tv: displayRequested, muted: localStorage.getItem('mg-muted') === '1', draft: '', draftKey: '',
   briefFor: null, hideBrief: false, catFilter: 'all', catSearch: '', boardCfg: null, joinError: '', waiting: false,
   familyMode: localStorage.getItem('mg-family') === '1', showHistory: false, showPlayed: false, customOpen: false, lastFxId: 0,
-  moreOpen: false, season: 'all', tourneyGames: 3, cardTarget: '', showScoreDetail: false,
+  moreOpen: false, season: 'all', homeFilter: 'all', showQr: null, tourneyGames: 3, cardTarget: '', showScoreDetail: false,
   lettersCatDraft: '',
   authOpen: false, authTab: 'login', authEmail: '', authPassword: '', authName: '', authShowPass: false, authMsg: '', authBusy: false };
 // كاش تحليل localStorage: قراءة النص رخيصة، والتحليل المتكرر (سجل/حزم/نسخة مضيف)
@@ -3325,7 +3325,7 @@ function leaderboardHtml() {
     const arrow = prev ? (prev > i + 1 ? '<span class="up">⬆️</span>' : prev < i + 1 ? '<span class="down">⬇️</span>' : '<span class="muted">➖</span>') : '';
     return `<div class="lb-row ${i === 0 ? 'first' : ''}"><span class="rank num">${i + 1}</span>
       <span style="font-size:1.5rem">${p.emoji}</span><span class="nm">${esc(p.name)}${p.id === me.id ? ' (أنت)' : ''}</span>
-      ${arrow}<b class="num">${fmtPts(p.score)}</b></div>`;
+      ${arrow}<b class="num player-score">${fmtPts(p.score)}</b></div>`;
   }).join('')}</div>`;
 }
 // تفصيل نقاط كل لعبة عند الطلب: أرقام المضيف المبثوثة كما هي، لا حساب عند الضيف.
@@ -3341,7 +3341,7 @@ function scoreDetailHtml() {
       <thead><tr><th>اللعبة</th>${players.map(p => `<th>${p.emoji} ${esc(p.name)}</th>`).join('')}</tr></thead>
       <tbody>${rows.map(r => `<tr><th>${esc(r.title)}${r.rounds ? ` <span class="muted small">(<span class="num">${r.rounds}</span> جولة)</span>` : ''}</th>
         ${players.map(p => `<td><b class="num">${fmtPts((r.scores || {})[p.id] || 0)}</b></td>`).join('')}</tr>`).join('')}
-      <tr class="score-detail-total"><th>المجموع الكلي</th>${players.map(p => `<td><b class="num">${fmtPts(p.score)}</b></td>`).join('')}</tr>
+      <tr class="score-detail-total"><th>المجموع الكلي</th>${players.map(p => `<td><b class="num player-score">${fmtPts(p.score)}</b></td>`).join('')}</tr>
       </tbody></table></div>
     <p class="muted small" style="margin-bottom:0">المضيف يحسب كل لعبة في سجلها ويرسل المجاميع للكل — و«سين جيم» نقاط فرق خارج البطولة والمجموع الفردي.</p>
   </div>`;
@@ -3519,6 +3519,23 @@ function renderInner() {
   if (enteredBoard && !hadFocusedAnswer && !focusedAnswerField()) requestAnimationFrame(() => { if (!focusedAnswerField()) window.scrollTo({ top: 0, behavior: 'instant' }); });
   lastViewKey = viewKey;
 }
+
+function canScanQr() { return !!(window.BarcodeDetector && navigator.mediaDevices && navigator.mediaDevices.getUserMedia); }
+function extractRoomCode(text) {
+  const t = String(text || '').trim();
+  const m = t.match(/[?&]room=([A-Za-z0-9]{4})/) || t.match(/\b([A-Za-z0-9]{4})\b/);
+  return m ? m[1].toUpperCase() : '';
+}
+function homeGamesHtml() {
+  const f = ui.homeFilter || 'all';
+  const shown = D.GAMES.filter(g => f === 'all' ? true : (g.filter || []).includes(f));
+  return shown.map(g => `<article class="game-card preview-card">
+    <span class="ic" aria-hidden="true">${g.icon}</span>
+    <span class="t">${esc(g.title)}</span>
+    <span class="d">${esc(g.desc)}</span>
+    <span class="game-meta"><span class="badge">👥 ${esc(g.players)}</span><span class="badge blue">⏱️ <span class="num">${g.time}</span> ثانية للجولة</span></span>
+  </article>`).join('');
+}
 function homeHtml() {
   if (isSpectator()) return `<div class="wrap tv display-stage display-home">
     <div class="hero"><img class="app-icon lg" src="icons/icon-192.png" alt="أيقونة ألعاب المجلس الجماعية" decoding="async" fetchpriority="high">
@@ -3533,29 +3550,47 @@ function homeHtml() {
       </div>
     </div></div>`;
   const joinMode = ui.mode === 'join' || ui.code;
-  return `<div class="wrap">
+  const homeFilters = [['all','الكل'],['family','عائلي'],['kids','أطفال'],['fast','سريع'],['football','⚽ كورة']];
+  return `<div class="wrap home-wrap">
     ${authBarHtml()}
-    <div class="hero"><img class="app-icon lg" src="icons/icon-192.png" alt="أيقونة ألعاب المجلس الجماعية" decoding="async" fetchpriority="high">
+    <div class="hero home-hero"><img class="app-icon lg" src="icons/icon-192.png" alt="أيقونة ألعاب المجلس الجماعية" decoding="async" fetchpriority="high">
       <h1>ألعاب المجلس الجماعية</h1>
-      <p class="muted">١٣ لعبة عربية للعائلة والأصدقاء — غرفة بكود، واللعب كضيف بدون حساب</p></div>
+      <p class="hero-sub">13 لعبة جماعية · بدون تسجيل</p></div>
     ${ui.waiting ? `<div class="card center"><div class="waiting"><span class="dot"></span> جارٍ الاتصال بالغرفة <span class="num">${esc(ui.code.toUpperCase())}</span>...</div></div>` : ''}
     ${ui.joinError ? `<div class="card center" style="border-color:var(--red)">${esc(ui.joinError)}</div>` : ''}
-    <div class="card">
-      <label class="lbl">اسمك المستعار</label>
-      <input class="field" id="name-in" maxlength="16" placeholder="مثال: عبدالله" value="${esc(me.name)}" oninput="MG.setName(this.value)">
-      <label class="lbl">اختر إيموجي يميزك</label>
-      <div class="emoji-row">${EMOJIS.map(e => `<button class="emoji-btn ${me.emoji === e ? 'sel' : ''}" onclick="MG.setEmoji('${e}')">${e}</button>`).join('')}</div>
-    </div>
-    <div class="grid2">
-      <button class="btn big" onclick="MG.create()">➕ أنشئ غرفة جديدة</button>
-      <div class="card" style="margin:0">
-        <label class="lbl" style="margin-top:0">كود الغرفة (٤ خانات)</label>
-        <input class="field num" id="code-in" maxlength="4" style="text-transform:uppercase;text-align:center;letter-spacing:6px;font-size:1.5rem"
-          placeholder="كود الغرفة" value="${esc(ui.code.toUpperCase())}" oninput="MG.setCode(this.value)">
-        <button class="btn blue big" style="margin-top:12px" onclick="MG.join()">🚪 انضم لغرفة</button>
-        <button class="btn ghost big" style="margin-top:10px" onclick="MG.joinDisplay()">📺 دخول كشاشة تلفزيون (بدون لاعب)</button>
+    <div class="card identity-card">
+      <div class="identity-name">
+        <label class="lbl" for="name-in">اسمك المستعار</label>
+        <input class="field" id="name-in" maxlength="16" placeholder="مثال: عبدالله" value="${esc(me.name)}" oninput="MG.setName(this.value)">
+      </div>
+      <div class="identity-emoji">
+        <label class="lbl">اختر إيموجي يميزك</label>
+        <div class="emoji-row">${EMOJIS.map(e => `<button class="emoji-btn ${me.emoji === e ? 'sel' : ''}" onclick="MG.setEmoji('${e}')" aria-label="اختيار إيموجي ${e}">${e}</button>`).join('')}</div>
       </div>
     </div>
+    <div class="home-actions">
+      <section class="card action-card create-card" aria-label="إنشاء غرفة">
+        <div class="action-icon" aria-hidden="true">🎲</div>
+        <h2>أنشئ غرفة جديدة</h2>
+        <p class="muted small">افتح مجلسك وشارك الكود أو رابط الدعوة مع العائلة.</p>
+        <button class="btn big create-btn" onclick="MG.create()">➕ أنشئ غرفة جديدة</button>
+      </section>
+      <section class="card action-card join-card" aria-label="الانضمام لغرفة">
+        <div class="action-icon" aria-hidden="true">🚪</div>
+        <h2>انضم لغرفة</h2>
+        <label class="lbl" for="code-in">كود الغرفة (٤ خانات)</label>
+        <div class="join-row">
+          <input class="field num code-field" id="code-in" maxlength="4" autocomplete="off" autocapitalize="characters" enterkeyhint="go"
+            placeholder="AZZM" value="${esc(ui.code.toUpperCase())}" oninput="MG.setCode(this.value)">
+          <button class="btn blue join-btn" onclick="MG.join()">دخول</button>
+        </div>
+        <div class="row join-tools">
+          <button class="btn ghost sm" onclick="MG.pasteCode()">📋 لصق الكود</button>
+          ${canScanQr() ? '<button class="btn ghost sm" onclick="MG.scanQr()">📷 مسح QR بالكاميرا</button>' : ''}
+        </div>
+      </section>
+    </div>
+    <button class="btn ghost tv-entry" onclick="MG.joinDisplay()">📺 دخول كشاشة تلفزيون <span class="muted small">(بدون لاعب)</span></button>
     ${(() => { const sv = savedRoom(), bak = hostBackup(); let h = '';
       if (sv && !sv.host) h += `<button class="btn amber big" style="margin-top:14px" onclick="MG.rejoinSaved()">↩️ ارجع لغرفتك <span class="num">${esc(sv.code)}</span> بنفس اسمك ونقاطك</button>`;
       if (bak && bak.code) h += `<button class="btn violet big" style="margin-top:14px" onclick="MG.restoreHost()">👑 استعد غرفتك كمضيف <span class="num">${esc(bak.code)}</span></button>`;
@@ -3567,8 +3602,14 @@ function homeHtml() {
     </div>
     ${ui.showHistory ? historyHtml() : ''}
     ${ui.showPlayed ? playedRoundsHtml() : ''}
+    <section class="home-games" aria-label="معاينة الألعاب">
+      <div class="section-head"><h2>ألعاب المجلس</h2><span class="muted small">اختيار اللعبة يكون داخل الغرفة</span></div>
+      <div class="filters no-scrollbar home-filters">${homeFilters.map(([k, t]) => `<button class="filter-btn ${ui.homeFilter === k ? 'sel' : ''}" data-home-filter="${k}" onclick="MG.setHomeFilter('${k}')">${t}</button>`).join('')}</div>
+      <div class="games home-games-grid" data-home-games>${homeGamesHtml()}</div>
+    </section>
   </div>`;
 }
+function qrVisible() { return ui.showQr != null ? !!ui.showQr : (isSpectator() || !!ui.tv); }
 function lobbyHtml() {
   const ready = activePlayers().length;
   const filters = [['all','الكل'],['family','عائلي'],['kids','أطفال'],['fast','سريع'],['football','⚽ كورة'],['family-kids','عائلي / صغار']];
@@ -3580,10 +3621,10 @@ function lobbyHtml() {
   <div class="card room-card">
     <div class="room-info">
       <div class="muted">كود الغرفة</div>
-      <div class="bigcode">${esc(S.code)}</div>
+      <div class="bigcode" aria-label="كود الغرفة ${esc(S.code)}">${esc(S.code.split('').join(' '))}</div>
       <div class="row room-actions">
         <button class="btn sm blue" onclick="MG.copyInvite()">🔗 نسخ رابط الدعوة</button>
-        <button class="btn sm ghost" onclick="MG.copyCode()">📋 نسخ الكود</button>
+        <button class="btn sm ghost" onclick="MG.toggleQr()" aria-expanded="${qrVisible()}">${qrVisible() ? '🙈 إخفاء QR' : '📷 إظهار QR'}</button>
       </div>
       ${isSpectator() ? '<div class="row room-actions"><button class="btn blue" onclick="MG.fullscreen()">⛶ ملء الشاشة</button></div>' : `<div class="row room-actions">
         <button class="btn sm violet" onclick="MG.openTv()">📺 فتح شاشة التلفزيون (بدون دخول كلاعب)</button>
@@ -3592,16 +3633,16 @@ function lobbyHtml() {
       <p class="muted small" data-display-count ${(S.displayCount || 0) ? '' : 'hidden'}>📺 شاشات عرض متصلة: <span class="num">${S.displayCount || 0}</span> (لا تُحسب ضمن اللاعبين)</p>
       <div class="waiting"><span class="dot"></span> بانتظار انضمام بقية المجلس...</div>
     </div>
-    <div class="room-qr">
+    ${qrVisible() ? `<div class="room-qr">
       <div class="qr" id="qr" aria-label="رمز QR للانضمام"></div>
       <div class="muted small center">امسح الرمز للانضمام مباشرة 📷</div>
-    </div>
+    </div>` : ''}
   </div>
   <h2>اللاعبون (<span class="num" data-player-count>${S.players.length}</span>)${ready !== S.players.length ? ` <span class="muted small">— الجاهزون الآن <span class="num" data-ready-count>${ready}</span></span>` : ''}</h2>
   <div class="players">${S.players.map(p => `<div class="player">
-    <span class="em">${p.emoji}</span><span class="nm">${esc(p.name)}${p.id === S.hostId ? ' 👑' : (coHostIds().includes(p.id) ? ' <span class="badge cohost-badge">🛡️ مساعد</span>' : '')}${p.id === me.id ? ' (أنت)' : ''}</span>
+    <span class="em player-avatar">${p.emoji}</span><span class="nm player-name">${esc(p.name)}${p.id === S.hostId ? ' 👑' : (coHostIds().includes(p.id) ? ' <span class="badge cohost-badge">🛡️ مساعد</span>' : '')}${p.id === me.id ? ' (أنت)' : ''}</span>
     <span class="dot ${p.online === false ? 'off' : ''}" data-player-dot="${p.id}"></span>
-    <b class="num">${fmtPts(p.score)}</b>
+    <b class="num player-score">${fmtPts(p.score)}</b>
     ${isHost && p.id !== S.hostId ? (coHostIds().includes(p.id)
       ? `<button class="tool-btn" onclick="MG.toggleCoHost('${p.id}')">إزالة مساعد</button>`
       : (coHostIds().length < 4 ? `<button class="tool-btn" onclick="MG.toggleCoHost('${p.id}')">تعيين مساعد</button>` : '')) : ''}
@@ -3642,7 +3683,8 @@ function lobbyHtml() {
 function gamesGridHtml(shown) {
   return shown.map(g => `<button class="game-card ${S.selected === g.id ? 'sel' : ''}" data-game-id="${g.id}" onclick="MG.selectGame('${g.id}')">
     <span class="ic">${g.icon}</span><span class="t">${esc(g.title)} ${g.generated ? '<span class="badge violet">مُولّدة</span>' : ''}</span>
-    <span class="d">${esc(g.desc)}</span><span class="badge">${esc(g.cat)}</span></button>`).join('');
+    <span class="d">${esc(g.desc)}</span>
+    <span class="game-meta"><span class="badge">👥 ${esc(g.players)}</span><span class="badge blue">⏱️ <span class="num">${g.time}</span> ثانية</span><span class="badge amber">${esc(g.cat)}</span></span></button>`).join('');
 }
 function bottomBarHtml() {
   if (!S || S.phase !== 'lobby' || !isHost) return '';
@@ -4362,7 +4404,52 @@ function removePlayerData(pid) {
 window.MG = {
   setName(v) { me.name = v; },
   setEmoji(e) { me.emoji = e; saveIdentity(); render(); },
-  setCode(v) { ui.code = v.toUpperCase(); },
+  setCode(v) { ui.code = String(v || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 4); },
+  setHomeFilter(f) {
+    ui.homeFilter = f;
+    document.querySelectorAll('[data-home-filter]').forEach(b => b.classList.toggle('sel', b.dataset.homeFilter === f));
+    const grid = document.querySelector('[data-home-games]');
+    if (grid) grid.innerHTML = homeGamesHtml(); else render();
+  },
+  toggleQr() { ui.showQr = !qrVisible(); render(); },
+  async pasteCode() {
+    const input = document.getElementById('code-in');
+    try {
+      if (!navigator.clipboard || !navigator.clipboard.readText) throw new Error('no-clipboard');
+      const code = extractRoomCode(await navigator.clipboard.readText());
+      if (!code) { notice('ما لقيت كود غرفة في المنسوخ — الصقه يدويًا في الحقل'); if (input) input.focus(); return; }
+      ui.code = code; if (input) { input.value = code; input.focus(); }
+      notice('تم لصق كود الغرفة ✅ اضغط دخول');
+    } catch (e) {
+      if (input) { input.focus(); input.select && input.select(); }
+      notice('الصق الكود يدويًا في الحقل 📋');
+    }
+  },
+  async scanQr() {
+    if (!canScanQr()) { MG.pasteCode(); return; }
+    let stream = null, stopped = false;
+    const overlay = document.createElement('div');
+    overlay.className = 'scan-overlay'; overlay.setAttribute('role', 'dialog'); overlay.setAttribute('aria-label', 'مسح رمز QR');
+    overlay.innerHTML = '<div class="scan-box"><h2>📷 وجّه الكاميرا لرمز QR</h2><video class="scan-video" playsinline muted></video><button class="btn ghost big" type="button">إلغاء</button></div>';
+    document.body.appendChild(overlay);
+    const close = () => { stopped = true; if (stream) stream.getTracks().forEach(t => t.stop()); overlay.remove(); };
+    overlay.querySelector('button').onclick = close;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' }, audio: false });
+      const video = overlay.querySelector('video'); video.srcObject = stream; await video.play();
+      const detector = new BarcodeDetector({ formats: ['qr_code'] });
+      while (!stopped) {
+        const codes = await detector.detect(video).catch(() => []);
+        const code = codes && codes[0] ? extractRoomCode(codes[0].rawValue) : '';
+        if (code) {
+          ui.code = code; close();
+          const input = document.getElementById('code-in'); if (input) input.value = code;
+          notice('تم مسح الكود ✅ اضغط دخول'); return;
+        }
+        await new Promise(r => setTimeout(r, 180));
+      }
+    } catch (e) { close(); notice('تعذر فتح الكاميرا — الصق الكود بدلًا منها 📋'); MG.pasteCode(); }
+  },
   create: createRoom, join: joinRoom, joinDisplay() { joinDisplay(); },
   leaveDisplay() { leaveRoom(); },
   fullscreen() { toggleFullscreen(); },
