@@ -28,7 +28,83 @@ let me = { id: localStorage.getItem('mg-id') || uid(), name: localStorage.getIte
 try { localStorage.setItem('mg-id', me.id); } catch (e) {}
 let isHost = false, channel = null, sb = null, connected = false;
 let shadowHost = null, hostSyncTimer = null, promoteTimer = null; // نسخة حالة كاملة عند المساعدين للترقية
-const HOST_GRACE_MS = 12000; // مهلة سماح 10-15 ثانية قبل «غير متصل»/الترقية
+const HOST_GRACE_MS = 12000; // مهلة سماح 12 ثانية قبل «برا الموقع»/«غير متصل»/الترقية
+// مؤشر «داخل الموقع / برا الموقع»: Presence هي المصدر، والغياب لا يُوسم إلا
+// بعد مهلة السماح كاملة حتى لا يومض عند اهتزاز الشبكة. القائمة والنقاط والأدوار
+// تبقى محفوظة مهما طال الخروج المؤقت، وشاشة التلفزيون ليست لاعبًا أصلًا.
+const absentSince = new Map(), absentTimers = new Map();
+function playerInSite(p) {
+  if (!p) return false;
+  if (p.id === me.id && !isSpectator()) return true;
+  const present = ui._presentIds;
+  if (present && present.has(p.id)) return true;
+  const since = absentSince.get(p.id);
+  if (since) return Date.now() - since < HOST_GRACE_MS;
+  if (present) return p.online !== false; // لم نرَ غيابه بعد: لا وسم متسرع
+  return p.online !== false;
+}
+function presenceGroups() {
+  const inside = [], outside = [];
+  (S ? S.players : []).forEach(p => (playerInSite(p) ? inside : outside).push(p));
+  return { inside, outside };
+}
+function presenceBarHtml() {
+  if (!S) return '';
+  const { inside, outside } = presenceGroups();
+  const list = ui.presenceOpen ? `<div class="presence-list" data-presence-list>
+      <div class="presence-col"><h4><span class="dot"></span> داخل الموقع (<span class="num">${inside.length}</span>)</h4>
+        ${inside.map(p => `<div class="presence-name">${p.emoji} ${esc(p.name)}${p.id === S.hostId ? ' 👑' : (coHostIds().includes(p.id) ? ' 🛡️' : '')}</div>`).join('') || '<div class="muted small">لا أحد</div>'}</div>
+      <div class="presence-col"><h4><span class="dot off"></span> برا الموقع (<span class="num">${outside.length}</span>)</h4>
+        ${outside.map(p => `<div class="presence-name out-name">${p.emoji} ${esc(p.name)} <span class="badge out-badge">برا</span></div>`).join('') || '<div class="muted small">الكل داخل 🎉</div>'}</div>
+    </div>` : '';
+  return `<div class="presence-wrap"><button type="button" class="presence-bar" data-presence-bar onclick="MG.togglePresence()" aria-expanded="${!!ui.presenceOpen}" aria-label="مؤشر التواجد: داخل الموقع وبرا الموقع">
+    <span><span class="dot"></span> داخل الموقع <b class="num" data-presence-in>${inside.length}</b></span>
+    <span class="presence-sep">·</span>
+    <span><span class="dot ${outside.length ? 'off' : 'grey'}"></span> برا الموقع <b class="num" data-presence-out>${outside.length}</b></span>
+    <span class="presence-chev">${ui.presenceOpen ? '▲' : '▼'}</span></button>${list}</div>`;
+}
+function updatePresenceDom() {
+  if (!S) return;
+  const { inside, outside } = presenceGroups();
+  const a = document.querySelector('[data-presence-in]'), b = document.querySelector('[data-presence-out]');
+  if (a) a.textContent = inside.length;
+  if (b) b.textContent = outside.length;
+  S.players.forEach(p => {
+    const inn = playerInSite(p);
+    document.querySelectorAll('[data-player-dot="' + p.id + '"]').forEach(d => d.classList.toggle('off', !inn));
+    document.querySelectorAll('[data-player-row="' + p.id + '"],[data-lb-row="' + p.id + '"]').forEach(r => r.classList.toggle('out-player', !inn));
+    document.querySelectorAll('[data-out-badge="' + p.id + '"]').forEach(x => { x.hidden = inn; });
+  });
+}
+// تتبع الحضور مع مهلة السماح: العودة فورية، والغياب يُوسم بعد 12 ثانية فقط.
+// يعيد true إن تغيّرت حالة online عند المضيف (عودة لاعب) وتحتاج بثًا.
+function notePresence(present) {
+  ui._presentIds = present;
+  let hostChanged = false;
+  present.forEach(id => {
+    absentSince.delete(id);
+    if (absentTimers.has(id)) { clearTimeout(absentTimers.get(id)); absentTimers.delete(id); }
+  });
+  if (!S) return false;
+  S.players.forEach(p => {
+    if (present.has(p.id) || p.id === me.id) {
+      if (isHost && p.online === false) { p.online = true; hostChanged = true; }
+      return;
+    }
+    if (absentSince.has(p.id)) return;
+    absentSince.set(p.id, Date.now());
+    absentTimers.set(p.id, setTimeout(() => {
+      absentTimers.delete(p.id);
+      if (ui._presentIds && ui._presentIds.has(p.id)) return; // عاد قبل انتهاء المهلة
+      if (isHost && S && p.online !== false) {
+        p.online = false; // الآن فقط يخرج من الجاهزين/اكتمال الجولة، دون حذف اسمه أو نقاطه
+        if (!maybeCompleteRound()) pushState();
+      } else if (ui.presenceOpen) render();
+      else updatePresenceDom();
+    }, HOST_GRACE_MS + 60));
+  });
+  return hostChanged;
+}
 let connShown = false, connGraceTimer = null, channelKey = ''; // مؤشر الاتصال المعروض (مهلة قبل «إعادة اتصال»)
 let S = null;               // الحالة العامة المبثوثة
 let H = null;               // أسرار المضيف فقط (لا تُبث)
@@ -46,7 +122,9 @@ let ui = { screen: 'home', mode: 'create', code: new URLSearchParams(location.se
   filter: 'all', tv: displayRequested, muted: localStorage.getItem('mg-muted') === '1', draft: '', draftKey: '',
   briefFor: null, hideBrief: false, catFilter: 'all', catSearch: '', boardCfg: null, joinError: '', waiting: false,
   familyMode: localStorage.getItem('mg-family') === '1', showHistory: false, showPlayed: false, customOpen: false, lastFxId: 0,
-  moreOpen: false, season: 'all', homeFilter: 'all', showQr: null, tourneyGames: 3, cardTarget: '', showScoreDetail: false,
+  moreOpen: false, season: 'all', homeFilter: 'all', showQr: null, presenceOpen: false,
+  gamesView: localStorage.getItem('mg-games-view') === 'list' ? 'list' : 'grid',
+  theme: ['majlis','oled','derby'].includes(localStorage.getItem('mg-theme')) ? localStorage.getItem('mg-theme') : (displayRequested ? 'oled' : 'majlis'), tourneyGames: 3, cardTarget: '', showScoreDetail: false,
   lettersCatDraft: '',
   authOpen: false, authTab: 'login', authEmail: '', authPassword: '', authName: '', authShowPass: false, authMsg: '', authBusy: false };
 // كاش تحليل localStorage: قراءة النص رخيصة، والتحليل المتكرر (سجل/حزم/نسخة مضيف)
@@ -826,32 +904,31 @@ function connect(code, asHost) {
   });
   channel.on('presence', { event: 'sync' }, () => {
     if (gen !== connGen) return;
+    const pres = channel.presenceState();
+    const present = new Set(Object.keys(pres));
+    // شاشات العرض تُعدّ منفصلة للعرض فقط، ولا تدخل players أو عدّاد اللاعبين أبدًا
+    const displays = Object.entries(pres).filter(([id, metas]) =>
+      id !== me.id && (metas || []).some(m => m && (m.role === 'display' || m.isSpectator))).length;
+    const returned = notePresence(present); // مهلة 12 ثانية قبل وسم أي لاعب «برا الموقع»
     if (!isHost) { // كشف غياب المضيف عند الضيف/التلفزيون
-      const pres = channel.presenceState();
-      ui._presentIds = new Set(Object.keys(pres));
-      const hostHere = !!(S && ui._presentIds.has(S.hostId));
-      // مهلة سماح 12 ثانية: تأخر Presence لا يقلب الشارة ولا يقطع اللعب ولا يرقّي أحدًا
+      const hostHere = !!(S && present.has(S.hostId));
       if (hostHere) {
         clearTimeout(hostOfflineTimer); hostOfflineTimer = null;
         clearTimeout(promoteTimer); promoteTimer = null;
-        if (ui.hostOnline !== true) { ui.hostOnline = true; render(); }
+        if (ui.hostOnline !== true) { ui.hostOnline = true; render(); return; }
       } else if (S && !hostOfflineTimer) {
         hostOfflineTimer = setTimeout(() => { hostOfflineTimer = null; ui.hostOnline = false; render();
           if (!isHost && ui.hostOnline === false) promoteSelf(false); }, HOST_GRACE_MS);
         schedulePromotion();
       }
+      if (ui.presenceOpen) render(); else updatePresenceDom();
       return;
     }
     if (!S) return;
-    const presence = channel.presenceState();
-    const present = new Set(Object.keys(presence));
-    // شاشات العرض تُعدّ منفصلة للعرض فقط، ولا تدخل players أو عدّاد اللاعبين أبدًا
-    const displays = Object.entries(presence).filter(([id, metas]) =>
-      id !== me.id && (metas || []).some(m => m && (m.role === 'display' || m.isSpectator))).length;
-    let changed = false;
+    let changed = returned;
     if ((S.displayCount || 0) !== displays) { S.displayCount = displays; changed = true; }
-    S.players.forEach(p => { const on = present.has(p.id) || p.id === me.id; if (p.online !== on) { p.online = on; changed = true; } });
     if (changed && !maybeCompleteRound()) pushState();
+    else updatePresenceDom();
   });
   channel.subscribe(async (status) => {
     if (gen !== connGen) return;
@@ -994,10 +1071,7 @@ function updateLightDom() {
   const dc = q('[data-display-count]');
   if (dc) { dc.hidden = !(S.displayCount || 0); const n = dc.querySelector('.num'); if (n) n.textContent = S.displayCount || 0; }
   else if ((S.displayCount || 0) && S.phase === 'lobby') return false;
-  S.players.forEach(p => {
-    const dot = q('[data-player-dot="' + p.id + '"]');
-    if (dot) dot.classList.toggle('off', p.online === false);
-  });
+  updatePresenceDom();
   qa('[data-ready-count]').forEach(el => el.textContent = activePlayers().length);
   qa('[data-player-count]').forEach(el => el.textContent = S.players.length);
   if (S.game) qa('[data-vote-status]').forEach(el => {
@@ -3240,7 +3314,7 @@ function headerHtml() {
     </span>
     <span class="spacer"></span>
     <button class="tool-btn fullscreen-btn" onclick="MG.fullscreen()">⛶ ملء الشاشة</button>
-  </div></div>`;
+  </div>${presenceBarHtml()}</div>`;
   return `<div class="header ${ui.tv ? 'tv' : ''}"><div class="header-in">
     <span class="brand"><img class="app-icon sm" src="icons/icon-192.png" alt="" aria-hidden="true" decoding="async"> <span class="brand-text">ألعاب المجلس</span></span>
     <span class="header-primary">
@@ -3252,7 +3326,7 @@ function headerHtml() {
     <span class="spacer"></span>
     ${S.tournament ? `<span class="chip tourney-chip">🏆 <span class="num">${S.tournament.played.length}/${S.tournament.total}</span></span>` : ''}
     <button class="icon-btn more-btn ${ui.moreOpen ? 'on' : ''}" onclick="MG.toggleMore()" title="المزيد" aria-label="قائمة المزيد" aria-expanded="${ui.moreOpen}">⋯</button>
-  </div>${ui.moreOpen ? moreMenuHtml() : ''}</div>`;
+  </div>${presenceBarHtml()}${ui.moreOpen ? moreMenuHtml() : ''}</div>`;
 }
 function moreMenuHtml() {
   const p = myPlayer();
@@ -3266,6 +3340,10 @@ function moreMenuHtml() {
     ${isHost && S.phase === 'lobby' ? item('MG.resetScores()', '🔄 إعادة ضبط النقاط') : ''}
     ${amAnyHost() && S.phase === 'game' && S.game && S.game.sub === 'reveal' ? item('MG.next()', '⏭️ الجولة التالية') : ''}
     ${amAnyHost() ? item('MG.resyncRoom()', '🔄 إعادة مزامنة الغرفة') : ''}
+    <div class="more-head">🎨 مظهر المجلس</div>
+    ${item("MG.setTheme('majlis')", (ui.theme === 'majlis' ? '✓ ' : '') + '🌙 ليلة المجلس')}
+    ${item("MG.setTheme('oled')", (ui.theme === 'oled' ? '✓ ' : '') + '📺 OLED التلفزيون')}
+    ${item("MG.setTheme('derby')", (ui.theme === 'derby' ? '✓ ' : '') + '🔵 ديربي ملكي / أزرق')}
     ${isHost && S.phase === 'board' ? item("MG.boardAct('undo')", '↩️ تراجع عن آخر خانة') : ''}
     ${isHost && S.phase === 'board' ? item("MG.boardAct('end-board')", '🏁 إنهاء اللوحة') : ''}
     ${isHost && S.buzzer && S.buzzer.enabled ? item('MG.reopenBuzzer()', '🔁 إعادة فتح الجرس') : ''}
@@ -3323,8 +3401,9 @@ function leaderboardHtml() {
   return `<div class="lb">${sorted.map((p, i) => {
     const prev = S.prevRanks[p.id];
     const arrow = prev ? (prev > i + 1 ? '<span class="up">⬆️</span>' : prev < i + 1 ? '<span class="down">⬇️</span>' : '<span class="muted">➖</span>') : '';
-    return `<div class="lb-row ${i === 0 ? 'first' : ''}"><span class="rank num">${i + 1}</span>
-      <span style="font-size:1.5rem">${p.emoji}</span><span class="nm">${esc(p.name)}${p.id === me.id ? ' (أنت)' : ''}</span>
+    const inn = playerInSite(p);
+    return `<div class="lb-row ${i === 0 ? 'first' : ''} ${inn ? '' : 'out-player'}" data-lb-row="${p.id}"><span class="rank num">${i + 1}</span>
+      <span style="font-size:1.5rem">${p.emoji}</span><span class="nm">${esc(p.name)}${p.id === me.id ? ' (أنت)' : ''} <span class="badge out-badge" data-out-badge="${p.id}" ${inn ? 'hidden' : ''}>برا الموقع</span></span>
       ${arrow}<b class="num player-score">${fmtPts(p.score)}</b></div>`;
   }).join('')}</div>`;
 }
@@ -3486,6 +3565,7 @@ function renderInner() {
     if (cloudSyncing) abortCloud();
   }
   lastScreenKey = screenKey;
+  document.body.dataset.theme = (ui.screen === 'home' || !S) ? '' : ui.theme; // الثيم داخل الغرفة فقط، الرئيسية كما هي
   if (ui.screen === 'home' || !S) { document.body.classList.remove('draw-lock', 'play-screen');
     const h = homeHtml();
     if (h !== lastAppHtml) { lastAppHtml = h; setAppHtml(h); }
@@ -3639,15 +3719,15 @@ function lobbyHtml() {
     </div>` : ''}
   </div>
   <h2>اللاعبون (<span class="num" data-player-count>${S.players.length}</span>)${ready !== S.players.length ? ` <span class="muted small">— الجاهزون الآن <span class="num" data-ready-count>${ready}</span></span>` : ''}</h2>
-  <div class="players">${S.players.map(p => `<div class="player">
-    <span class="em player-avatar">${p.emoji}</span><span class="nm player-name">${esc(p.name)}${p.id === S.hostId ? ' 👑' : (coHostIds().includes(p.id) ? ' <span class="badge cohost-badge">🛡️ مساعد</span>' : '')}${p.id === me.id ? ' (أنت)' : ''}</span>
-    <span class="dot ${p.online === false ? 'off' : ''}" data-player-dot="${p.id}"></span>
+  <div class="players">${S.players.map(p => { const inn = playerInSite(p); return `<div class="player ${inn ? '' : 'out-player'}" data-player-row="${p.id}">
+    <span class="em player-avatar">${p.emoji}</span><span class="nm player-name">${esc(p.name)}${p.id === S.hostId ? ' 👑' : (coHostIds().includes(p.id) ? ' <span class="badge cohost-badge">🛡️ مساعد</span>' : '')}${p.id === me.id ? ' (أنت)' : ''} <span class="badge out-badge" data-out-badge="${p.id}" ${inn ? 'hidden' : ''}>برا الموقع</span></span>
+    <span class="dot ${inn ? '' : 'off'}" data-player-dot="${p.id}"></span>
     <b class="num player-score">${fmtPts(p.score)}</b>
     ${isHost && p.id !== S.hostId ? (coHostIds().includes(p.id)
       ? `<button class="tool-btn" onclick="MG.toggleCoHost('${p.id}')">إزالة مساعد</button>`
       : (coHostIds().length < 4 ? `<button class="tool-btn" onclick="MG.toggleCoHost('${p.id}')">تعيين مساعد</button>` : '')) : ''}
     ${amAnyHost() && p.id !== S.hostId && p.id !== me.id ? `<button class="tool-btn" onclick="MG.kick('${p.id}')">طرد</button>` : ''}
-  </div>`).join('')}</div>
+  </div>`; }).join('')}</div>
   ${amAnyHost() && S.players.some(p => p.online === false && p.id !== S.hostId)
     ? `<div class="row" style="margin-top:10px"><button class="tool-btn" onclick="MG.cleanupAbsent()">🧹 تنظيف الغائبين (<span class="num">${S.players.filter(p => p.online === false && p.id !== S.hostId).length}</span>)</button></div>` : ''}
   ${amAnyHost() ? `<div class="row" style="margin-top:10px;justify-content:center"><button class="tool-btn" onclick="MG.resyncRoom()">🔄 إعادة مزامنة الغرفة</button>
@@ -3671,8 +3751,9 @@ function lobbyHtml() {
     <p class="muted">شاشة عرض المجلس — المضيف يبدأ من زر البدء، واللاعبون يتحكمون من جوالاتهم 📱</p></div>` : `
   <h2 style="margin-top:24px">اختر لعبة</h2>
   <div class="filters no-scrollbar">${filters.map(([k, t]) => `<button class="filter-btn ${ui.filter === k ? 'sel' : ''}" onclick="MG.setFilter('${k}')">${t}</button>`).join('')}
+    <button class="filter-btn view-toggle" data-view-toggle onclick="MG.toggleGamesView()" aria-label="تبديل عرض الألعاب">${ui.gamesView === 'list' ? '▦ شبكة 2×2' : '☰ قائمة أفقية'}</button>
     ${isHost ? `<button class="filter-btn" style="border-color:var(--violet)" onclick="MG.generate()">✨ لعبة جديدة تلقائيًا</button>` : ''}</div>
-  <div class="games" data-games-grid>${gamesGridHtml(shown)}</div>
+  <div class="games lobby-games view-${ui.gamesView}" data-games-grid>${gamesGridHtml(shown)}</div>
   ${isHost ? `<div class="card"><label class="lbl" style="margin-top:0">عدد الجولات (الجولة الأخيرة ×٢)</label>
     <div class="seg" data-rounds>${[3,5,7].map(n => `<button class="${S.rounds === n ? 'sel' : ''}" data-rounds-val="${n}" onclick="MG.setRounds(${n})"><span class="num">${n}</span> جولات</button>`).join('')}</div></div>`
   : `<p class="muted center">المضيف يختار اللعبة ويبدأ — استعدوا 🎉</p>`}
@@ -3680,11 +3761,29 @@ function lobbyHtml() {
   `}
   ${S.players.some(p => p.score > 0) ? `<h2>الترتيب الحالي</h2>${leaderboardHtml()}${scoreDetailHtml()}` : ''}`;
 }
+// شارة اللمسة الخاصة على كرت واحد فقط: الأكثر لعبًا من سجل الجولات المحلي،
+// وإن لا سجل بعد فمقترح للمجلس على لعبة الأغلبية.
+function featuredGame() {
+  const counts = {};
+  loadPlayedRounds().forEach(r => {
+    const id = (r.categoryIds || [])[0];
+    const g = D.GAMES.find(x => x.id === id) || D.GAMES.find(x => x.title === r.gameMode);
+    if (g) counts[g.id] = (counts[g.id] || 0) + 1;
+  });
+  let best = null;
+  Object.entries(counts).forEach(([id, n]) => { if (!best || n > best.n) best = { id, n }; });
+  return best ? { id: best.id, label: '⭐ الأكثر لعبًا في جلستك' }
+    : { id: 'majority', label: '✨ مقترح للمجلس' };
+}
 function gamesGridHtml(shown) {
+  const feat = featuredGame();
+  const list = ui.gamesView === 'list';
   return shown.map(g => `<button class="game-card ${S.selected === g.id ? 'sel' : ''}" data-game-id="${g.id}" onclick="MG.selectGame('${g.id}')">
-    <span class="ic">${g.icon}</span><span class="t">${esc(g.title)} ${g.generated ? '<span class="badge violet">مُولّدة</span>' : ''}</span>
-    <span class="d">${esc(g.desc)}</span>
-    <span class="game-meta"><span class="badge">👥 ${esc(g.players)}</span><span class="badge blue">⏱️ <span class="num">${g.time}</span> ثانية</span><span class="badge amber">${esc(g.cat)}</span></span></button>`).join('');
+    <span class="ic">${g.icon}</span>
+    <span class="t">${esc(g.title)} ${g.generated ? '<span class="badge violet">مُولّدة</span>' : ''}</span>
+    ${g.id === feat.id ? `<span class="badge featured-badge">${feat.label}</span>` : ''}
+    ${list ? `<span class="d">${esc(g.desc)}</span>` : ''}
+    <span class="game-meta"><span class="badge">👥 ${esc(g.players)}</span><span class="badge blue">⏱️ <span class="num">${g.time}</span> ثانية</span>${list ? `<span class="badge amber">${esc(g.cat)}</span>` : ''}</span></button>`).join('');
 }
 function bottomBarHtml() {
   if (!S || S.phase !== 'lobby' || !isHost) return '';
@@ -3787,9 +3886,10 @@ function lettersSettingsHtml(where) {
 }
 function lettersStatusHtml() {
   const g = S.game;
-  return activePlayers().map(p => {
-    const done = g.submitted.includes(p.id);
-    return `<span class="chip letters-status-chip">${p.emoji} ${esc(p.name)} ${done ? '✅ خلّص!' : '✍️ يكتب...'}</span>`;
+  const pool = g.participants ? S.players.filter(p => g.participants.includes(p.id)) : S.players;
+  return pool.map(p => {
+    const done = g.submitted.includes(p.id), inn = playerInSite(p);
+    return `<span class="chip letters-status-chip ${inn ? '' : 'out-player'}">${p.emoji} ${esc(p.name)} ${done ? '✅ خلّص!' : (inn ? '✍️ يكتب...' : 'برا الموقع')}</span>`;
   }).join('');
 }
 function lettersPlayHtml(g) {
@@ -4467,6 +4567,29 @@ window.MG = {
   toggleMute() { ui.muted = !ui.muted; localStorage.setItem('mg-muted', ui.muted ? '1' : '0'); render(); },
   toggleTv() { if (isSpectator()) return; ui.tv = !ui.tv; ui.moreOpen = false; render(); },
   toggleMore() { ui.moreOpen = !ui.moreOpen; render(); },
+  togglePresence() { ui.presenceOpen = !ui.presenceOpen; render(); },
+  toggleGamesView() {
+    ui.gamesView = ui.gamesView === 'list' ? 'grid' : 'list';
+    try { localStorage.setItem('mg-games-view', ui.gamesView); } catch (e) {}
+    const grid = document.querySelector('[data-games-grid]');
+    if (grid && S) {
+      grid.className = 'games lobby-games view-' + ui.gamesView;
+      const allGames = [...D.GAMES, ...S.generated];
+      const f = ui.filter;
+      grid.innerHTML = gamesGridHtml(allGames.filter(g => f === 'all' ? true
+        : f === 'family-kids' ? ((g.filter || []).includes('kids') || g.id === 'board')
+        : (g.filter || []).includes(f)));
+      const btn = document.querySelector('[data-view-toggle]');
+      if (btn) btn.textContent = ui.gamesView === 'list' ? '▦ شبكة 2×2' : '☰ قائمة أفقية';
+    } else render();
+  },
+  setTheme(t) {
+    if (!['majlis','oled','derby'].includes(t)) return;
+    ui.theme = t;
+    try { localStorage.setItem('mg-theme', t); } catch (e) {}
+    if (S && ui.screen !== 'home') document.body.dataset.theme = t;
+    render();
+  },
   closeMore() { ui.moreOpen = false; render(); },
   openAuth() { ui.moreOpen = false; ui.authOpen = true; ui.authMsg = ''; renderSheet(); render(); },
   closeAuth() { ui.authOpen = false; ui.authPassword = ''; ui.authShowPass = false; renderSheet(); },
@@ -4981,7 +5104,7 @@ if (location.hostname === 'localhost' || new URLSearchParams(location.search).ha
   render, renderSheet, syncWakeLock, cleanupRoomRuntime, AnswerInputBar, answerLocal, sendActReliable,
   drawState, drawRemote, applyDrawEvent, requestDrawSnapshot, paintDrawView, queueDrawFlush,
   lettersLocal, rebuildScoresFromLedger, ensureScoreLedger, ensureGameLedgers, computeScoreBreakdown, applyScores, recordTournamentGame, requestRoundWord, ensureRoundWord, applyWordPriv, myWordReady, hostWordPayload, deliverRoundWord,
-  get priv() { return priv; }, get shadowHost() { return shadowHost; }, coHostIds, hostIds, amAnyHost, promoteSelf, modAction, scheduleHostSync, get privPendingWord() { return privPendingWord; }, get wordReq() { return wordReq; }, lettersKey, lettersValid, normLetters, lettersCfg, recomputeLettersJudge, applyLettersStop, flushLettersSubmit, hostAction,
+  get priv() { return priv; }, playerInSite, presenceGroups, notePresence, featuredGame, absentSince, get shadowHost() { return shadowHost; }, coHostIds, hostIds, amAnyHost, promoteSelf, modAction, scheduleHostSync, get privPendingWord() { return privPendingWord; }, get wordReq() { return wordReq; }, lettersKey, lettersValid, normLetters, lettersCfg, recomputeLettersJudge, applyLettersStop, flushLettersSubmit, hostAction,
   get renderError() { return renderError; },
   get wakeLockHeld() { return !!wakeLock; },
   get wakeLockPending() { return wakeLockPending; },
