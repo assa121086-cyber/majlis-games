@@ -1,4 +1,4 @@
-const CACHE = 'majlis-games-v27';
+const CACHE = 'majlis-games-v28';
 // الأساسيات فقط عند التثبيت — صور التصنيفات (أكثر من 1MB) تُخزّن عند أول عرض،
 // لا تُحمّل كلها عند أول فتح فتثقل البداية على الجوال.
 const ASSETS = ["./", "index.html", "styles.css", "app.js", "data.js", "config.js",
