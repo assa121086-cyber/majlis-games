@@ -11,6 +11,7 @@ const shuffle = a => { a = [...a]; for (let i = a.length - 1; i > 0; i--) { cons
 const norm = s => String(s || '').trim().toLowerCase()
   .replace(/[\u064B-\u0652\u0670]/g, '').replace(/[إأآ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي')
   .replace(/[^\u0600-\u06FFa-z0-9 ]/g, '').replace(/\s+/g, ' ').trim();
+const fmtPts = n => { const v = Math.round((Number(n) || 0) * 100) / 100; return Number.isInteger(v) ? String(v) : String(v).replace(/0+$/, '').replace(/\.$/, ''); };
 const EMOJIS = ['🦁','🦊','🐼','🦉','🐸','🦄','🐙','🦋','🌟','🔥','⚽','🎮','🍉','🚀','🎨','🦜','🐬','🍓','🏀','👑'];
 const TEAM_SUGGEST = ['الصقور','التمور','الذيب','الأسود','النجوم','الفرسان'];
 const TEAM_EMOJI = ['🦅','🌴','🐺','🦁','⭐','🐎'];
@@ -239,9 +240,10 @@ function normLetters(s) {
 }
 // مفتاح مقارنة: تطبيع عربي + تجاهل «ال» التعريف (للحرف الأول والتكرار معًا)
 function lettersKey(s) {
-  let n = normLetters(s).replace(/\s+/g, '');
-  if (n.startsWith('ال') && n.length > 3 && n !== 'الله') n = n.slice(2);
-  return n;
+  // لكل كلمة: تطبيع الهمزات/التاء المربوطة/الألف المقصورة ثم إزالة «ال» التعريف،
+  // فيتساوى «النمر» و«نمر» و«الأرنب» و«أرنب» في فحص الحرف وكشف التكرار معًا.
+  return normLetters(s).split(' ').filter(Boolean).map(w =>
+    (w.startsWith('ال') && w.length > 3 && w !== 'الله') ? w.slice(2) : w).join('');
 }
 function lettersValid(text, letter) {
   const k = lettersKey(text);
@@ -534,7 +536,7 @@ function newHostSecrets() { return { answers: {}, votes: {}, secret: {}, used: {
 function freshState(code) {
   return { v: 0, code, hostId: me.id, phase: 'lobby',
     players: [{ id: me.id, name: me.name, emoji: me.emoji, score: 0, host: true, online: true }],
-    selected: 'majority', rounds: 3, generated: [], game: null, board: null, prevRanks: {}, activeRoundSnapshot: null,
+    selected: 'majority', rounds: 3, generated: [], game: null, board: null, prevRanks: {}, activeRoundSnapshot: null, scoreLedger: [],
     lettersCfg: { dur: 60, stop: false, cats: [...LETTER_CATS_DEFAULT], excludeHard: true }, lettersUsed: [],
     excludedQuestionIds: excludedQuestionIds(),
     sessionId: uid(), lastFx: null, tournament: null, sentAt: Date.now(), displayCount: 0,
@@ -825,6 +827,11 @@ function broadcastView() {
   if (S.generated && S.generated.length)
     v.generated = S.generated.map(g => { const { prompts, ...rest } = g; return rest; });
   if (S.game && S.game.img) v.game = { ...S.game, img: null }; // الصورة تصل بحدث الرسمة/اللقطة
+  // سجل النقاط عند المضيف وحده: يبث المجاميع الجاهزة فقط، فلا يحسب أي جوال لحاله
+  // ولا يثقل كل patch بسجل يكبر مع الجولات.
+  v.scoreLedger = [];
+  if (S.tournament) v.tournament = { ...S.tournament, ledger: [] };
+  if (S.board) v.board = { ...S.board, ledger: [] };
   return v;
 }
 const _isPlain = o => !!o && typeof o === 'object' && !Array.isArray(o);
@@ -929,6 +936,7 @@ function updateLightDom() {
 }
 function pushState(forceFull) {
   if (!isHost || !S) return;
+  rebuildScoresFromLedger(); // المضيف وحده يشتق المجاميع من السجل قبل إرسالها للكل
   S.v++; S.sentAt = Date.now(); saveHostBackup();
   const view = broadcastView();
   let payload, light = false;
@@ -1088,6 +1096,7 @@ function restoreHostRoom() {
   S.players.forEach(pl => { pl.host = pl.id === S.hostId; });
   const meP = playerById(me.id);
   if (meP) { meP.online = true; }
+  rebuildScoresFromLedger(); // استعادة/تحديث: المجموع يُبنى من السجل لا يُزاد فوق القديم
   ui.screen = 'room';
   connect(bak.code, true); render();
   toast('استُعيدت غرفتك كمضيف — اللاعبون يقدرون يرجعون بنفس الكود 👑');
@@ -1110,8 +1119,7 @@ function hostAction({ type, from, data }) {
     const safeName = String(data.name || 'لاعب').replace(/[<>&"']/g, '').trim().slice(0, 24) || 'لاعب';
     if (!p) { p = { id: from, name: safeName, emoji: safeEmoji, score: 0, host: false, online: true }; S.players.push(p); }
     else { p.name = safeName; p.emoji = safeEmoji; p.online = true; }
-    if (S.tournament && S.tournament.active) { initTournamentPlayer(from);
-      if (H && H.tournStart && H.tournStart[from] == null) H.tournStart[from] = p.score; }
+    if (S.tournament && S.tournament.active) initTournamentPlayer(from);
     pushState(true); // المنضم يحتاج الحالة كاملة قبل أي سرّ
     // إعادة إرسال الأسرار الخاصة لهذا اللاعب إن كانت الجولة جارية
     if (H.secret && H.secret.priv && H.secret.priv[from]) Object.entries(H.secret.priv[from]).forEach(([k, v]) => sendPriv(from, k, v));
@@ -1262,7 +1270,7 @@ function historyHtml() {
     <h3>آخر الجلسات</h3>
     ${hist.slice(0, 10).map(h => `<div class="result-row"><div style="flex:1">
       <b>${h.board ? '🏆 سين جيم' : '🎲 ' + esc(h.mostGame || 'ألعاب المجلس')}</b>
-      <div class="muted small">${new Date(h.at).toLocaleDateString('ar-SA')} — ${h.rows.map(r => `${r.emoji} ${esc(r.name)} (${r.score})`).join('، ')}</div>
+      <div class="muted small">${new Date(h.at).toLocaleDateString('ar-SA')} — ${h.rows.map(r => `${r.emoji} ${esc(r.name)} (${fmtPts(r.score)})`).join('، ')}</div>
     </div></div>`).join('')}
   </div>`;
 }
@@ -1350,10 +1358,10 @@ function beginPlayedRound(gameMode, categories, categoryIds) {
 function scoresSummaryNow() {
   if (S && S.board && S.board.teams)
     return [...S.board.teams].sort((a, b) => b.score - a.score)
-      .map(t => `${t.emoji} ${t.name}: ${t.score}`).join('، ');
+      .map(t => `${t.emoji} ${t.name}: ${fmtPts(t.score)}`).join('، ');
   if (S && S.players)
     return [...S.players].sort((a, b) => b.score - a.score)
-      .map(p => `${p.emoji} ${p.name}: ${p.score}`).join('، ');
+      .map(p => `${p.emoji} ${p.name}: ${fmtPts(p.score)}`).join('، ');
   return '';
 }
 function upsertPlayedRound(winnerName) {
@@ -1892,7 +1900,9 @@ function saveActiveSnapshot() {
 function goToLobby() {
   if (!isHost || !S) return;
   if (['game','board'].includes(S.phase)) finalizePlayedRound();
-  if (['game','board','board-setup'].includes(S.phase)) saveActiveSnapshot();
+  // جولة منتهية (كشف) لا لقطة استئناف لها، وإلا حُجبت بطاقات البطولة بين الألعاب
+  if (S.phase === 'game' && S.game && S.game.sub === 'reveal') clearSnapshot();
+  else if (['game','board','board-setup'].includes(S.phase)) saveActiveSnapshot();
   if (S.phase === 'podium' || S.phase === 'board-podium') clearSnapshot();
   S.phase = 'lobby'; S.game = null; S.board = null;
   ui.briefFor = null; renderSheet();
@@ -1943,6 +1953,93 @@ function discardSnapshot() {
   pushState(); toast('مُسحت الجولة المحفوظة — اختر لعبة جديدة 🎲');
 }
 
+
+// ---------- سجل النقاط (ledger): المضيف وحده يحسب ويرسل المجاميع ----------
+// كل جولة/عملية لها معرف فريد، والمجموع الكلي يُشتق بجمع السجل من الصفر عند
+// المضيف قبل كل بث — لا زيادة فوق القديم، فإعادة البث/التحديث/الانقطاع/الاستئناف
+// لا تكرر النقاط أبدًا. الضيوف والتلفزيون يعرضون مجاميع المضيف كما وصلت فقط.
+function cleanDelta(delta) {
+  const out = {};
+  Object.entries(delta || {}).forEach(([k, v]) => {
+    const n = Number(v);
+    if (Number.isFinite(n) && n !== 0) out[k] = Math.round(n * 10000) / 10000;
+  });
+  return out;
+}
+function ensureScoreLedger() {
+  if (!S) return [];
+  const hadLedger = Array.isArray(S.scoreLedger);
+  if (!hadLedger) S.scoreLedger = [];
+  // غرفة مستعادة من نسخة قبل السجل أصلًا: رصيد افتتاحي واحد من المجاميع المحفوظة.
+  // سجل فارغ موجود يعني إعادة ضبط مقصودة، فلا يُبعث الرصيد من جديد.
+  if (!hadLedger && S.players.some(pl => pl.score)) {
+    const delta = {}; S.players.forEach(pl => { if (pl.score) delta[pl.id] = pl.score; });
+    S.scoreLedger.push({ id: 'opening:' + (S.sessionId || S.code || ''), kind: 'opening', delta, at: Date.now() });
+  }
+  return S.scoreLedger;
+}
+function ensureTournamentLedger() {
+  const t = S && S.tournament; if (!t) return [];
+  const hadLedger = Array.isArray(t.ledger);
+  if (!hadLedger) t.ledger = [];
+  if (!hadLedger && Object.values(t.scores || {}).some(v => v)) {
+    t.ledger.push({ id: 't-opening:' + (t.startedAt || ''), kind: 'opening',
+      delta: cleanDelta(t.scores), at: Date.now() });
+  }
+  return t.ledger;
+}
+function ensureBoardLedger(board) {
+  const b = board || (S && S.board); if (!b) return [];
+  if (!b.id) b.id = uid();
+  const hadLedger = Array.isArray(b.ledger);
+  if (!hadLedger) b.ledger = [];
+  if (!hadLedger && (b.teams || []).some(t => t.score)) {
+    const delta = {}; b.teams.forEach((t, i) => { if (t.score) delta[i] = t.score; });
+    b.ledger.push({ id: 'b-opening:' + b.id, kind: 'opening', delta, at: Date.now() });
+  }
+  return b.ledger;
+}
+function rebuildScoresFromLedger() {
+  if (!isHost || !S) return;
+  const totals = {};
+  ensureScoreLedger().forEach(e => Object.entries(e.delta || {}).forEach(([pid, pts]) => {
+    totals[pid] = (totals[pid] || 0) + (Number(pts) || 0);
+  }));
+  S.players.forEach(pl => { pl.score = Math.round((totals[pl.id] || 0) * 10000) / 10000; });
+  const t = S.tournament;
+  if (t) {
+    const tt = {};
+    ensureTournamentLedger().forEach(e => Object.entries(e.delta || {}).forEach(([pid, pts]) => {
+      tt[pid] = (tt[pid] || 0) + (Number(pts) || 0);
+    }));
+    t.scores = t.scores || {};
+    Object.keys(t.scores).forEach(pid => { t.scores[pid] = Math.round((tt[pid] || 0) * 10000) / 10000; });
+    Object.entries(tt).forEach(([pid, v]) => { t.scores[pid] = Math.round(v * 10000) / 10000; });
+  }
+  const rebuildBoard = b => {
+    if (!b || !Array.isArray(b.teams)) return;
+    const bt = {};
+    ensureBoardLedger(b).forEach(e => Object.entries(e.delta || {}).forEach(([i, pts]) => {
+      bt[i] = (bt[i] || 0) + (Number(pts) || 0);
+    }));
+    b.teams.forEach((team, i) => { team.score = Math.round((bt[i] || 0) * 10000) / 10000; });
+  };
+  rebuildBoard(S.board);
+  if (S.activeRoundSnapshot && S.activeRoundSnapshot.board) rebuildBoard(S.activeRoundSnapshot.board);
+}
+// إضافة/استبدال قيد بمعرف فريد: نفس المعرف لا يُحسب مرتين أبدًا،
+// والاستبدال (تعديل مضيف) يعيد كتابة قيد الجولة نفسه ثم يُبنى المجموع من السجل.
+function upsertLedgerEntry(ledger, entry, replace) {
+  const i = ledger.findIndex(e => e.id === entry.id);
+  if (i >= 0) {
+    if (!replace) return { entry: ledger[i], applied: false };
+    ledger[i] = { ...ledger[i], ...entry, revisedAt: Date.now() };
+    return { entry: ledger[i], applied: true };
+  }
+  ledger.push(entry);
+  return { entry, applied: true };
+}
+
 // ---------- بطولة المجلس والبطاقات التكتيكية ----------
 function initTournamentPlayer(pid) {
   const t = S.tournament; if (!t) return;
@@ -1951,7 +2048,7 @@ function initTournamentPlayer(pid) {
 }
 function startTournament(total) {
   if (!isHost || !S) return;
-  S.tournament = { active: true, total: total || 3, played: [], scores: {}, cards: {},
+  S.tournament = { active: true, total: total || 3, played: [], scores: {}, ledger: [], cards: {},
     armedDouble: {}, frozen: {}, log: [], startedAt: Date.now(), championId: null };
   S.players.forEach(p => initTournamentPlayer(p.id));
   pushState();
@@ -1967,6 +2064,7 @@ function tournamentStandings() {
     .sort((a, b) => b.tScore - a.tScore);
 }
 function cardAction(from, data) {
+  if (!isHost) return; // البطاقات ونقاطها عند المضيف وحده
   const t = S.tournament;
   if (!t || !t.active || !data) return;
   // البطاقات بين الألعاب فقط: لا تسري على لعبة جارية أو مستأنفة من لقطة
@@ -1986,9 +2084,14 @@ function cardAction(from, data) {
     if (!target || target === from || !playerById(target)) return;
     initTournamentPlayer(target);
     if (kind === 'steal') {
+      rebuildScoresFromLedger();
       const amt = Math.min(5, t.scores[target] || 0);
       if (amt <= 0) { sendPriv(from, 'card-msg', { msg: 'ما عنده نقاط بطولة تُسرق بعد' }); return; }
-      t.scores[target] -= amt; t.scores[from] = (t.scores[from] || 0) + amt;
+      const stealId = 'steal:' + from + ':' + ((data && data._mid) || uid());
+      const res = upsertLedgerEntry(ensureTournamentLedger(),
+        { id: stealId, kind: 'card-steal', delta: { [target]: -amt, [from]: amt }, at: Date.now() });
+      if (!res.applied) return; // إعادة إرسال نفس السرقة لا تكررها
+      rebuildScoresFromLedger();
       t.cards[from].steal = false;
       t.log.push(`🦹 ${tName(from)} سرق ${amt} نقاط بطولة من ${tName(target)}`);
       fx('steal');
@@ -2001,23 +2104,42 @@ function cardAction(from, data) {
   } else return;
   pushState();
 }
-// تُستدعى عند تتويج لعبة لاعبين: تراكم مكسب كل لاعب في البطولة وتطبيق البطاقات
+// تُستدعى عند تتويج لعبة لاعبين: مكسب البطولة من قيود سجل الجولات لهذه اللعبة
+// وحدها، والتضاعف/التجميد يُطبقان مرة واحدة فقط بقيد بطولة بمعرف فريد —
+// إعادة الاستدعاء/البث/الاستئناف ترجع النتيجة نفسها بلا تدبيل.
 function recordTournamentGame(title) {
+  if (!isHost) return null;
   const t = S.tournament;
-  if (!t || !t.active) return null;
-  const start = (H && H.tournStart) || {};
+  if (!t) return null;
+  const gameKey = (H && H.tournGameKey) || '';
+  if (!gameKey) { rebuildScoresFromLedger(); return t.played.length >= t.total ? 'done' : 'between'; }
+  const entryId = 't-game:' + (t.startedAt || '') + ':' + gameKey;
+  const ledger = ensureTournamentLedger();
+  const existing = ledger.find(e => e.id === entryId);
+  if (existing) {
+    rebuildScoresFromLedger();
+    return t.played.length >= t.total ? 'done' : 'between';
+  }
+  if (!t.active) return null;
+  const seen = new Set((H && H.tournSeenEntryIds) || []);
   const gains = {};
+  ensureScoreLedger().forEach(e => {
+    if (seen.has(e.id)) return;
+    Object.entries(e.delta || {}).forEach(([pid, pts]) => { gains[pid] = (gains[pid] || 0) + (Number(pts) || 0); });
+  });
   S.players.forEach(p => {
     initTournamentPlayer(p.id);
-    let gain = p.score - (start[p.id] != null ? start[p.id] : p.score);
-    if (t.frozen[p.id]) { if (gain > 0) t.log.push(`🧊 تجميد ${p.emoji} ${p.name}: راح مكسبه (${gain})`); gain = 0; delete t.frozen[p.id]; }
-    if (t.armedDouble[p.id] && gain > 0) { gain *= 2; t.log.push(`🃏 مضاعفة ${p.emoji} ${p.name}: صار مكسبه ${gain}`); delete t.armedDouble[p.id]; }
-    gains[p.id] = gain;
-    t.scores[p.id] = (t.scores[p.id] || 0) + gain;
+    let gain = gains[p.id] || 0;
+    if (t.frozen[p.id]) { if (gain > 0) t.log.push(`🧊 تجميد ${p.emoji} ${p.name}: راح مكسبه (${fmtPts(gain)})`); gain = 0; delete t.frozen[p.id]; }
+    if (t.armedDouble[p.id] && gain > 0) { gain *= 2; t.log.push(`🃏 مضاعفة ${p.emoji} ${p.name}: صار مكسبه ${fmtPts(gain)}`); delete t.armedDouble[p.id]; }
+    gains[p.id] = Math.round(gain * 10000) / 10000;
   });
+  upsertLedgerEntry(ledger, { id: entryId, kind: 'tournament-game', title, delta: cleanDelta(gains), at: Date.now() });
+  rebuildScoresFromLedger();
   const winner = [...S.players].sort((a, b) => (gains[b.id] || 0) - (gains[a.id] || 0))[0];
-  t.played.push({ title, winnerName: winner ? winner.name : '', at: Date.now(), gains });
-  if (H) H.tournStart = null;
+  if (!t.played.some(g => g.entryId === entryId))
+    t.played.push({ entryId, title, winnerName: winner ? winner.name : '', at: Date.now(), gains });
+  if (H) { H.tournSeenEntryIds = null; H.tournGameKey = null; }
   if (t.played.length >= t.total) {
     const champ = tournamentStandings()[0];
     t.championId = champ ? champ.id : null; t.active = false;
@@ -2049,7 +2171,7 @@ function tournamentHtml(compact) {
     <div class="lb" style="margin-top:10px">${rows.map((p, i) => `<div class="lb-row ${i === 0 ? 'first' : ''}">
       <span class="rank num">${i + 1}</span><span style="font-size:1.4rem">${p.emoji}</span>
       <span class="nm">${esc(p.name)}${p.id === me.id ? ' (أنت)' : ''}${t.armedDouble[p.id] ? ' <span class="badge amber">×٢ مفعّلة</span>' : ''}${t.frozen[p.id] ? ' <span class="badge blue">🧊 مجمّد</span>' : ''}</span>
-      <b class="num">${p.tScore}</b></div>`).join('')}</div>
+      <b class="num">${fmtPts(p.tScore)}</b></div>`).join('')}</div>
     ${t.played.length ? `<p class="muted small">انلعبت: ${t.played.map(g => esc(g.title)).join(' ← ')}</p>` : ''}
     ${!compact && t.active && !ui.tv && !isSpectator() ? `<h3>🃏 بطاقاتك التكتيكية (مرة واحدة بالبطولة)</h3>
     <div class="row">
@@ -2068,12 +2190,12 @@ function tournamentPodiumHtml() {
   if (!t) return podiumHtml(false);
   const rows = tournamentStandings();
   const champ = rows[0];
-  const lines = rows.map((p, i) => `${['🥇','🥈','🥉'][i] || '▫️'} ${p.emoji} ${p.name}: ${p.tScore} نقطة بطولة`);
+  const lines = rows.map((p, i) => `${['🥇','🥈','🥉'][i] || '▫️'} ${p.emoji} ${p.name}: ${fmtPts(p.tScore)} نقطة بطولة`);
   lines.push(`🏆 الألعاب: ${t.played.map(g => g.title).join('، ')}`);
   ui._summary = { title: 'بطولة المجلس', lines };
   return `<h1 class="center">🏆 بطل المجلس</h1>
     ${champ ? `<div class="podium"><div class="pod p1"><div class="medal">👑</div><div class="em">${champ.emoji}</div>
-      <div><b>${esc(champ.name)}</b></div><div class="num" style="font-size:1.6rem;font-weight:800">${champ.tScore}</div>
+      <div><b>${esc(champ.name)}</b></div><div class="num" style="font-size:1.6rem;font-weight:800">${fmtPts(champ.tScore)}</div>
       <div class="small" style="color:var(--amber);font-weight:700">بطل بطولة المجلس</div></div></div>` : ''}
     ${tournamentHtml(true)}
     <div class="grid2" style="margin-top:18px">
@@ -2155,7 +2277,9 @@ function startGame(gameId) {
   statGame(gameId, g.title);
   if (S.tournament && S.tournament.active) {
     S.players.forEach(p => initTournamentPlayer(p.id));
-    H.tournStart = {}; S.players.forEach(p => H.tournStart[p.id] = p.score);
+    // مكسب البطولة يُشتق من قيود سجل هذه اللعبة وحدها (ما لم يكن موجودًا عند بدئها)
+    H.tournGameKey = uid();
+    H.tournSeenEntryIds = ensureScoreLedger().map(e => e.id);
   }
   resetBuzzer(true);
   S.phase = 'game';
@@ -2322,15 +2446,17 @@ function gameAction(type, from, data) {
   }
 }
 function guessAction(from, text) {
-  const g = S.game, t = String(text || '').trim(); if (!t || from === g.actorId || g.sub !== 'play') return;
+  if (!isHost) return; // أول صح يُحسم بوقت وصوله للمضيف وحده
+  const g = S.game, t = String(text || '').trim();
+  if (!t || from === g.actorId || g.sub !== 'play' || g.scored || g.winnerId) return; // بعد القفل لا نقاط
   if (g.participants && !g.participants.includes(from)) return;
   if (g.endsAt && Date.now() > g.endsAt + 1500) return;
   const p = playerById(from);
   if (norm(t).replace(/^ال/, '') === norm(H.secret.word).replace(/^ال/, '')) {
     const remain = Math.max(0, (g.endsAt - Date.now()) / 1000);
     const pts = 3 + Math.round(remain / g.dur * 5);
-    g.winnerId = from; g.winPts = pts;
-    return revealRound();
+    g.winnerId = from; g.winPts = pts; g.winnerAt = Date.now(); // لحظة وصول أول صح للمضيف
+    return revealRound(); // تقفل الجولة فورًا عند الكل
   }
   g.guesses.push({ name: p ? p.name : 'لاعب', emoji: p ? p.emoji : '🙂', text: t });
   if (g.guesses.length > 30) g.guesses.shift();
@@ -2340,10 +2466,27 @@ function snapshotRanks() {
   const sorted = [...S.players].sort((a, b) => b.score - a.score);
   S.prevRanks = {}; sorted.forEach((p, i) => S.prevRanks[p.id] = i + 1);
 }
-function applyScores(delta) {
-  snapshotRanks();
-  const mult = S.game && S.game.final ? 2 : 1;
-  Object.entries(delta).forEach(([pid, pts]) => { const p = playerById(pid); if (p) p.score += pts * mult; });
+function applyScores(delta, opts) {
+  opts = opts || {};
+  if (!isHost || !S || !S.game) return 1; // لا جوال يحسب لحاله: المضيف وحده
+  const g = S.game;
+  const entryId = opts.entryId || ('round:' + (g.instanceId || g.roundId || ''));
+  const ledger = ensureScoreLedger();
+  const existing = ledger.find(e => e.id === entryId);
+  if (existing && !opts.replace) {
+    rebuildScoresFromLedger();
+    return existing.mult || 1; // نفس الجولة لا تُحسب مرتين مهما تكرر البث/الاستئناف
+  }
+  if (!existing) snapshotRanks();
+  const mult = existing ? (existing.mult || 1) : (g.final ? 2 : 1); // ×2 الجولة الأخيرة مرة واحدة
+  const base = cleanDelta(delta);
+  const applied = {};
+  Object.entries(base).forEach(([pid, pts]) => { applied[pid] = Math.round(pts * mult * 10000) / 10000; });
+  upsertLedgerEntry(ledger, { id: entryId, kind: 'round', gameId: g.id, mech: g.mech,
+    instanceId: g.instanceId || '', round: g.round, baseDelta: base, delta: applied, mult,
+    statsDone: existing ? !!existing.statsDone : false, at: existing ? existing.at : Date.now() }, !!opts.replace);
+  g.scoreEntryId = entryId;
+  rebuildScoresFromLedger();
   return mult;
 }
 // ---------- «اسم حيوان جماد»: جمع وتصحيح ----------
@@ -2400,6 +2543,7 @@ function recomputeLettersJudge(g) {
   return delta;
 }
 function judgeLetters() {
+  if (!isHost) return;
   const g = S.game;
   if (!g || g.mech !== 'letters' || g.sub === 'reveal' || g.scored) return; g.scored = true;
   const pids = S.players.filter(p => p.online !== false || H.answers[p.id]).map(p => p.id);
@@ -2433,15 +2577,11 @@ function lettersToggleAction(from, data) {
   if (data.roundId && g.roundId && data.roundId !== g.roundId) return;
   const e = g.judge.entries[Number(data.idx)];
   if (!e || !e.text) return; // المضيف يقدر يقبل يدويًا حتى لو أخطأ التطبيع/الحرف
-  const oldDelta = { ...(g.judge.delta || {}) };
   e.accepted = !!data.accepted; e.decidedBy = from;
   const delta = recomputeLettersJudge(g);
-  const mult = g.judge.mult || 1;
-  const pids = new Set([...Object.keys(oldDelta), ...Object.keys(delta)]);
-  pids.forEach(pid => {
-    const p = playerById(pid);
-    if (p) p.score += ((delta[pid] || 0) - (oldDelta[pid] || 0)) * mult;
-  });
+  // تعديل المضيف يعيد كتابة قيد الجولة نفسه في السجل ويبث المجاميع الجديدة،
+  // لا زيادة/نقصان فوق القديم عند أي جوال.
+  const mult = applyScores(delta, { replace: true });
   if (g.reveal) { g.reveal.delta = delta;
     g.reveal.rows.forEach(r => { const pl = S.players.find(x => `${x.emoji} ${x.name}` === r.label);
       if (pl) r.pts = delta[pl.id] || 0; });
@@ -2449,6 +2589,7 @@ function lettersToggleAction(from, data) {
   pushState();
 }
 function revealRound() {
+  if (!isHost) return;
   const g = S.game; if (!g || g.scored || g.sub === 'reveal') return; g.scored = true;
   const mech = g.mech, delta = {}, rows = [];
   const name = pid => { const p = playerById(pid); return p ? `${p.emoji} ${p.name}` : 'لاعب'; };
@@ -2481,8 +2622,17 @@ function revealRound() {
     const sorted = Object.entries(H.answers).map(([pid, v]) => ({ pid, v: Number(v), d: Math.abs(Number(v) - H.secret.answer) }))
       .filter(x => !isNaN(x.v)).sort((a, b) => a.d - b.d);
     const ptsArr = [5, 3, 1];
-    sorted.forEach((x, i) => { const rank = sorted.findIndex(y => y.d === x.d); const pts = ptsArr[rank] || 0; if (pts) delta[x.pid] = pts;
-      rows.push({ label: name(x.pid), detail: `قال ${x.v} (الفرق ${x.d})`, pts }); });
+    // الفرق الدقيق يحسم، والمتعادلون بنفس الفرق يتقاسمون مجموع نقاط مراكزهم
+    // بالتساوي تمامًا (كسور محفوظة في السجل، لا بقايا تضيع ولا تُقرّب لصالح أحد):
+    // تعادل أول بين اثنين = (5+3)/2 = 4 لكل واحد، والتالي يأخذ 1.
+    sorted.forEach((x, i) => {
+      const rank = sorted.findIndex(y => y.d === x.d);
+      const tied = sorted.filter(y => y.d === x.d).length;
+      let pool = 0; for (let k = rank; k < rank + tied; k++) pool += ptsArr[k] || 0;
+      const pts = tied ? Math.round(pool / tied * 10000) / 10000 : 0;
+      if (pts) delta[x.pid] = pts;
+      rows.push({ label: name(x.pid), detail: `قال ${x.v} (الفرق ${fmtPts(x.d)})${tied > 1 && pts ? ' — تعادل، تقاسم النقاط' : ''}`, pts });
+    });
     g.revealNote = `الإجابة الصحيحة: ${H.secret.answer}`;
   } else if (mech === 'auction') {
     const bids = Object.entries(H.answers).map(([pid, v]) => ({ pid, v: Number(v) })).filter(x => Number.isInteger(x.v) && x.v >= 1 && x.v <= 100);
@@ -2521,6 +2671,9 @@ function revealRound() {
   pushState();
 }
 function recordRoundStats(delta) {
+  if (!isHost) return;
+  const entry = S.game && ensureScoreLedger().find(e => e.id === (S.game.scoreEntryId || ('round:' + (S.game.instanceId || ''))));
+  if (entry) { if (entry.statsDone) return; entry.statsDone = true; }
   const pos = Object.entries(delta).filter(([, v]) => v > 0);
   if (!pos.length) return;
   const max = Math.max(...pos.map(([, v]) => v));
@@ -2531,6 +2684,7 @@ function recordRoundStats(delta) {
   else if (S.game && S.game.winnerId) pStat(S.game.winnerId).fast++;
 }
 function outVoteReveal() {
+  if (!isHost) return;
   const g = S.game;
   const counts = {}; Object.values(H.votes).forEach(v => counts[v] = (counts[v] || 0) + 1);
   const max = Math.max(0, ...Object.values(counts));
@@ -2548,6 +2702,7 @@ function outVoteReveal() {
   } else outFinal();
 }
 function outFinal() {
+  if (!isHost) return;
   const g = S.game; if (!g || g.scored || g.sub === 'reveal') return; g.scored = true;
   const delta = {}, rows = [];
   const name = pid => { const p = playerById(pid); return p ? `${p.emoji} ${p.name}` : 'لاعب'; };
@@ -2709,7 +2864,7 @@ function startBoard() {
   resetBuzzer(true);
   H.snapshot = null; H.boardOpen = null;
   S.phase = 'board';
-  S.board = { teams, cats: cfg.cats, catMeta, values: cfg.values, timer: cfg.timer, cells, turn: 0, open: null,
+  S.board = { id: uid(), ledger: [], teams, cats: cfg.cats, catMeta, values: cfg.values, timer: cfg.timer, cells, turn: 0, open: null,
     bannedTeam: null, canUndo: false, secretCount: 0 };
   sndStart(); pushState();
   if (renewedCats.length)
@@ -2755,7 +2910,9 @@ function boardAction(type, from, data) {
     const teamIdx = data.team; // رقم الفريق أو -1 لا أحد
     if (!b.open.revealed) return; // لا إسناد قبل كشف الإجابة
     if (!(teamIdx === -1 || (Number.isInteger(teamIdx) && b.teams[teamIdx]))) return;
-    H.snapshot = JSON.stringify({ cat: b.open.cat, row: b.open.row, team: teamIdx, turn: b.turn, bannedTeam: b.bannedTeam, pts: 0 });
+    const awardEntryId = 'board:' + (b.id || '') + ':' + (b.open.openId || (b.open.cat + ':' + b.open.row));
+    if (ensureBoardLedger(b).some(e => e.id === awardEntryId)) return; // نفس الخانة لا تُحسب مرتين
+    H.snapshot = JSON.stringify({ cat: b.open.cat, row: b.open.row, team: teamIdx, turn: b.turn, bannedTeam: b.bannedTeam, pts: 0, entryId: awardEntryId });
     const cell = H.boardOpen.cell;
     cell.used = true;
     let fxKind = null;
@@ -2767,7 +2924,9 @@ function boardAction(type, from, data) {
       if (b.open.value >= Math.max(...b.values)) { ts.cell500++; fxKind = 'big500'; }
       if (teamIdx !== b.turn) { ts.steals++; if (!fxKind) fxKind = 'steal'; }
       if (team.doubleArmed) { pts *= 2; team.doubleArmed = false; team.doubleUsed = true; ts.doubles++; }
-      team.score += pts;
+      upsertLedgerEntry(ensureBoardLedger(b),
+        { id: awardEntryId, kind: 'board-award', delta: { [teamIdx]: pts }, at: Date.now() });
+      rebuildScoresFromLedger();
       const snapObj = JSON.parse(H.snapshot); snapObj.pts = pts; snapObj.doubleUsed = team.doubleUsed; H.snapshot = JSON.stringify(snapObj);
       cell.winner = teamIdx;
     } else cell.winner = 'x';
@@ -2780,7 +2939,13 @@ function boardAction(type, from, data) {
     if (!fxKind) sndEnd();
     return pushState();
   }
-  if (type === 'adjust') { if (!b.teams[data.team] || !Number.isFinite(data.delta)) return; b.teams[data.team].score += Math.max(-1000, Math.min(1000, data.delta)); return pushState(); }
+  if (type === 'adjust') {
+    if (!b.teams[data.team] || !Number.isFinite(data.delta)) return;
+    const adj = Math.max(-1000, Math.min(1000, data.delta));
+    upsertLedgerEntry(ensureBoardLedger(b),
+      { id: 'board-adjust:' + (b.id || '') + ':' + uid(), kind: 'board-adjust', delta: { [data.team]: adj }, at: Date.now() });
+    rebuildScoresFromLedger(); return pushState();
+  }
   if (type === 'arm-double') {
     const t = b.teams[data.team]; if (!t || t.doubleUsed) return;
     t.doubleArmed = !t.doubleArmed; return pushState();
@@ -2798,8 +2963,9 @@ function boardAction(type, from, data) {
     } else {
       const cell = b.cells.find(c => c.cat === snap.cat && c.row === snap.row);
       if (cell) { cell.used = false; cell.winner = null; }
+      if (snap.entryId && Array.isArray(b.ledger))
+        b.ledger = b.ledger.filter(e => e.id !== snap.entryId); // التراجع يزيل قيد الإسناد نفسه
       if (snap.team >= 0 && b.teams[snap.team]) {
-        b.teams[snap.team].score -= snap.pts || 0;
         if (snap.pts && snap.pts > (b.values ? Math.max(...b.values) : 500)) { b.teams[snap.team].doubleUsed = false; b.teams[snap.team].doubleArmed = true; }
       }
       b.turn = snap.turn; if (!b.open) b.bannedTeam = snap.bannedTeam;
@@ -2870,7 +3036,7 @@ function moreMenuHtml() {
   const p = myPlayer();
   const item = (fn, label, cls) => `<button class="more-item ${cls || ''}" onclick="${fn}">${label}</button>`;
   return `<div class="more-menu" role="menu">
-    ${p ? `<div class="more-head">${p.emoji} ${esc(p.name)} — ⭐ <span class="num">${p.score}</span> نقطة${isHost ? ' · 👑 مضيف' : ''}</div>` : ''}
+    ${p ? `<div class="more-head">${p.emoji} ${esc(p.name)} — ⭐ <span class="num">${fmtPts(p.score)}</span> نقطة${isHost ? ' · 👑 مضيف' : ''}</div>` : ''}
     ${item('MG.toggleTv()', ui.tv ? '📱 إيقاف وضع التلفزيون (شاشة العرض)' : '📺 وضع التلفزيون / شاشة المجلس')}
     ${item('MG.toggleMute()', ui.muted ? '🔇 الصوت: مكتوم' : '🔊 الصوت: شغال')}
     ${S.phase === 'lobby' ? item('MG.toggleHistory()', '🏆 أفضل النتائج') : ''}
@@ -2936,7 +3102,7 @@ function leaderboardHtml() {
     const arrow = prev ? (prev > i + 1 ? '<span class="up">⬆️</span>' : prev < i + 1 ? '<span class="down">⬇️</span>' : '<span class="muted">➖</span>') : '';
     return `<div class="lb-row ${i === 0 ? 'first' : ''}"><span class="rank num">${i + 1}</span>
       <span style="font-size:1.5rem">${p.emoji}</span><span class="nm">${esc(p.name)}${p.id === me.id ? ' (أنت)' : ''}</span>
-      ${arrow}<b class="num">${p.score}</b></div>`;
+      ${arrow}<b class="num">${fmtPts(p.score)}</b></div>`;
   }).join('')}</div>`;
 }
 function whatsappSummary(title, lines) {
@@ -3194,7 +3360,7 @@ function lobbyHtml() {
   <div class="players">${S.players.map(p => `<div class="player">
     <span class="em">${p.emoji}</span><span class="nm">${esc(p.name)}${p.id === S.hostId ? ' 👑' : ''}${p.id === me.id ? ' (أنت)' : ''}</span>
     <span class="dot ${p.online === false ? 'off' : ''}" data-player-dot="${p.id}"></span>
-    <b class="num">${p.score}</b>
+    <b class="num">${fmtPts(p.score)}</b>
     ${isHost && p.id !== S.hostId ? `<button class="tool-btn" onclick="MG.kick('${p.id}')">طرد</button>` : ''}
   </div>`).join('')}</div>
   ${isHost && S.players.some(p => p.online === false && p.id !== S.hostId)
@@ -3411,13 +3577,13 @@ function lettersReviewHtml(g) {
         <tbody>${pids.map(pid => { const p = playerById(pid) || { emoji: '🙂', name: 'لاعب' };
           return `<tr><th class="letters-review-player">${p.emoji} ${esc(p.name)}</th>
             ${g.cats.map((_, ci) => cell(pid, ci)).join('')}
-            <td><b class="num">+${(judge.delta[pid] || 0) * mult}</b></td></tr>`; }).join('')}
+            <td><b class="num">+${fmtPts((judge.delta[pid] || 0) * mult)}</b></td></tr>`; }).join('')}
         </tbody></table></div>
     ${canEdit ? '<p class="muted center small">✏️ تعديل سريع للنتيجة (للمضيف فقط): أزرار ✅/❌ داخل الخانات تحدّث النقاط فورًا</p>' : ''}
     <h2>نقاط الجولة</h2>
     <div class="lb">${totals.map(({ p, pts }, i) => `<div class="lb-row ${i === 0 ? 'first' : ''}">
       <span class="rank num">${i + 1}</span><span style="font-size:1.4rem">${p.emoji}</span>
-      <span class="nm">${esc(p.name)}</span><b class="num">+${pts}</b></div>`).join('')}</div>
+      <span class="nm">${esc(p.name)}</span><b class="num">+${fmtPts(pts)}</b></div>`).join('')}</div>
     <h2>لوحة الصدارة</h2>${leaderboardHtml()}
     ${isHost && !ui.tv && !isSpectator() ? `<button class="btn big" style="margin-top:16px" onclick="MG.next()">${g.round >= g.rounds ? '🏆 شاشة التتويج' : 'الجولة التالية ⏭️'}</button>`
       : '<p class="muted center">بانتظار المضيف للجولة التالية...</p>'}`;
@@ -3599,7 +3765,7 @@ function revealHtml(g) {
       <div style="flex:1"><b>${esc(row.label)}</b>${row.detail ? `<div class="muted small">${esc(row.detail)}</div>` : ''}
       ${row.count != null ? `<div class="bar"><div style="width:${row.pct != null ? row.pct : Math.round(row.count / maxCount * 100)}%"></div></div>` : ''}</div>
       ${row.pct != null ? `<b class="num">${row.pct}٪</b>` : ''}
-      ${row.pts ? `<span class="badge">+<span class="num">${row.pts * r.mult}</span></span>` : ''}
+      ${row.pts ? `<span class="badge">+<span class="num">${fmtPts(row.pts * r.mult)}</span></span>` : ''}
     </div>`).join('') || '<p class="muted center">ما وصلت إجابات هذه الجولة</p>'}</div>
     <h2>لوحة الصدارة</h2>${leaderboardHtml()}
     ${isHost ? `<button class="btn big" style="margin-top:16px" onclick="MG.next()">${g.round >= g.rounds ? '🏆 شاشة التتويج' : 'الجولة التالية ⏭️'}</button>`
@@ -3613,12 +3779,12 @@ function podiumHtml(isBoard) {
     const teams = [...S.board.teams].sort((a, b) => b.score - a.score);
     title = 'نتيجة سين جيم';
     top = teams.slice(0, 3).map(t => ({ emoji: t.emoji, name: t.name, score: t.score, titles: titleOf(t.name) }));
-    lines = teams.map(t => { const r = teams.filter(x => x.score > t.score).length; return `${['🥇','🥈','🥉'][r] || '▫️'} ${t.emoji} ${t.name}: ${t.score} نقطة${titleOf(t.name) ? ' — ' + titleOf(t.name) : ''}`; });
+    lines = teams.map(t => { const r = teams.filter(x => x.score > t.score).length; return `${['🥇','🥈','🥉'][r] || '▫️'} ${t.emoji} ${t.name}: ${fmtPts(t.score)} نقطة${titleOf(t.name) ? ' — ' + titleOf(t.name) : ''}`; });
   } else {
     const sorted = [...S.players].sort((a, b) => b.score - a.score);
     title = 'نتيجة ألعاب المجلس';
     top = sorted.slice(0, 3).map(p => ({ emoji: p.emoji, name: p.name, score: p.score, titles: titleOf(p.id) }));
-    lines = sorted.map(p => { const r = sorted.filter(x => x.score > p.score).length; return `${['🥇','🥈','🥉'][r] || '▫️'} ${p.emoji} ${p.name}: ${p.score} نقطة${titleOf(p.id) ? ' — ' + titleOf(p.id) : ''}`; });
+    lines = sorted.map(p => { const r = sorted.filter(x => x.score > p.score).length; return `${['🥇','🥈','🥉'][r] || '▫️'} ${p.emoji} ${p.name}: ${fmtPts(p.score)} نقطة${titleOf(p.id) ? ' — ' + titleOf(p.id) : ''}`; });
   }
   const most = mostPlayedGame();
   if (most) lines.push(`🎲 أكثر لعبة انلعبت: ${most.title} (${most.count} ${most.count === 1 ? 'مرة' : 'مرات'})`);
@@ -3630,13 +3796,13 @@ function podiumHtml(isBoard) {
   return `<h1 class="center">🏆 التتويج</h1>
     <div class="podium">${order.map((t, i) => `<div class="pod ${cls[i]}">
       <div class="medal">${medals[i]}</div><div class="em">${t.emoji}</div>
-      <div><b>${esc(t.name)}</b></div><div class="num" style="font-size:1.4rem;font-weight:800">${t.score}</div>
+      <div><b>${esc(t.name)}</b></div><div class="num" style="font-size:1.4rem;font-weight:800">${fmtPts(t.score)}</div>
       ${t.titles ? `<div class="small" style="color:var(--amber);font-weight:700">${esc(t.titles)}</div>` : ''}</div>`).join('')}</div>
     ${allTitles.length ? `<div class="card"><h3>🎖️ ألقاب الختام</h3>${allTitles.map(([key, v]) => {
       const who = isBoard ? key : ((playerById(key) || {}).emoji || '') + ' ' + ((playerById(key) || {}).name || 'لاعب');
       return `<div class="result-row"><b>${esc(who)}</b><span style="color:var(--amber);font-weight:700">${esc(v.join(' · '))}</span></div>`; }).join('')}</div>` : ''}
     ${most ? `<p class="muted center">🎲 أكثر لعبة انلعبت في الجلسة: <b>${esc(most.title)}</b> (<span class="num">${most.count}</span>)</p>` : ''}
-    ${isBoard && S.board ? `<div class="lb">${[...S.board.teams].sort((a,b)=>b.score-a.score).map(t=>`<div class="lb-row"><span style="font-size:1.4rem">${t.emoji}</span><span class="nm">${esc(t.name)}</span><b class="num">${t.score}</b></div>`).join('')}</div>` : leaderboardHtml()}
+    ${isBoard && S.board ? `<div class="lb">${[...S.board.teams].sort((a,b)=>b.score-a.score).map(t=>`<div class="lb-row"><span style="font-size:1.4rem">${t.emoji}</span><span class="nm">${esc(t.name)}</span><b class="num">${fmtPts(t.score)}</b></div>`).join('')}</div>` : leaderboardHtml()}
     ${!isBoard && S.tournament && S.tournament.active ? tournamentHtml(false) : ''}
     <div class="grid2" style="margin-top:18px">
       ${isSpectator() ? '<div class="card center" style="margin:0">📺 شاشة عرض فقط — الملخص عند المضيف واللاعبين</div>' : `<button class="btn amber big" onclick="MG.copySummaryStored()">📲 نسخ ملخص الواتساب</button>`}
@@ -3758,7 +3924,7 @@ function boardHtml() {
   html += `<div class="teams pb28">${b.teams.map((t, i) => `<div class="team ${i === b.turn ? 'turn' : ''}">
     <div class="tn">${t.emoji} ${esc(t.name)} ${b.bannedTeam === i ? '<span class="badge" style="background:#3A1520;color:#FF8A94">محروم 🚫</span>' : ''}
       ${t.doubleArmed ? '<span class="badge amber">مضاعفة ×٢ مفعّلة</span>' : ''}</div>
-    <div class="tp">${t.score}</div>
+    <div class="tp">${fmtPts(t.score)}</div>
     ${isHost && !ui.tv ? `<div class="tools">
       <button class="tool-btn num" onclick="MG.boardAdjust(${i},100)">100+</button>
       <button class="tool-btn num" onclick="MG.boardAdjust(${i},-100)">100-</button>
@@ -3926,10 +4092,13 @@ function removePlayerData(pid) {
   S.players = S.players.filter(p => p.id !== pid);
   if (H) { delete (H.answers||{})[pid]; delete (H.votes||{})[pid];
     if (H.secret && H.secret.priv) delete H.secret.priv[pid];
-    if (H.tournStart) delete H.tournStart[pid]; }
+  }
   if (S.game) { S.game.submitted = (S.game.submitted||[]).filter(id => id !== pid);
     if (S.game.participants) S.game.participants = S.game.participants.filter(id => id !== pid); }
-  if (S.tournament) { delete S.tournament.scores[pid]; delete S.tournament.cards[pid]; }
+  // نقاط المزال تخرج من السجلين فلا ترجع له إن عاد بنفس الجهاز بعد تنظيف/طرد
+  if (Array.isArray(S.scoreLedger)) S.scoreLedger.forEach(e => { if (e.delta) delete e.delta[pid]; });
+  if (S.tournament) { delete S.tournament.scores[pid]; delete S.tournament.cards[pid];
+    if (Array.isArray(S.tournament.ledger)) S.tournament.ledger.forEach(e => { if (e.delta) delete e.delta[pid]; }); }
 }
 window.MG = {
   setName(v) { me.name = v; },
@@ -4050,9 +4219,9 @@ window.MG = {
   syncNow() { ui.moreOpen = false; if (authUser) syncCloud(); render(); },
   setSeason(k) { ui.season = k; render(); },
   setTourneyGames(n) { ui.tourneyGames = n; render(); },
-  startTournament() { startTournament(ui.tourneyGames); },
-  endTournament() { if (confirm('إنهاء بطولة المجلس الحالية؟')) endTournament(); },
-  finishTournament() { S.tournament = null; goToLobby(); },
+  startTournament() { if (isHost) startTournament(ui.tourneyGames); },
+  endTournament() { if (isHost && confirm('إنهاء بطولة المجلس الحالية؟')) endTournament(); },
+  finishTournament() { if (!isHost) return; S.tournament = null; goToLobby(); },
   setCardTarget(v) { ui.cardTarget = v; },
   useCard(kind, targetId, btn) { if (kind !== 'double' && ui.cardTarget) targetId = ui.cardTarget;
     const orig = btn ? btn.textContent : '';
@@ -4087,7 +4256,7 @@ window.MG = {
   toggleHideBrief(v) { ui.hideBrief = v; },
   startFromBrief() { const id = ui.briefFor; ui.briefFor = null; renderSheet(); startGame(id); },
   startSelected() { startGame(S.selected); },
-  setRounds(n) { S.rounds = n; pushState(); },
+  setRounds(n) { if (!isHost) return; S.rounds = n; pushState(); },
   kick(pid) {
     if (!isHost || !S || pid === S.hostId) return;
     S.banned = [...new Set([...(S.banned || []), pid])];
@@ -4107,16 +4276,21 @@ window.MG = {
   resetScores() {
     if (!isHost) return;
     if (!confirm('إعادة ضبط نقاط كل اللاعبين والفرق إلى صفر؟ هذا لا يمكن التراجع عنه.')) return;
-    S.players.forEach(p => p.score = 0); S.prevRanks = {};
-    if (H && H.tournStart) S.players.forEach(p => H.tournStart[p.id] = 0); // خط أساس البطولة يتصفر مع النقاط
-    if (S.activeRoundSnapshot && S.activeRoundSnapshot.board)
+    S.scoreLedger = []; S.prevRanks = {};
+    if (S.tournament) { S.tournament.ledger = []; S.tournament.scores = {};
+      S.players.forEach(p => initTournamentPlayer(p.id)); }
+    if (H) H.tournSeenEntryIds = [];
+    if (S.activeRoundSnapshot && S.activeRoundSnapshot.board) {
+      S.activeRoundSnapshot.board.ledger = [];
       S.activeRoundSnapshot.board.teams.forEach(t => t.score = 0);
-    if (S.board) S.board.teams.forEach(t => t.score = 0);
+    }
+    if (S.board) S.board.ledger = [];
+    rebuildScoresFromLedger();
     pushState(); toast('تمت إعادة ضبط النقاط');
   },
   generate() { if (isHost) generateGame(); },
   regen() { if (isHost) generateGame(); },
-  saveGen() { const g = S.generated.find(x => x.id === ui.briefFor); if (g) { g.saved = true; pushState(); renderSheet(); toast('حُفظت في قائمة الغرفة 💾'); } },
+  saveGen() { if (!isHost) return; const g = S.generated.find(x => x.id === ui.briefFor); if (g) { g.saved = true; pushState(); renderSheet(); toast('حُفظت في قائمة الغرفة 💾'); } },
   draft(v, id) { ui.draft = v; if (id) answerLocal.values[id] = v; },
   answerInput(id, v) { answerLocal.values[id] = v; ui.draft = v; },
   // إرسال متفائل موحّد: إفراغ فوري + «تم الإرسال» محليًا + بقاء التركيز،
@@ -4337,19 +4511,9 @@ window.MG = {
     if (!isHost || isSpectator() || ui.tv || !S || !S.game || S.game.mech !== 'letters' || S.game.sub !== 'reveal') return;
     const g = S.game, e = g.judge && g.judge.entries[idx];
     if (!e || !e.text || e.accepted === !!accepted) return;
-    // متفائل محليًا: النقاط تتحدث فورًا، والمضيف يحسم ويبث الحالة النهائية
-    const oldDelta = { ...(g.judge.delta || {}) };
-    e.accepted = !!accepted;
-    const delta = recomputeLettersJudge(g);
-    const mult = g.judge.mult || 1;
-    new Set([...Object.keys(oldDelta), ...Object.keys(delta)]).forEach(pid => {
-      const p = playerById(pid);
-      if (p) p.score += ((delta[pid] || 0) - (oldDelta[pid] || 0)) * mult;
-    });
-    if (g.reveal) g.reveal.delta = delta;
-    render();
+    // لا حساب محلي متفائل: فعل المضيف نفسه يعيد حساب قيد الجولة في السجل ويبث المجاميع
     sendActReliable('letters-toggle', { idx, accepted: !!accepted, roundId: g.roundId || '' },
-      'letters-toggle:' + lettersContext() + ':' + idx + ':' + !!accepted);
+      'letters-toggle:' + lettersContext() + ':' + idx + ':' + !!accepted + ':' + Date.now());
   },
   next() { if (isHost) hostNext(); },
   backToLobby() { goToLobby(); },
@@ -4448,7 +4612,7 @@ if (location.hostname === 'localhost' || new URLSearchParams(location.search).ha
   get channelState() { return channel ? channel.state : null; }, cloudStatusText,
   render, renderSheet, syncWakeLock, cleanupRoomRuntime, AnswerInputBar, answerLocal, sendActReliable,
   drawState, drawRemote, applyDrawEvent, requestDrawSnapshot, paintDrawView, queueDrawFlush,
-  lettersLocal, requestRoundWord, ensureRoundWord, applyWordPriv, myWordReady, hostWordPayload, deliverRoundWord,
+  lettersLocal, rebuildScoresFromLedger, ensureScoreLedger, applyScores, recordTournamentGame, requestRoundWord, ensureRoundWord, applyWordPriv, myWordReady, hostWordPayload, deliverRoundWord,
   get priv() { return priv; }, get privPendingWord() { return privPendingWord; }, get wordReq() { return wordReq; }, lettersKey, lettersValid, normLetters, lettersCfg, recomputeLettersJudge, applyLettersStop, flushLettersSubmit, hostAction,
   get renderError() { return renderError; },
   get wakeLockHeld() { return !!wakeLock; },
