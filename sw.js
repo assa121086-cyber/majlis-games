@@ -1,4 +1,4 @@
-const CACHE = 'majlis-games-v25';
+const CACHE = 'majlis-games-v26';
 // الأساسيات فقط عند التثبيت — صور التصنيفات (أكثر من 1MB) تُخزّن عند أول عرض،
 // لا تُحمّل كلها عند أول فتح فتثقل البداية على الجوال.
 const ASSETS = ["./", "index.html", "styles.css", "app.js", "data.js", "config.js",
@@ -24,6 +24,7 @@ function raceFetch(request, timeoutMs) {
 self.addEventListener('fetch', e => {
   if (e.request.method !== 'GET' || !e.request.url.startsWith(self.location.origin)) return;
   const url = new URL(e.request.url);
+  if (url.pathname.startsWith('/auth/callback')) return; // لا كاش لروابط التأكيد
   const isImage = /\.(jpg|png|svg|ico|webp)$/i.test(url.pathname);
   if (isImage) { // صور: كاش أولًا، والشبكة تحدّث بالخلفية
     e.respondWith(caches.open(CACHE).then(cache => cache.match(e.request).then(cached => {

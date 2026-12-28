@@ -24,7 +24,7 @@ let displayId = sessionStorage.getItem('mg-display-id') || ('display-' + uid());
 try { sessionStorage.setItem('mg-display-id', displayId); } catch (e) {}
 const isSpectator = () => myRole === 'display';
 let me = { id: localStorage.getItem('mg-id') || uid(), name: localStorage.getItem('mg-name') || '', emoji: localStorage.getItem('mg-emoji') || '🦁', role: myRole, isSpectator: isSpectator() };
-localStorage.setItem('mg-id', me.id);
+try { localStorage.setItem('mg-id', me.id); } catch (e) {}
 let isHost = false, channel = null, sb = null, connected = false;
 let connShown = false, connGraceTimer = null, channelKey = ''; // مؤشر الاتصال المعروض (مهلة قبل «إعادة اتصال»)
 let S = null;               // الحالة العامة المبثوثة
@@ -57,15 +57,15 @@ let drawCtx = null, drawState = { color: '#111827', size: 5, strokes: [], drawin
 // لقطة أو تغيّر جولة — تحديثات المؤقت/الحضور لا تمسحه ولا تعيد رسمه.
 const drawRemote = { key: '', seq: 0, strokes: new Map(), img: '', dirty: true, lastSyncReq: 0 };
 const DRAW_W = 640, DRAW_H = 480; // نسبة 4/3
-const flatPts = pts => pts.flatMap(p => [Math.round(p.x), Math.round(p.y)]);
-const unflatPts = p => { const out = []; for (let i = 0; i + 1 < (p || []).length; i += 2) out.push({ x: p[i], y: p[i + 1] }); return out; };
+const flatPts = pts => pts.flatMap(p => p ? [Math.round(p.x), Math.round(p.y)] : [-1, -1]); // الثقوب محفوظة
+const unflatPts = p => { const out = []; for (let i = 0; i + 1 < (p || []).length; i += 2) out.push(p[i] < 0 ? null : { x: p[i], y: p[i + 1] }); return out; };
 const compactStroke = st => ({ i: st.id, c: st.color, s: st.size, p: flatPts(st.pts) });
 const expandStroke = cs => ({ id: cs.i, color: cs.c || '#111827', size: cs.s || 5, pts: unflatPts(cs.p), sent: (cs.p || []).length / 2 });
 function applyBatchToStroke(st, batch) {
   // دمج نقاط دفعة عند إزاحتها: دفعة مفقودة لا تفسد ما بعدها، ولقطة لاحقة تسد الفجوة
   const pts = unflatPts(batch.pts), off = batch.off || 0;
   pts.forEach((pt, i) => { st.pts[off + i] = pt; });
-  st.pts = st.pts.filter(Boolean);
+  // لا ضغط: فجوة دفعة مفقودة تبقى ثقبًا حتى تسدها دفعة متأخرة/لقطة
   if (batch.color) st.color = batch.color;
   if (batch.size) st.size = batch.size;
   return st;
@@ -119,6 +119,7 @@ function applyDrawEvent(payload) {
   const g = currentDrawGame();
   if (payload.key) ensureDrawRemoteKey(payload.key);
   if (payload.kind === 'snapshot') {
+    if (payload.key === drawRemote.key && (payload.seq || 0) < drawRemote.seq && drawRemote.strokes.size) return; // لقطة قديمة
     drawRemote.strokes = new Map((payload.strokes || []).map(cs => [cs.i, expandStroke(cs)]));
     drawRemote.seq = payload.seq || 0;
     if (payload.img) drawRemote.img = payload.img;
@@ -127,7 +128,6 @@ function applyDrawEvent(payload) {
     if (g && g.actorId === me.id && !drawState.strokes.length && drawRemote.strokes.size) {
       drawState.key = payload.key;
       drawState.strokes = [...drawRemote.strokes.values()];
-      drawState.nextStroke = Math.max(0, ...drawState.strokes.map(st => st.id || 0)) + 1;
       drawState.version++;
       render(); return;
     }
@@ -268,7 +268,9 @@ function flushLettersSubmit() {
   });
   const keep = g.submitted.includes(me.id) && answers.every(t => !t);
   sendActReliable('letters-submit', { answers, keep, auto: true, roundId: rid },
-    'letters-flush:' + lettersLocal.ctx + ':' + answers.join('|'));
+    'letters-flush:' + lettersLocal.ctx + ':' + answers.join('|')).then(ok => {
+      if (!ok && lettersLocal.flushedRoundId === rid) lettersLocal.flushedRoundId = '';
+    });
 }
 function applyLettersStop(payload, opts) {
   opts = opts || {};
@@ -305,9 +307,9 @@ function broadcastStopRound(payload) {
 function answerContext() {
   if (!S) return 'home';
   if (S.phase === 'board' && S.board && S.board.open)
-    return 'board:' + S.board.open.cat + ':' + S.board.open.row;
+    return 'board:' + (S.board.open.openId || (S.board.open.cat + ':' + S.board.open.row));
   const g = S.game;
-  return S.phase + ':' + (g ? g.id + ':' + g.round + ':' + g.sub : '');
+  return S.phase + ':' + (g ? g.id + ':' + g.round + ':' + g.sub + ':' + (g.instanceId || '') : '');
 }
 function syncAnswerContext() {
   const c = answerContext();
@@ -539,6 +541,7 @@ function connect(code, asHost) {
   const presenceId = isSpectator() ? displayId : me.id;
   const gen = ++connGen; // ردود القنوات القديمة بعد إعادة الاتصال تُتجاهل
   ensureSb(); // عميل واحد للحساب والغرف يُعاد استخدامه عند إعادة الاتصال
+  if (!sb) { ui.waiting = false; ui.joinError = 'تعذر تحميل خدمة الغرف — تحقق من الاتصال وحدّث الصفحة'; toast(ui.joinError); render(); return; }
   if (channel && sb) { const old = channel; channel = null; sb.removeChannel(old).catch(() => {}); }
   channelKey = key;
   connected = false; connShown = true; // عرض متفائل + مهلة: «إعادة اتصال» لا تظهر إلا إن طال الانقطاع
@@ -561,6 +564,16 @@ function connect(code, asHost) {
       awaitingFull = false;
       S = payload;
     }
+    if (S.game && S.game.instanceId && ui._lastInst && ui._lastInst !== S.game.instanceId) priv = {}; // بطاقة جولة سابقة لا تبقى
+    if (S.game && S.game.instanceId) ui._lastInst = S.game.instanceId;
+    if (!isSpectator() && S.players && !S.players.some(p => p.id === me.id) && me.name.trim()) {
+      // دخلت قبل إنشاء الغرفة/أثناء غياب المضيف: أعد الانضمام حتى تُسجَّل لاعبًا
+      const nowJ = Date.now();
+      if (!ui._lastJoinAt || nowJ - ui._lastJoinAt > 3000) { ui._lastJoinAt = nowJ;
+        setTimeout(() => sendAct('join', { name: me.name, emoji: me.emoji, role: 'player' }), 50); }
+    }
+    if (S.game && S.game.sub === 'play' && !S.game.submitted.includes(me.id) &&
+        answerLocal.sentAt && Date.now() - answerLocal.sentAt > 5000) answerLocal.lastKey = {};
     const wasPhase = ui._lastPhase;
     ui.waiting = false; clearTimerRef('joinWait'); ui.screen = 'room';
     if (payload.sentAt) clockOffset = payload.sentAt - Date.now();
@@ -579,10 +592,20 @@ function connect(code, asHost) {
   channel.on('broadcast', { event: 'STOP_ROUND' }, ({ payload }) => { if (gen === connGen) applyLettersStop(payload); });
   channel.on('broadcast', { event: 'priv' }, ({ payload }) => {
     if (gen !== connGen) return;
-    if (!isSpectator() && payload.to === me.id) { priv[payload.kind] = payload.data; render(); }
+    if (!isSpectator() && payload.to === me.id) { priv[payload.kind] = payload.data;
+      if (payload.kind === 'card-msg' && payload.data && payload.data.msg) toast(payload.data.msg);
+      if (payload.kind === 'kicked') { toast('أخرجك المضيف من الغرفة 🚪'); setTimeout(() => { try { localStorage.removeItem('mg-room'); } catch (e) {} location.href = location.pathname; }, 1200); }
+      render(); }
   });
   channel.on('presence', { event: 'sync' }, () => {
-    if (gen !== connGen || !isHost || !S) return;
+    if (gen !== connGen) return;
+    if (!isHost) { // كشف غياب المضيف عند الضيف/التلفزيون
+      const pres = channel.presenceState();
+      const hostHere = Object.values(pres).some(metas => (metas || []).some(m => m && m.role === 'host'));
+      if (ui.hostOnline !== hostHere) { ui.hostOnline = hostHere; render(); }
+      return;
+    }
+    if (!S) return;
     const presence = channel.presenceState();
     const present = new Set(Object.keys(presence));
     // شاشات العرض تُعدّ منفصلة للعرض فقط، ولا تدخل players أو عدّاد اللاعبين أبدًا
@@ -591,7 +614,7 @@ function connect(code, asHost) {
     let changed = false;
     if ((S.displayCount || 0) !== displays) { S.displayCount = displays; changed = true; }
     S.players.forEach(p => { const on = present.has(p.id) || p.id === me.id; if (p.online !== on) { p.online = on; changed = true; } });
-    if (changed) pushState();
+    if (changed && !maybeCompleteRound()) pushState();
   });
   channel.subscribe(async (status) => {
     if (gen !== connGen) return;
@@ -605,6 +628,9 @@ function connect(code, asHost) {
       else if (isSpectator()) sendAct('sync', { role: 'display', isSpectator: true });
       else sendAct('join', { name: me.name, emoji: me.emoji, role: 'player' }); // join وحده يرد بحالة كاملة
       if (!isHost) requestDrawSnapshot(true); // إعادة اتصال: لقطة رسمة فورية
+      const dg2 = currentDrawGame();
+      if (dg2 && dg2.actorId === me.id && drawState.strokes.length && drawState.key === dg2.drawKey)
+        sendAct('draw-resync', { key: dg2.drawKey, strokes: drawState.strokes.map(compactStroke) });
     } else if (!intentionalLeave && ['CHANNEL_ERROR','TIMED_OUT','CLOSED'].includes(status)) {
       scheduleReconnect();
     }
@@ -785,6 +811,7 @@ function requestFullSync() {
 function sendAct(type, data = {}) {
   // شاشة العرض مستمع فقط: لا إجابة ولا تصويت ولا جرس ولا أي فعل لعب
   if (isSpectator() && type !== 'sync' && type !== 'draw-sync') return; // العرض يطلب لقطة رسمة فقط، لا أفعال لعب
+  if (S && S.game && S.game.instanceId && data && data._inst == null && ['answer','vote','clue','rescue','letters-submit'].includes(type)) data = { ...data, _inst: S.game.instanceId };
   const payload = { type, from: isSpectator() ? displayId : me.id,
     role: isSpectator() ? 'display' : (isHost ? 'host' : 'player'),
     isSpectator: isSpectator(), data };
@@ -797,7 +824,8 @@ function sendActReliable(type, data, dedupeKey) {
   if (isSpectator()) return Promise.resolve(false);
   const key = dedupeKey || (type + ':' + JSON.stringify(data));
   if (answerLocal.inFlight.has(key)) return answerLocal.inFlight.get(key);
-  const payload = { ...data, _mid: uid() + '-' + Date.now().toString(36) };
+  const payload = { ...data, _mid: uid() + '-' + Date.now().toString(36),
+    ...(S && S.game && S.game.instanceId && data && data._inst == null ? { _inst: S.game.instanceId } : {}) };
   const delays = [0, 600, 1400, 3000];
   const attempt = n => new Promise(resolve => {
     const go = () => {
@@ -864,7 +892,7 @@ function joinDisplay(codeArg) {
     ui.joinError = 'ما لقينا غرفة بهذا الكود — تأكد أن المضيف فاتح الغرفة ومتصل';
     ui.waiting = false; render(); } }, 6000);
 }
-function saveIdentity() { localStorage.setItem('mg-name', me.name); localStorage.setItem('mg-emoji', me.emoji); queueCloudProfile(); }
+function saveIdentity() { try { localStorage.setItem('mg-name', me.name); localStorage.setItem('mg-emoji', me.emoji); } catch (e) {} queueCloudProfile(); }
 function hasActiveRound() {
   return !!(S && (S.activeRoundSnapshot || ['game','board','board-setup'].includes(S.phase)));
 }
@@ -899,7 +927,7 @@ function restoreHostRoom() {
   if (!bak || !bak.S || !bak.code) return toast('ما فيه غرفة مضيف محفوظة على هذا الجهاز');
   if (!me.name.trim()) return toast('اكتب اسمك أولًا');
   saveIdentity();
-  S = bak.S; H = bak.H || newHostSecrets(); priv = {};
+  S = bak.S; H = bak.H || newHostSecrets(); priv = {}; isHost = true; // قبل حفظ اللقطة وإلا رفضت الحفظ وضاعت الجولة
   if (!S.tournament) S.tournament = null;
   ensureStats();
   // الجولة الجارية تُحفظ كلقطة استئناف ونرجع للوبي بأمان
@@ -915,7 +943,7 @@ function restoreHostRoom() {
 }
 async function copyText(t, msg) {
   try { await navigator.clipboard.writeText(t); toast(msg || 'تم النسخ ✅'); }
-  catch (e) { const ta = document.createElement('textarea'); ta.value = t; document.body.appendChild(ta); ta.select(); document.execCommand('copy'); ta.remove(); toast(msg || 'تم النسخ ✅'); }
+  catch (e) { const ta = document.createElement('textarea'); ta.value = t; document.body.appendChild(ta); ta.select(); const okCopy = document.execCommand('copy'); ta.remove(); toast(okCopy ? (msg || 'تم النسخ ✅') : 'تعذر النسخ — انسخ يدويًا'); }
 }
 
 // ---------- منطق المضيف: الأفعال ----------
@@ -925,10 +953,14 @@ function hostAction({ type, from, data }) {
   if (!S) return;
   if (type === 'join') {
     if (data && (data.role === 'display' || data.isSpectator)) { scheduleFullPush(); hostDrawSnapshot(from); return; }
+    if ((S.banned || []).includes(from)) return; // مطرود لا يرجع بنفس الجهاز
     let p = playerById(from);
-    if (!p) { p = { id: from, name: data.name || 'لاعب', emoji: data.emoji || '🙂', score: 0, host: false, online: true }; S.players.push(p); }
-    else { p.name = data.name || p.name; p.emoji = data.emoji || p.emoji; p.online = true; }
-    if (S.tournament && S.tournament.active) initTournamentPlayer(from);
+    const safeEmoji = EMOJIS.includes(data.emoji) ? data.emoji : '🙂';
+    const safeName = String(data.name || 'لاعب').replace(/[<>&"']/g, '').trim().slice(0, 24) || 'لاعب';
+    if (!p) { p = { id: from, name: safeName, emoji: safeEmoji, score: 0, host: false, online: true }; S.players.push(p); }
+    else { p.name = safeName; p.emoji = safeEmoji; p.online = true; }
+    if (S.tournament && S.tournament.active) { initTournamentPlayer(from);
+      if (H && H.tournStart && H.tournStart[from] == null) H.tournStart[from] = p.score; }
     pushState(true); // المنضم يحتاج الحالة كاملة
     // إعادة إرسال الأسرار الخاصة لهذا اللاعب إن كانت الجولة جارية
     if (H.secret && H.secret.priv && H.secret.priv[from]) Object.entries(H.secret.priv[from]).forEach(([k, v]) => sendPriv(from, k, v));
@@ -962,6 +994,14 @@ function hostAction({ type, from, data }) {
     }
     return;
   }
+  if (type === 'host-close-letters' && from === me.id && S.game && S.game.mech === 'letters' && S.game.sub === 'play') {
+    // إقفال مضيف: قفل عند الكل ثم جمع
+    const p = playerById(from);
+    S.game.stopRound = { stoppedBy: from, stoppedAt: Date.now(), roundId: S.game.roundId || '', name: p ? p.name : '', emoji: p ? p.emoji : '' };
+    broadcastStopRound(S.game.stopRound); applyLettersStop(S.game.stopRound);
+    return beginLettersCollect('host', from);
+  }
+  if (type === 'host-end-round' && from === me.id && S.game && S.game.sub === 'play') return revealRound();
   if (S.phase === 'game') return gameAction(type, from, data);
   if (S.phase === 'board') return boardAction(type, from, data);
 }
@@ -1019,13 +1059,13 @@ function loadHistory() { const v = cachedParse('mg-history', []); return Array.i
 let savedHistoryKey = '';
 function saveSessionHistory(isBoard) {
   if (!S) return;
-  const key = (S.sessionId || S.code) + ':' + S.phase + ':' + JSON.stringify(ensureStats().games);
+  const key = (S.sessionId || S.code) + ':' + (isBoard ? 'board' : 'games');
   if (savedHistoryKey === key) return; savedHistoryKey = key;
   const rows = isBoard && S.board
     ? [...S.board.teams].sort((a, b) => b.score - a.score).map(t => ({ name: t.name, emoji: t.emoji, score: t.score }))
     : [...S.players].sort((a, b) => b.score - a.score).map(p => ({ name: p.name, emoji: p.emoji, score: p.score }));
   if (!rows.length || rows.every(r => !r.score)) return;
-  const hist = loadHistory();
+  const hist = loadHistory().filter(h => h.id !== key);
   hist.unshift({ id: key, at: Date.now(), code: S.code, board: !!isBoard, rows,
     mostGame: (mostPlayedGame() || {}).title || (isBoard ? 'لوحة الأسئلة' : ''),
     cats: clone(ensureStats().cats) });
@@ -1361,7 +1401,11 @@ async function syncCloud() {
       if (prof.data.emoji && !localStorage.getItem('mg-emoji')) me.emoji = prof.data.emoji;
       saveIdentity();
     }
-    const mergedRounds = mergePlayedRounds(loadPlayedRounds(), (rounds.data || []).map(roundFromCloud));
+    const pendDel = loadCloudPending();
+    let cloudRounds = (rounds.data || []).map(roundFromCloud);
+    if (pendDel.clearRounds) cloudRounds = [];
+    else if (pendDel.delRounds.length) cloudRounds = cloudRounds.filter(r => !pendDel.delRounds.includes(r.id));
+    const mergedRounds = mergePlayedRounds(loadPlayedRounds(), cloudRounds);
     savePlayedRounds(mergedRounds);
     const mergedPacks = mergeCustomPacks(loadCustomPacks(), (packs.data || []).map(packFromCloud));
     saveCustomPacks(mergedPacks);
@@ -1502,6 +1546,7 @@ async function handleAuthCallback() {
   const code = q.get('code');
   const err = q.get('error_description') || q.get('error') || h.get('error_description') || h.get('error');
   const accessToken = h.get('access_token'), refreshToken = h.get('refresh_token');
+  const isRecovery = h.get('type') === 'recovery' || q.get('type') === 'recovery';
   const isCallback = /\/auth\/callback\/?$/.test(location.pathname);
   if (!isCallback && !code && !err && !accessToken) return false;
   authCallbackDone = true;
@@ -1540,6 +1585,7 @@ async function handleAuthCallback() {
     if (session && session.user) {
       const changed = session.user.id !== (authUser && authUser.id);
       authUser = session.user;
+      if (isRecovery) { ui.authRecovery = true; ui.authOpen = true; ui.authMsg = 'اكتب كلمة مرور جديدة لحسابك 🔑'; renderSheet(); render(); return true; }
       ui.authOpen = false; ui.authMsg = ''; renderSheet();
       if (changed) notice('أهلًا ' + authDisplayName() + ' ☁️ جارٍ مزامنة جولاتك وحزمك');
       render(); syncCloud(); // إنشاء/تحديث profiles ودمج السجل والحزم تلقائيًا
@@ -1594,6 +1640,15 @@ function authBarHtml() {
   </span></div>`;
 }
 function authSheetHtml() {
+  if (ui.authRecovery) return `<div class="sheet-back"><div class="sheet auth-sheet">
+    <div class="center"><div style="font-size:2.6rem">🔑</div><h2>كلمة مرور جديدة</h2>
+    <p class="muted">اكتب كلمة مرور جديدة (٦ أحرف على الأقل) لحسابك.</p></div>
+    <label class="lbl">كلمة المرور الجديدة</label>
+    <input class="field" id="auth-password" type="password" dir="ltr" autocomplete="new-password"
+      placeholder="••••••••" onkeydown="if(event.key==='Enter')MG.saveNewPass()">
+    ${ui.authMsg ? `<p class="center auth-msg" role="status">${esc(ui.authMsg)}</p>` : ''}
+    <button class="btn big" style="margin-top:14px" onclick="MG.saveNewPass()">حفظ كلمة المرور</button>
+    </div></div>`;
   const signup = ui.authTab === 'signup';
   return `<div class="sheet-back" onclick="if(event.target===this)MG.closeAuth()">
    <div class="sheet auth-sheet">
@@ -1622,6 +1677,9 @@ function authSheetHtml() {
     <button class="btn big" style="margin-top:14px" ${ui.authBusy ? 'disabled' : ''} onclick="MG.submitAuth()">
       ${ui.authBusy ? 'جارٍ التحقق...' : signup ? 'إنشاء الحساب' : 'تسجيل الدخول'}</button>
     ${ui.authMsg ? `<p class="center auth-msg" role="status">${esc(ui.authMsg)}</p>` : ''}
+    ${signup ? '' : `<div class="row" style="justify-content:center;margin-top:10px">
+      <button class="tool-btn" onclick="MG.forgotPass()">نسيت كلمة المرور؟</button>
+      <button class="tool-btn" onclick="MG.resendConfirm()">إعادة إرسال تأكيد البريد</button></div>`}
     <button class="btn ghost big" style="margin-top:14px" onclick="MG.closeAuth()">العب كضيف 🎲</button>
    </div></div>`;
 }
@@ -1735,6 +1793,10 @@ function tournamentStandings() {
 function cardAction(from, data) {
   const t = S.tournament;
   if (!t || !t.active || !data) return;
+  // البطاقات بين الألعاب فقط: لا تسري على لعبة جارية أو مستأنفة من لقطة
+  if (S.phase === 'game' || S.phase === 'board' || S.activeRoundSnapshot) {
+    sendPriv(from, 'card-msg', { msg: 'البطاقات تُستخدم بين الألعاب فقط 🃏' }); return;
+  }
   initTournamentPlayer(from);
   const meP = playerById(from); if (!meP) return;
   const kind = data.kind, target = data.targetId;
@@ -1832,13 +1894,14 @@ function tournamentPodiumHtml() {
   const champ = rows[0];
   const lines = rows.map((p, i) => `${['🥇','🥈','🥉'][i] || '▫️'} ${p.emoji} ${p.name}: ${p.tScore} نقطة بطولة`);
   lines.push(`🏆 الألعاب: ${t.played.map(g => g.title).join('، ')}`);
+  ui._summary = { title: 'بطولة المجلس', lines };
   return `<h1 class="center">🏆 بطل المجلس</h1>
     ${champ ? `<div class="podium"><div class="pod p1"><div class="medal">👑</div><div class="em">${champ.emoji}</div>
       <div><b>${esc(champ.name)}</b></div><div class="num" style="font-size:1.6rem;font-weight:800">${champ.tScore}</div>
       <div class="small" style="color:var(--amber);font-weight:700">بطل بطولة المجلس</div></div></div>` : ''}
     ${tournamentHtml(true)}
     <div class="grid2" style="margin-top:18px">
-      ${isSpectator() ? '<div class="card center" style="margin:0">📺 شاشة عرض فقط — الملخص عند المضيف واللاعبين</div>' : `<button class="btn amber big" onclick='MG.copySummary(${JSON.stringify('بطولة المجلس')}, ${JSON.stringify(lines)})'>📲 نسخ ملخص الواتساب</button>`}
+      ${isSpectator() ? '<div class="card center" style="margin:0">📺 شاشة عرض فقط — الملخص عند المضيف واللاعبين</div>' : `<button class="btn amber big" onclick="MG.copySummaryStored()" data-summary-title="بطولة المجلس">📲 نسخ ملخص الواتساب</button>`}
       ${isHost ? '<button class="btn big" onclick="MG.finishTournament()">🎲 رجوع للألعاب</button>'
         : '<div class="card center" style="margin:0">المضيف يرجع بكم للألعاب — خلكم في الغرفة 🎉</div>'}
     </div>`;
@@ -1850,7 +1913,10 @@ function resetBuzzer(disable) { ensureStats(); if (disable) S.buzzer.enabled = f
   S.buzzer.open = S.buzzer.enabled; S.buzzer.winnerId = null; S.buzzer.winnerName = ''; S.buzzer.winnerEmoji = ''; S.buzzer.winnerAt = null; }
 function toggleBuzzer() {
   if (!isHost || !S) return; ensureStats();
-  S.buzzer.enabled = !S.buzzer.enabled; resetBuzzer(); pushState();
+  S.buzzer.enabled = !S.buzzer.enabled;
+  if (S.buzzer.enabled && !S.buzzer.winnerId) resetBuzzer(); // الإيقاف/التشغيل لا يمحو فائزًا
+  if (!S.buzzer.enabled) S.buzzer.open = false;
+  pushState();
   toast(S.buzzer.enabled ? '🔔 جرس الأسرع مفعّل — أول من يضغط «أنا!» يفوز' : '🔕 أُوقف جرس الأسرع');
 }
 function reopenBuzzer() { if (!isHost || !S) return; ensureStats(); S.buzzer.enabled = true; resetBuzzer(); pushState(); }
@@ -1926,7 +1992,7 @@ function setupRound() {
   const bank = g.prompts || D.BANKS[mech] || [];
   H.answers = {}; H.votes = {}; H.secret = {}; H.answerAt = {}; H.roundStart = Date.now(); clearPrivAll(); resetBuzzer();
   const round = S.game.round, final = round === S.game.rounds;
-  const base = { id: S.game.id, mech, title: g.title, round, rounds: S.game.rounds, final,
+  const base = { id: S.game.id, mech, title: g.title, round, rounds: S.game.rounds, final, instanceId: uid(), participants: activePlayers().map(p=>p.id), scored:false,
     sub: 'play', submitted: [], reveal: null, dur: g.time || 30 };
   const players = activePlayers();
   if (mech === 'majority' || mech === 'who' || mech === 'five' || mech === 'auction') {
@@ -1982,17 +2048,40 @@ function setupRound() {
 }
 function eligibleIds() {
   const g = S.game;
-  let ids = activePlayers().map(p => p.id);
+  // المشاركون مجمّدون عند بدء الجولة: المنضم المتأخر متفرج حتى الجولة التالية،
+  // والمنقطع لا يجمّد الانتظار (يُحسب فقط إن أجاب قبل انقطاعه)
+  let ids = (g.participants && g.participants.length ? g.participants : activePlayers().map(p => p.id))
+    .filter(id => { const p = playerById(id); return p && (p.online !== false || g.submitted.includes(id)); });
   if ((g.mech === 'draw' || g.mech === 'forbidden') && g.sub === 'play') ids = ids.filter(id => id !== g.actorId);
-  if (g.mech === 'photo' && g.sub === 'vote') ids = ids.filter(id => (g.photos || []).some(ph => ph.pid === id));
+  if (g.mech === 'photo' && g.sub === 'vote' && (g.photos || []).length < 2) ids = [];
   return ids;
+}
+function maybeCompleteRound() {
+  if (!isHost || !S || S.phase !== 'game' || !S.game) return false;
+  const g = S.game;
+  if (!allSubmitted()) return false;
+  if (g.sub === 'play') {
+    if (g.mech === 'photo') { g.endsAt = Date.now() - 1; return true; }
+    if (g.mech === 'letters') { judgeLetters(); return true; }
+    revealRound(); return true;
+  }
+  if (g.sub === 'vote') { if (g.mech === 'out') outVoteReveal(); else revealRound(); return true; }
+  if (g.sub === 'collect' && g.mech === 'letters') { judgeLetters(); return true; }
+  return false;
 }
 function allSubmitted() { const ids = eligibleIds(); return ids.length > 0 && ids.every(id => S.game.submitted.includes(id)); }
 function gameAction(type, from, data) {
   const g = S.game; if (!g) return;
+  data = data || {};
+  // فعل من جولة/نسخة سابقة (retry متأخر) لا يُحسب في الجولة الحالية أبدًا
+  if (data._inst && g.instanceId && data._inst !== g.instanceId) return;
+  const isParticipant = !g.participants || g.participants.includes(from);
   if (g.mech === 'letters' && type === 'letters-submit') return lettersSubmitAction(from, data || {});
   if (g.mech === 'letters' && type === 'letters-toggle') return lettersToggleAction(from, data || {});
   if (type === 'answer' && g.sub === 'play') {
+    if (!isParticipant) return;
+    if (g.endsAt && Date.now() > g.endsAt + 1500) return; // بعد الوقت بمهلة شبكة قصيرة
+    if (['who','truthlie','out'].includes(g.mech)) return; // ألعاب تصويت لا إجابة نصية
     if (g.mech === 'draw' || g.mech === 'forbidden') return guessAction(from, data.text);
     H.answers[from] = data.value; H.answerAt = H.answerAt || {}; H.answerAt[from] = Date.now();
     if (!g.submitted.includes(from)) g.submitted.push(from);
@@ -2003,6 +2092,13 @@ function gameAction(type, from, data) {
     return pushState();
   }
   if (type === 'vote') {
+    // تصويت مقيد باللعبة والطور والأهلية والهدف، مرة واحدة لا تتغير
+    const voteMechs = { who: 'play', truthlie: 'play', out: 'vote', photo: 'vote' };
+    if (voteMechs[g.mech] !== g.sub || !isParticipant || H.votes[from] != null) return;
+    if (g.endsAt && Date.now() > g.endsAt + 1500) return;
+    if ((g.mech === 'who' || g.mech === 'out') && (data.value === from || !playerById(data.value))) return;
+    if (g.mech === 'truthlie' && !(Number.isInteger(data.value) && data.value >= 0 && data.value < (g.options || []).length)) return;
+    if (g.mech === 'photo' && (data.value === from || !(g.photos || []).some(ph => ph.pid === data.value))) return;
     H.votes[from] = data.value; H.answerAt = H.answerAt || {}; H.answerAt[from] = Date.now();
     if (!g.submitted.includes(from)) g.submitted.push(from);
     if (allSubmitted()) {
@@ -2011,6 +2107,14 @@ function gameAction(type, from, data) {
       return revealRound();
     }
     return pushState();
+  }
+  if (type === 'draw-resync') {
+    if (from !== g.actorId || !data || (g.drawKey && data.key !== g.drawKey)) return;
+    const store = hostDrawStore();
+    (data.strokes || []).forEach(cs => {
+      if (!store.strokes.some(x => x.i === cs.i)) store.strokes.push(cs);
+    });
+    store.seq++; g.drawSeq = store.seq; hostDrawSnapshot('*'); saveHostBackup(); return;
   }
   if (type === 'draw-batch') return hostApplyDrawBatch(from, data);
   if (type === 'draw-op') return hostApplyDrawOp(from, data);
@@ -2023,7 +2127,7 @@ function gameAction(type, from, data) {
   }
   if (type === 'clue' && from === g.actorId) {
     const t = String(data.text || '').trim(); if (!t) return;
-    const bad = (H.secret.forb || []).find(f => norm(t).includes(norm(f)));
+    const bad = [H.secret.word, ...(H.secret.forb || [])].filter(Boolean).find(f => norm(t).replace(/ال/g,'').includes(norm(f).replace(/^ال/,'')));
     if (bad) { sendPriv(from, 'clue-error', { msg: `فيه كلمة ممنوعة: ${bad}` }); return; }
     g.clues.push(t); return pushState();
   }
@@ -2032,9 +2136,11 @@ function gameAction(type, from, data) {
   }
 }
 function guessAction(from, text) {
-  const g = S.game, t = String(text || '').trim(); if (!t || from === g.actorId) return;
+  const g = S.game, t = String(text || '').trim(); if (!t || from === g.actorId || g.sub !== 'play') return;
+  if (g.participants && !g.participants.includes(from)) return;
+  if (g.endsAt && Date.now() > g.endsAt + 1500) return;
   const p = playerById(from);
-  if (norm(t) === norm(H.secret.word)) {
+  if (norm(t).replace(/^ال/, '') === norm(H.secret.word).replace(/^ال/, '')) {
     const remain = Math.max(0, (g.endsAt - Date.now()) / 1000);
     const pts = 3 + Math.round(remain / g.dur * 5);
     g.winnerId = from; g.winPts = pts;
@@ -2063,6 +2169,7 @@ function lettersSubmitAction(from, data) {
     const arr = Array.isArray(data.answers) ? data.answers : [];
     H.answers[from] = g.cats.map((_, i) => String(arr[i] || '').trim().slice(0, 40));
   } else if (!H.answers[from]) H.answers[from] = g.cats.map(() => '');
+  if (data.draft) return; // حفظ تلقائي صامت: لا عدّاد ولا بث، حتى لا تضيع الإجابات إن ضاع الـflush
   H.answerAt = H.answerAt || {}; H.answerAt[from] = Date.now();
   if (!g.submitted.includes(from)) g.submitted.push(from);
   const filledAll = (H.answers[from] || []).every(t => String(t || '').trim());
@@ -2091,7 +2198,7 @@ function recomputeLettersJudge(g) {
   const groups = {};
   entries.forEach(e => {
     e.pts = 0;
-    if (e.accepted && e.valid && e.key) {
+    if (e.accepted && (e.valid || e.decidedBy) && e.key) {
       const k = e.catIdx + '|' + e.key;
       (groups[k] = groups[k] || []).push(e);
     }
@@ -2100,7 +2207,7 @@ function recomputeLettersJudge(g) {
     e.duplicate = gr.length > 1;
     e.pts = gr.length > 1 ? 5 : 10;
   }));
-  entries.forEach(e => { if (!e.accepted || !e.valid) e.duplicate = false; });
+  entries.forEach(e => { if (!e.accepted || !(e.valid || e.decidedBy)) e.duplicate = false; });
   const delta = {};
   entries.forEach(e => { delta[e.pid] = (delta[e.pid] || 0) + e.pts; });
   if (g.judge) g.judge.delta = delta;
@@ -2108,7 +2215,7 @@ function recomputeLettersJudge(g) {
 }
 function judgeLetters() {
   const g = S.game;
-  if (!g || g.mech !== 'letters' || g.sub === 'reveal') return;
+  if (!g || g.mech !== 'letters' || g.sub === 'reveal' || g.scored) return; g.scored = true;
   const pids = S.players.filter(p => p.online !== false || H.answers[p.id]).map(p => p.id);
   const entries = [];
   g.cats.forEach((cat, catIdx) => {
@@ -2139,7 +2246,7 @@ function lettersToggleAction(from, data) {
   if (!g || g.mech !== 'letters' || g.sub !== 'reveal' || !g.judge) return;
   if (data.roundId && g.roundId && data.roundId !== g.roundId) return;
   const e = g.judge.entries[Number(data.idx)];
-  if (!e || !e.valid) return; // الفارغة/حرف غلط تبقى صفرًا
+  if (!e || !e.text) return; // المضيف يقدر يقبل يدويًا حتى لو أخطأ التطبيع/الحرف
   const oldDelta = { ...(g.judge.delta || {}) };
   e.accepted = !!data.accepted; e.decidedBy = from;
   const delta = recomputeLettersJudge(g);
@@ -2156,7 +2263,8 @@ function lettersToggleAction(from, data) {
   pushState();
 }
 function revealRound() {
-  const g = S.game, mech = g.mech, delta = {}, rows = [];
+  const g = S.game; if (!g || g.scored || g.sub === 'reveal') return; g.scored = true;
+  const mech = g.mech, delta = {}, rows = [];
   const name = pid => { const p = playerById(pid); return p ? `${p.emoji} ${p.name}` : 'لاعب'; };
   if (mech === 'majority') {
     const groups = {};
@@ -2179,7 +2287,7 @@ function revealRound() {
       count: Object.values(H.votes).filter(v => v === i).length }));
   } else if (mech === 'five') {
     Object.entries(H.answers).forEach(([pid, v]) => {
-      const items = String(v).split(/[,،\n]/).map(s => s.trim()).filter(Boolean).slice(0, 3);
+      const seen5 = new Set(); const items = String(v).split(/[,،\n]/).map(s => s.trim()).filter(x => x && !seen5.has(norm(x)) && seen5.add(norm(x))).slice(0, 3);
       delta[pid] = items.length;
       rows.push({ label: name(pid), detail: items.join('، ') || '—', pts: items.length });
     });
@@ -2187,11 +2295,11 @@ function revealRound() {
     const sorted = Object.entries(H.answers).map(([pid, v]) => ({ pid, v: Number(v), d: Math.abs(Number(v) - H.secret.answer) }))
       .filter(x => !isNaN(x.v)).sort((a, b) => a.d - b.d);
     const ptsArr = [5, 3, 1];
-    sorted.forEach((x, i) => { const pts = ptsArr[i] || 0; if (pts) delta[x.pid] = pts;
+    sorted.forEach((x, i) => { const rank = sorted.findIndex(y => y.d === x.d); const pts = ptsArr[rank] || 0; if (pts) delta[x.pid] = pts;
       rows.push({ label: name(x.pid), detail: `قال ${x.v} (الفرق ${x.d})`, pts }); });
     g.revealNote = `الإجابة الصحيحة: ${H.secret.answer}`;
   } else if (mech === 'auction') {
-    const bids = Object.entries(H.answers).map(([pid, v]) => ({ pid, v: Number(v) })).filter(x => x.v >= 1 && x.v <= 100);
+    const bids = Object.entries(H.answers).map(([pid, v]) => ({ pid, v: Number(v) })).filter(x => Number.isInteger(x.v) && x.v >= 1 && x.v <= 100);
     const counts = {}; bids.forEach(b => counts[b.v] = (counts[b.v] || 0) + 1);
     const valid = bids.filter(b => counts[b.v] === 1).sort((a, b) => b.v - a.v);
     if (valid.length) delta[valid[0].pid] = 10;
@@ -2199,7 +2307,7 @@ function revealRound() {
       detail: counts[b.v] > 1 ? `عرض ${b.v} — مكرر، التغى ❌` : `عرض ${b.v}`, pts: valid.length && b.pid === valid[0].pid ? 10 : 0 }));
     g.revealNote = valid.length ? `الفائز أعلى عرض فريد: ${valid[0].v}` : 'كل العروض مكررة! لا فائز';
   } else if (mech === 'emoji') {
-    const sorted = Object.entries(H.answers).sort((a, b) => (a[1].t || 0) - (b[1].t || 0));
+    const sorted = Object.entries(H.answers).sort((a, b) => ((H.answerAt||{})[a[0]] || 0) - ((H.answerAt||{})[b[0]] || 0)); // وقت الوصول عند المضيف لا ساعة الجوال
     let rank = 0;
     sorted.forEach(([pid, v]) => {
       const ok = norm(v.text) === norm(H.secret.answer);
@@ -2252,7 +2360,8 @@ function outVoteReveal() {
   } else outFinal();
 }
 function outFinal() {
-  const g = S.game, delta = {}, rows = [];
+  const g = S.game; if (!g || g.scored || g.sub === 'reveal') return; g.scored = true;
+  const delta = {}, rows = [];
   const name = pid => { const p = playerById(pid); return p ? `${p.emoji} ${p.name}` : 'لاعب'; };
   Object.entries(H.secret.counts || {}).sort((a, b) => b[1] - a[1]).forEach(([pid, c]) =>
     rows.push({ label: name(pid), detail: `${c} صوت`, pts: 0, count: c }));
@@ -2271,8 +2380,9 @@ function outFinal() {
   g.sub = 'reveal'; g.reveal = { rows, delta, mult };
   sndWhistle(); pushState();
 }
+let _nextBusy = false;
 function hostNext() {
-  const g = S.game;
+  const g = S.game; if (!g || g.sub !== 'reveal' || _nextBusy) return; _nextBusy = true; setTimeout(() => _nextBusy = false, 600);
   if (g.round >= g.rounds) {
     const winner = [...S.players].sort((a, b) => b.score - a.score)[0];
     finalizePlayedRound(winner ? winner.name : '');
@@ -2302,7 +2412,8 @@ timers.host = setInterval(() => {
     } else if (g.sub === 'play') {
       if (g.mech === 'photo') {
         g.photoOrder = g.submitted.filter(id => H.answers[id]);
-        if (g.photoOrder.length) { g.sub = 'vote'; g.submitted = []; g.dur = 25; g.endsAt = now + 25000;
+        if (g.photoOrder.length === 1) { revealRound(); }
+        else if (g.photoOrder.length) { g.sub = 'vote'; g.submitted = []; g.dur = 25; g.endsAt = now + 25000;
           g.photos = g.photoOrder.map(pid => ({ pid, img: H.answers[pid] })); pushState(); }
         else revealRound();
       } else revealRound();
@@ -2355,9 +2466,16 @@ function openBoardSetup() {
 function startBoard() {
   const cfg = ui.boardCfg;
   if (cfg.cats.length !== 6) return toast('اختر ٦ تصنيفات بالضبط');
-  const teams = cfg.names.slice(0, cfg.teamCount).map((n, i) => ({
-    name: (n || TEAM_SUGGEST[i]).trim() || TEAM_SUGGEST[i], emoji: TEAM_EMOJI[i], score: 0,
-    doubleUsed: false, banUsed: false, doubleArmed: false }));
+  const badPack = cfg.cats.map(id => catById(id)).find(c => c.custom && (!c.qs || c.qs.length < 6));
+  if (badPack) return toast(`حزمة «${badPack.title}» ناقصة الأسئلة — اختر تصنيفًا ثانيًا`);
+  const usedNames = new Set();
+  const teams = cfg.names.slice(0, cfg.teamCount).map((n, i) => {
+    let name = (n || TEAM_SUGGEST[i]).trim() || TEAM_SUGGEST[i];
+    if (usedNames.has(name)) name = name + ' ' + (i + 1);
+    usedNames.add(name);
+    return { name, emoji: TEAM_EMOJI[i], score: 0, doubleUsed: false, banUsed: false, doubleArmed: false };
+  });
+  cfg.values = [...cfg.values].map(v => Math.max(10, Math.min(1000, Number(v) || 100))).sort((a, b) => a - b);
   H.boardCells = {};
   const cells = [];
   const catMeta = {};
@@ -2426,7 +2544,7 @@ function boardAction(type, from, data) {
     const cat = catById(data.cat); resetBuzzer();
     registerQuestion(item.qid || boardQid(data.cat, item.q));
     H.boardOpen = { answers: {}, answer: item.a, cell };
-    b.open = { cat: data.cat, row: data.row, value: cell.value, q: item.q,
+    b.open = { openId: uid(), cat: data.cat, row: data.row, value: cell.value, q: item.q,
       img: item.img ? cat.image : null, catTitle: cat.title, catEmoji: cat.emoji,
       endsAt: Date.now() + b.timer * 1000, dur: b.timer, paused: false, remain: b.timer,
       revealed: false, answer: null, secretList: null, timeUp: false };
@@ -2434,7 +2552,7 @@ function boardAction(type, from, data) {
     sndStart(); return pushState();
   }
   if (type === 'toggle-timer' && b.open && !b.open.revealed) {
-    if (b.open.paused) { b.open.paused = false; b.open.timeUp = false; b.open.endsAt = Date.now() + (b.open.remain || b.timer) * 1000; }
+    if (b.open.paused) { if (!b.open.remain) { toast('انتهى وقت السؤال ⏰'); return; } b.open.paused = false; b.open.timeUp = false; b.open.endsAt = Date.now() + b.open.remain * 1000; }
     else { b.open.paused = true; b.open.remain = Math.max(0, Math.round((b.open.endsAt - Date.now()) / 1000)); }
     return pushState();
   }
@@ -2447,7 +2565,9 @@ function boardAction(type, from, data) {
   }
   if (type === 'award' && b.open) {
     const teamIdx = data.team; // رقم الفريق أو -1 لا أحد
-    H.snapshot = JSON.stringify({ teams: b.teams, cells: b.cells, turn: b.turn, bannedTeam: b.bannedTeam });
+    if (!b.open.revealed) return; // لا إسناد قبل كشف الإجابة
+    if (!(teamIdx === -1 || (Number.isInteger(teamIdx) && b.teams[teamIdx]))) return;
+    H.snapshot = JSON.stringify({ cat: b.open.cat, row: b.open.row, team: teamIdx, turn: b.turn, bannedTeam: b.bannedTeam, pts: 0 });
     const cell = H.boardOpen.cell;
     cell.used = true;
     let fxKind = null;
@@ -2460,6 +2580,7 @@ function boardAction(type, from, data) {
       if (teamIdx !== b.turn) { ts.steals++; if (!fxKind) fxKind = 'steal'; }
       if (team.doubleArmed) { pts *= 2; team.doubleArmed = false; team.doubleUsed = true; ts.doubles++; }
       team.score += pts;
+      const snapObj = JSON.parse(H.snapshot); snapObj.pts = pts; snapObj.doubleUsed = team.doubleUsed; H.snapshot = JSON.stringify(snapObj);
       cell.winner = teamIdx;
     } else cell.winner = 'x';
     if (fxKind) fx(fxKind);
@@ -2471,19 +2592,31 @@ function boardAction(type, from, data) {
     if (!fxKind) sndEnd();
     return pushState();
   }
-  if (type === 'adjust') { b.teams[data.team].score += data.delta; return pushState(); }
+  if (type === 'adjust') { if (!b.teams[data.team] || !Number.isFinite(data.delta)) return; b.teams[data.team].score += Math.max(-1000, Math.min(1000, data.delta)); return pushState(); }
   if (type === 'arm-double') {
-    const t = b.teams[data.team]; if (t.doubleUsed) return;
+    const t = b.teams[data.team]; if (!t || t.doubleUsed) return;
     t.doubleArmed = !t.doubleArmed; return pushState();
   }
   if (type === 'arm-ban') {
-    const t = b.teams[data.team]; if (t.banUsed) return;
+    const t = b.teams[data.team]; if (!t || t.banUsed) return;
+    if (b.bannedTeam != null) { toast('فيه فريق محروم أصلًا من الخانة الجاية 🚫'); return; }
     t.banUsed = true; b.bannedTeam = data.team; tStat(t.name).bans++; fx('ban'); return pushState();
   }
   if (type === 'undo' && H.snapshot) {
+    // تراجع دقيق عن آخر إسناد فقط: لا يمس تعديلات لاحقة ولا سؤالًا مفتوحًا حاليًا
     const snap = JSON.parse(H.snapshot);
-    b.teams = snap.teams; b.cells = snap.cells; b.turn = snap.turn; b.bannedTeam = snap.bannedTeam;
-    b.open = null; b.canUndo = false; H.snapshot = null; H.boardOpen = null; b.secretCount = 0;
+    if (snap.teams) { // لقطة قديمة من نسخة سابقة
+      b.teams = snap.teams; b.cells = snap.cells; b.turn = snap.turn; b.bannedTeam = snap.bannedTeam;
+    } else {
+      const cell = b.cells.find(c => c.cat === snap.cat && c.row === snap.row);
+      if (cell) { cell.used = false; cell.winner = null; }
+      if (snap.team >= 0 && b.teams[snap.team]) {
+        b.teams[snap.team].score -= snap.pts || 0;
+        if (snap.pts && snap.pts > (b.values ? Math.max(...b.values) : 500)) { b.teams[snap.team].doubleUsed = false; b.teams[snap.team].doubleArmed = true; }
+      }
+      b.turn = snap.turn; if (!b.open) b.bannedTeam = snap.bannedTeam;
+    }
+    b.canUndo = false; H.snapshot = null;
     return pushState();
   }
   if (type === 'end-board') return endBoard();
@@ -2526,7 +2659,7 @@ function headerHtml() {
     <span class="brand"><img class="app-icon sm" src="icons/icon-192.png" alt="" aria-hidden="true" decoding="async"> <span class="brand-text">ألعاب المجلس</span></span>
     <span class="header-primary">
       <span class="chip code-chip num" title="كود الغرفة">${esc(S.code)}</span>
-      <span class="chip conn-chip"><span class="dot ${connShown ? '' : 'off'}"></span>${connShown ? 'متصل' : 'إعادة اتصال'}</span>
+      <span class="chip conn-chip"><span class="dot ${connShown ? '' : 'off'}"></span>${connShown ? (ui.hostOnline === false && !isHost ? 'المضيف غير متصل ⏳' : 'متصل') : 'إعادة اتصال'}</span>
       <span class="chip display-chip">📺 شاشة عرض فقط</span>
     </span>
     <span class="spacer"></span>
@@ -2537,7 +2670,7 @@ function headerHtml() {
     <span class="header-primary">
       <span class="chip code-chip num" title="كود الغرفة">${esc(S.code)}</span>
       <button class="icon-btn" onclick="MG.copyCode()" title="نسخ الكود" aria-label="نسخ كود الغرفة">📋</button>
-      <span class="chip conn-chip"><span class="dot ${connShown ? '' : 'off'}"></span>${connShown ? 'متصل' : 'إعادة اتصال'}</span>
+      <span class="chip conn-chip"><span class="dot ${connShown ? '' : 'off'}"></span>${connShown ? (ui.hostOnline === false && !isHost ? 'المضيف غير متصل ⏳' : 'متصل') : 'إعادة اتصال'}</span>
       ${isHost ? `<button class="tool-btn games-btn ${S.phase === 'lobby' ? 'on' : ''}" onclick="MG.goToLobby()" title="العودة لاختيار الألعاب دون تفكيك الغرفة أو فقدان الجولة">🎲 الألعاب</button>` : ''}
     </span>
     <span class="spacer"></span>
@@ -2823,7 +2956,7 @@ function homeHtml() {
       <div class="card" style="margin:0">
         <label class="lbl" style="margin-top:0">كود الغرفة (٤ خانات)</label>
         <input class="field num" id="code-in" maxlength="4" style="text-transform:uppercase;text-align:center;letter-spacing:6px;font-size:1.5rem"
-          placeholder="XXXX" value="${esc(ui.code.toUpperCase())}" oninput="MG.setCode(this.value)">
+          placeholder="كود الغرفة" value="${esc(ui.code.toUpperCase())}" oninput="MG.setCode(this.value)">
         <button class="btn blue big" style="margin-top:12px" onclick="MG.join()">🚪 انضم لغرفة</button>
         <button class="btn ghost big" style="margin-top:10px" onclick="MG.joinDisplay()">📺 دخول كشاشة تلفزيون (بدون لاعب)</button>
       </div>
@@ -3054,6 +3187,7 @@ function lettersPlayHtml(g) {
       ${mine ? '✅ تم الإرسال — تحديث إجاباتي' : (g.cfg && g.cfg.stop ? '🛑 خلصت / ستوب!' : '✅ خلصت!')}</button>
     <div class="sent-status center" data-letters-sent role="status" ${lettersLocal.sentCtx === lettersLocal.ctx ? '' : 'hidden'}>تم الإرسال ✅ إجاباتك سرية حتى التصحيح 🔒</div>
     <div class="row letters-status" data-letters-status>${lettersStatusHtml()}</div>
+    ${isHost && !ui.tv ? '<button type="button" class="btn ghost" onclick="MG.hostCloseLetters()">🔒 إقفال وجمع الآن (مضيف)</button>' : ''}
     ${submittedNote(g)}`;
 }
 function lettersReviewHtml(g) {
@@ -3063,17 +3197,17 @@ function lettersReviewHtml(g) {
   const pids = [...new Set(judge.entries.map(e => e.pid))];
   const totals = pids.map(pid => ({ p: playerById(pid) || { emoji: '🙂', name: 'لاعب' },
       pts: (judge.delta[pid] || 0) * mult })).sort((a, b) => b.pts - a.pts);
-  const badge = e => !e.accepted || !e.valid || !e.pts
+  const badge = e => !e.accepted || !(e.valid || e.decidedBy) || !e.pts
     ? '<span class="badge letters-badge bad">❌ 0</span>'
     : e.duplicate ? '<span class="badge letters-badge dup">🔁 +5</span>'
     : '<span class="badge letters-badge ok">✅ +10</span>';
   const cell = (pid, catIdx) => {
     const idx = judge.entries.findIndex(e => e.pid === pid && e.catIdx === catIdx);
     const e = judge.entries[idx]; if (!e) return '<td>—</td>';
-    return `<td class="${e.accepted && e.valid ? '' : 'rejected'}">
+    return `<td class="${e.accepted && (e.valid || e.decidedBy) ? '' : 'rejected'}">
       <div class="letters-cell-answer">${e.text ? esc(e.text) : '<span class="muted">— فارغة</span>'}</div>
       ${badge(e)}${e.text && !e.valid ? '<div class="muted small">حرف غلط</div>' : !e.accepted && e.valid ? '<div class="muted small">مرفوضة</div>' : ''}
-      ${canEdit && e.valid ? `<div class="judge-btns letters-edit-btns">
+      ${canEdit && e.text ? `<div class="judge-btns letters-edit-btns">
         <button type="button" class="tool-btn ${e.accepted ? 'armed' : ''}" onclick="MG.toggleLettersEntry(${idx},true)" aria-label="قبول إجابة ${esc(e.name)}">✅</button>
         <button type="button" class="tool-btn ${!e.accepted ? 'armed' : ''}" onclick="MG.toggleLettersEntry(${idx},false)" aria-label="رفض إجابة ${esc(e.name)}">❌</button>
       </div>` : ''}</td>`;
@@ -3153,6 +3287,7 @@ function gameHtml() {
       submittedNote(g) + `<p class="muted center">📱 التحكم من جوالات اللاعبين — هذه شاشة العرض</p>`;
   }
   const mine = g.submitted.includes(me.id);
+  const notParticipant = g.participants && !g.participants.includes(me.id) && !isSpectator();
   const draftKey = g.id + ':' + g.round + ':' + g.sub;
   if (ui.draftKey !== draftKey) { ui.draftKey = draftKey; ui.draft = ''; }
   let body = '';
@@ -3170,7 +3305,7 @@ function gameHtml() {
   } else if (g.mech === 'who' || (g.mech === 'out' && g.sub === 'vote')) {
     body = `<div class="prompt">${esc(g.mech === 'who' ? g.prompt : 'مين اللي برا السالفة؟ صوّتوا بسرية')}</div>
       <div class="vote-grid">${S.players.filter(p => p.online !== false).map(p =>
-        `<button class="vote-btn ${mine ? 'sel' : ''}" ${mine ? 'disabled' : ''} onclick="MG.vote('${p.id}',this)">
+        `<button class="vote-btn ${mine ? 'sel' : ''}" ${mine || p.id === me.id ? 'disabled' : ''} onclick="MG.vote('${p.id}',this)">
           <span class="em">${p.emoji}</span>${esc(p.name)}</button>`).join('')}</div>
       <p class="center" data-vote-done ${mine ? '' : 'hidden'}>✅ وصل تصويتك</p>${submittedNote(g)}`;
   } else if (g.mech === 'truthlie') {
@@ -3195,7 +3330,7 @@ function gameHtml() {
          <div class="vote-grid">${rescue.options.map(o =>
            `<button class="vote-btn" onclick="MG.rescue('${esc(o)}',this)">${esc(o)}</button>`).join('')}</div>`
       : `<div class="card center"><div style="font-size:2.6rem">🛟</div><h3>انكشف اللي برا السالفة!</h3>
-         <p class="muted">يحاول الحين يخمّن الكلمة من ٦ خيارات...</p></div>`;
+         <p class="muted">يحاول الحين يخمّن الكلمة من الخيارات...</p></div>`;
   } else if (g.mech === 'photo' && g.sub === 'play') {
     body = `<div class="prompt">📸 ${esc(g.prompt)}</div>
       ${mine ? `<div class="card center">✅ وصلت صورتك — بانتظار البقية</div>` :
@@ -3245,7 +3380,8 @@ function gameHtml() {
   }
   if (g.mech === 'draw')
     return `<div class="draw-layout"><div class="draw-top">${head}${timer}${buzzerWrapHtml()}</div><div class="draw-body">${body}</div></div>`;
-  return head + timer + (FAST_MECHS.includes(g.mech) ? buzzerWrapHtml() : '') + body;
+  return head + timer + (FAST_MECHS.includes(g.mech) ? buzzerWrapHtml() : '') +
+    (notParticipant ? '<div class="card center">👀 دخلت أثناء الجولة — تتفرج الحين وتدخل من الجولة التالية</div>' : '') + body;
 }
 function revealHtml(g) {
   const r = g.reveal || { rows: [], mult: 1 };
@@ -3273,15 +3409,16 @@ function podiumHtml(isBoard) {
     const teams = [...S.board.teams].sort((a, b) => b.score - a.score);
     title = 'نتيجة سين جيم';
     top = teams.slice(0, 3).map(t => ({ emoji: t.emoji, name: t.name, score: t.score, titles: titleOf(t.name) }));
-    lines = teams.map((t, i) => `${['🥇','🥈','🥉'][i] || '▫️'} ${t.emoji} ${t.name}: ${t.score} نقطة${titleOf(t.name) ? ' — ' + titleOf(t.name) : ''}`);
+    lines = teams.map(t => { const r = teams.filter(x => x.score > t.score).length; return `${['🥇','🥈','🥉'][r] || '▫️'} ${t.emoji} ${t.name}: ${t.score} نقطة${titleOf(t.name) ? ' — ' + titleOf(t.name) : ''}`; });
   } else {
     const sorted = [...S.players].sort((a, b) => b.score - a.score);
     title = 'نتيجة ألعاب المجلس';
     top = sorted.slice(0, 3).map(p => ({ emoji: p.emoji, name: p.name, score: p.score, titles: titleOf(p.id) }));
-    lines = sorted.map((p, i) => `${['🥇','🥈','🥉'][i] || '▫️'} ${p.emoji} ${p.name}: ${p.score} نقطة${titleOf(p.id) ? ' — ' + titleOf(p.id) : ''}`);
+    lines = sorted.map(p => { const r = sorted.filter(x => x.score > p.score).length; return `${['🥇','🥈','🥉'][r] || '▫️'} ${p.emoji} ${p.name}: ${p.score} نقطة${titleOf(p.id) ? ' — ' + titleOf(p.id) : ''}`; });
   }
   const most = mostPlayedGame();
   if (most) lines.push(`🎲 أكثر لعبة انلعبت: ${most.title} (${most.count} ${most.count === 1 ? 'مرة' : 'مرات'})`);
+  ui._summary = { title, lines };
   const allTitles = Object.entries(titles).filter(([, v]) => v.length);
   const order = [top[1], top[0], top[2]].filter(Boolean);
   const cls = top.length > 1 ? ['p2','p1','p3'] : ['p1'];
@@ -3295,10 +3432,10 @@ function podiumHtml(isBoard) {
       const who = isBoard ? key : ((playerById(key) || {}).emoji || '') + ' ' + ((playerById(key) || {}).name || 'لاعب');
       return `<div class="result-row"><b>${esc(who)}</b><span style="color:var(--amber);font-weight:700">${esc(v.join(' · '))}</span></div>`; }).join('')}</div>` : ''}
     ${most ? `<p class="muted center">🎲 أكثر لعبة انلعبت في الجلسة: <b>${esc(most.title)}</b> (<span class="num">${most.count}</span>)</p>` : ''}
-    ${isBoard ? '' : leaderboardHtml()}
+    ${isBoard && S.board ? `<div class="lb">${[...S.board.teams].sort((a,b)=>b.score-a.score).map(t=>`<div class="lb-row"><span style="font-size:1.4rem">${t.emoji}</span><span class="nm">${esc(t.name)}</span><b class="num">${t.score}</b></div>`).join('')}</div>` : leaderboardHtml()}
     ${!isBoard && S.tournament && S.tournament.active ? tournamentHtml(false) : ''}
     <div class="grid2" style="margin-top:18px">
-      ${isSpectator() ? '<div class="card center" style="margin:0">📺 شاشة عرض فقط — الملخص عند المضيف واللاعبين</div>' : `<button class="btn amber big" onclick='MG.copySummary(${JSON.stringify(title)}, ${JSON.stringify(lines)})'>📲 نسخ ملخص الواتساب</button>`}
+      ${isSpectator() ? '<div class="card center" style="margin:0">📺 شاشة عرض فقط — الملخص عند المضيف واللاعبين</div>' : `<button class="btn amber big" onclick="MG.copySummaryStored()">📲 نسخ ملخص الواتساب</button>`}
       ${isHost ? `<button class="btn big" onclick="MG.backToLobby()">${S.tournament && S.tournament.active ? '🏆 اللعبة التالية في البطولة' : '🎲 جولة جديدة / اختيار لعبة أخرى'}</button>`
         : '<div class="card center" style="margin:0">المضيف يختار اللعبة التالية — خلكم في الغرفة 🎉</div>'}
     </div>`;
@@ -3421,7 +3558,7 @@ function boardHtml() {
     ${isHost && !ui.tv ? `<div class="tools">
       <button class="tool-btn num" onclick="MG.boardAdjust(${i},100)">100+</button>
       <button class="tool-btn num" onclick="MG.boardAdjust(${i},-100)">100-</button>
-      <button class="tool-btn ${t.doubleArmed ? 'armed' : ''}" ${t.doubleUsed ? 'disabled' : ''} onclick="MG.boardTool('arm-double',${i})">مضاعفة <span class="num">2x</span></button>
+      <button class="tool-btn ${t.doubleArmed ? 'armed' : ''}" ${t.doubleUsed ? 'disabled' : ''} onclick="MG.boardTool('arm-double',${i})">مضاعفة <span class="num">×٢</span></button>
       <button class="tool-btn" ${t.banUsed ? 'disabled' : ''} onclick="MG.boardTool('arm-ban',${i})">حرمان</button>
     </div>` : ''}
   </div>`).join('')}</div>`;
@@ -3466,7 +3603,7 @@ function ensureQrLib() {
   if (!qrLibPromise) qrLibPromise = new Promise(resolve => {
     const sc = document.createElement('script');
     sc.src = 'https://cdn.jsdelivr.net/npm/qrcodejs@1.0.0/qrcode.min.js';
-    sc.onload = () => resolve(true); sc.onerror = () => resolve(false);
+    sc.onload = () => resolve(true); sc.onerror = () => { qrLibPromise = null; resolve(false); };
     document.head.appendChild(sc);
   });
   return qrLibPromise;
@@ -3479,7 +3616,8 @@ function afterRender() {
     if (qrEl.dataset.qrKey !== key) { // مكتبة QR تُحمّل كسولًا عند اللوبي فقط، لا مع بدء التطبيق
       ensureQrLib().then(ok => {
         const el = document.getElementById('qr');
-        if (!ok || !el || el.dataset.qrKey === key) return;
+        if (!el || el.dataset.qrKey === key) return;
+        if (!ok) { el.innerHTML = '<div class="muted small center">تعذر تحميل رمز الدعوة — انسخ الرابط بدلًا منه</div>'; return; }
         el.innerHTML = ''; new QRCode(el, { text: inviteLink(), width: sz, height: sz });
         el.dataset.qrKey = key;
       });
@@ -3545,14 +3683,14 @@ function initDrawCanvas() {
   paintStrokes(drawCtx, drawState.strokes, cv.width, cv.height);
   const pos = e => { const r = cv.getBoundingClientRect();
     return { x: (e.clientX - r.left) / r.width * cv.width, y: (e.clientY - r.top) / r.height * cv.height }; };
-  cv.onpointerdown = e => { try { cv.setPointerCapture(e.pointerId); } catch (err) {}
-    drawState.cur = { id: drawState.nextStroke++, color: drawState.color, size: drawState.size, pts: [pos(e)], sent: 0 };
+  cv.onpointerdown = e => { if (drawState.drawing) return; drawState.pointerId = e.pointerId; try { cv.setPointerCapture(e.pointerId); } catch (err) {}
+    drawState.cur = { id: uid() + '-' + (drawState.nextStroke++), color: drawState.color, size: drawState.size, pts: [pos(e)], sent: 0 };
     drawState.drawing = true; queueDrawFlush(); };
-  cv.onpointermove = e => { const cur = drawState.cur; if (!cur) return;
+  cv.onpointermove = e => { const cur = drawState.cur; if (!cur || e.pointerId !== drawState.pointerId) return;
     const last = cur.pts[cur.pts.length - 1]; const p = pos(e);
     if (last && Math.hypot(p.x - last.x, p.y - last.y) < 2) return;
     cur.pts.push(p); drawStroke(drawCtx, cur, true); queueDrawFlush(); };
-  const endStroke = () => { const cur = drawState.cur; if (!cur) return;
+  const endStroke = e => { if (e && drawState.pointerId != null && e.pointerId !== drawState.pointerId) return; const cur = drawState.cur; if (!cur) return; drawState.pointerId = null;
     queueDrawFlush(true);
     drawState.strokes.push(cur); drawState.cur = null; drawState.drawing = false;
     sendDrawImg(cv); }; // لقطة صورة احتياطية عند نهاية الضربة (مخنوقة)
@@ -3563,8 +3701,11 @@ function drawStroke(ctx, st, onlyLast) {
   ctx.strokeStyle = st.color; ctx.lineWidth = st.size; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
   ctx.beginPath();
   const pts = st.pts;
-  if (onlyLast && pts.length > 1) { ctx.moveTo(pts[pts.length - 2].x, pts[pts.length - 2].y); ctx.lineTo(pts[pts.length - 1].x, pts[pts.length - 1].y); }
-  else { pts.forEach((p, i) => i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)); if (pts.length === 1) ctx.lineTo(pts[0].x + .1, pts[0].y); }
+  const solid = pts.filter(Boolean);
+  if (!solid.length) return;
+  if (onlyLast && pts.length > 1 && pts[pts.length - 1] && pts[pts.length - 2]) { ctx.moveTo(pts[pts.length - 2].x, pts[pts.length - 2].y); ctx.lineTo(pts[pts.length - 1].x, pts[pts.length - 1].y); }
+  else { let pen = false; pts.forEach(pt => { if (!pt) { pen = false; return; } if (pen) ctx.lineTo(pt.x, pt.y); else { ctx.moveTo(pt.x, pt.y); pen = true; } });
+    if (solid.length === 1) ctx.lineTo(solid[0].x + .1, solid[0].y); }
   ctx.stroke();
 }
 function sendDrawImg(cv, force) {
@@ -3658,6 +3799,32 @@ window.MG = {
     }
     ui.authBusy = false; renderSheet(); render();
   },
+  async saveNewPass() {
+    const pw = String((document.getElementById('auth-password') || {}).value || '');
+    if (pw.length < 6) { ui.authMsg = 'كلمة المرور لازم تكون ٦ أحرف على الأقل'; renderSheet(); return; }
+    if (!ensureSb()) { ui.authMsg = 'تعذر الاتصال — جرّب لاحقًا'; renderSheet(); return; }
+    const { error } = await sb.auth.updateUser({ password: pw });
+    if (error) { ui.authMsg = 'تعذر حفظ كلمة المرور — اطلب رابط استعادة جديدًا'; renderSheet(); return; }
+    ui.authRecovery = false; ui.authOpen = false; ui.authMsg = ''; renderSheet(); render();
+    notice('تم تحديث كلمة مرورك ✅ أهلًا بعودتك');
+  },
+  async forgotPass() {
+    const email = String((document.getElementById('auth-email') || {}).value || ui.authEmail || '').trim();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { ui.authMsg = 'اكتب بريدك أولًا ثم اضغط نسيت كلمة المرور'; renderSheet(); return; }
+    if (!ensureSb()) { ui.authMsg = 'تعذر الاتصال بخدمة الدخول — جرّب لاحقًا'; renderSheet(); return; }
+    const { error } = await sb.auth.resetPasswordForEmail(email, { redirectTo: window.location.origin + '/auth/callback' });
+    ui.authMsg = error ? 'تعذر إرسال رابط الاستعادة — جرّب بعد شوي' : 'أرسلنا رابط استعادة كلمة المرور إلى بريدك ✉️';
+    renderSheet();
+  },
+  async resendConfirm() {
+    const email = String((document.getElementById('auth-email') || {}).value || ui.authEmail || '').trim();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { ui.authMsg = 'اكتب بريدك أولًا ثم اضغط إعادة الإرسال'; renderSheet(); return; }
+    if (!ensureSb() || !sb.auth.resend) { ui.authMsg = 'تعذر الاتصال بخدمة الدخول — جرّب لاحقًا'; renderSheet(); return; }
+    const { error } = await sb.auth.resend({ type: 'signup', email,
+      options: { emailRedirectTo: window.location.origin + '/auth/callback' } });
+    ui.authMsg = error ? 'تعذر إعادة الإرسال — جرّب بعد شوي' : 'أعدنا إرسال رابط تأكيد البريد ✉️';
+    renderSheet();
+  },
   async signOut() {
     ui.moreOpen = false;
     abortCloud(); clearTimeout(cloudFlushTimer); cloudFlushTimer = null;
@@ -3668,18 +3835,20 @@ window.MG = {
     render();
   },
   syncNow() { ui.moreOpen = false; if (authUser) syncCloud(); render(); },
-  setSeason(k) { ui.season = k;
-    document.querySelectorAll('.filter-btn').forEach(b =>
-      b.classList.toggle('sel', (b.getAttribute('onclick') || '').includes("setSeason('" + k + "')")));
-    refreshCatGrid(); },
+  setSeason(k) { ui.season = k; render(); },
   setTourneyGames(n) { ui.tourneyGames = n; render(); },
   startTournament() { startTournament(ui.tourneyGames); },
   endTournament() { if (confirm('إنهاء بطولة المجلس الحالية؟')) endTournament(); },
   finishTournament() { S.tournament = null; goToLobby(); },
   setCardTarget(v) { ui.cardTarget = v; },
-  useCard(kind, targetId, btn) {
-    if (btn) { btn.disabled = true; btn.textContent = 'تم ✅'; }
-    sendActReliable('card', { kind, targetId }, 'card:' + kind + ':' + answerContext());
+  useCard(kind, targetId, btn) { if (kind !== 'double' && ui.cardTarget) targetId = ui.cardTarget;
+    const orig = btn ? btn.textContent : '';
+    if (btn) { btn.disabled = true; btn.textContent = 'جارٍ...'; }
+    sendActReliable('card', { kind, targetId }, 'card:' + kind + ':' + Date.now()).then(ok => {
+      // عند الرفض/الفشل لا يبقى الزر ميتًا: إعادة الرسم من الحالة تحسم، وهذا احتياط
+      setTimeout(() => { if (btn && btn.isConnected) { btn.disabled = false; btn.textContent = orig; } render(); }, ok ? 1200 : 0);
+      if (!ok) toast('تعذر إرسال البطاقة — حاول مجددًا');
+    });
   },
   rejoinSaved() { const sv = savedRoom(); if (!sv) return; ui.code = sv.code; joinRoom(); },
   restoreHost() { restoreHostRoom(); },
@@ -3697,7 +3866,7 @@ window.MG = {
     grid.innerHTML = gamesGridHtml(shown);
   },
   selectGame(id) {
-    if (!isHost) return;
+    if (!isHost) { toast('اختيار اللعبة عند المضيف 👑'); return; }
     S.selected = id; pushState();
     if (!ui.hideBrief) { ui.briefFor = id; renderSheet(); }
   },
@@ -3706,11 +3875,23 @@ window.MG = {
   startFromBrief() { const id = ui.briefFor; ui.briefFor = null; renderSheet(); startGame(id); },
   startSelected() { startGame(S.selected); },
   setRounds(n) { S.rounds = n; pushState(); },
-  kick(pid) { S.players = S.players.filter(p => p.id !== pid); pushState(); },
+  kick(pid) {
+    S.banned = [...new Set([...(S.banned || []), pid])];
+    sendPriv(pid, 'kicked', { msg: 'أخرجك المضيف من الغرفة' });
+    S.players = S.players.filter(p => p.id !== pid);
+    if (H) { delete (H.answers||{})[pid]; delete (H.votes||{})[pid];
+      if (H.secret && H.secret.priv) delete H.secret.priv[pid];
+      if (H.tournStart) delete H.tournStart[pid]; }
+    if (S.game) { S.game.submitted = (S.game.submitted||[]).filter(id => id !== pid);
+      if (S.game.participants) S.game.participants = S.game.participants.filter(id => id !== pid); }
+    if (S.tournament) { delete S.tournament.scores[pid]; delete S.tournament.cards[pid]; }
+    if (!maybeCompleteRound()) pushState();
+  },
   resetScores() {
     if (!isHost) return;
     if (!confirm('إعادة ضبط نقاط كل اللاعبين والفرق إلى صفر؟ هذا لا يمكن التراجع عنه.')) return;
     S.players.forEach(p => p.score = 0); S.prevRanks = {};
+    if (H && H.tournStart) S.players.forEach(p => H.tournStart[p.id] = 0); // خط أساس البطولة يتصفر مع النقاط
     if (S.activeRoundSnapshot && S.activeRoundSnapshot.board)
       S.activeRoundSnapshot.board.teams.forEach(t => t.score = 0);
     if (S.board) S.board.teams.forEach(t => t.score = 0);
@@ -3735,7 +3916,7 @@ window.MG = {
       if (el) { el.value = ''; el.focus({ preventScroll: true }); }
       return;
     }
-    answerLocal.lastKey[id] = dedupeKey;
+    answerLocal.lastKey[id] = dedupeKey; answerLocal.sentAt = Date.now();
     // تفاؤليًا فورًا قبل أي شبكة
     answerLocal.values[id] = ''; ui.draft = '';
     if (el) { el.value = ''; el.focus({ preventScroll: true }); }
@@ -3743,7 +3924,8 @@ window.MG = {
     let type, data;
     if (id === 'ans-in') {
       const g = S.game; if (!g) return;
-      type = 'answer'; data = { value: g.mech === 'emoji' ? { text: raw, t: Date.now() } : raw };
+      const rawNum = raw.replace(/[٠-٩]/g, d => '٠١٢٣٤٥٦٧٨٩'.indexOf(d)).replace(/[۰-۹]/g, d => '۰۱۲۳۴۵۶۷۸۹'.indexOf(d));
+      type = 'answer'; data = { value: g.mech === 'emoji' ? { text: raw } : (['closest','auction'].includes(g.mech) ? rawNum : raw) };
       if (!isHost && !g.submitted.includes(me.id)) g.submitted.push(me.id); // عدّاد متفائل بلا إعادة رسم
     } else if (id === 'guess-in') { type = 'answer'; data = { text: raw }; }
     else if (id === 'clue-in') { priv['clue-error'] = null; type = 'clue'; data = { text: raw }; }
@@ -3769,6 +3951,8 @@ window.MG = {
     updateLightDom();
     sendActReliable('vote', { value: v }, 'vote:' + answerContext()).then(ok => {
       if (!ok) { toast('تعذر إرسال تصويتك — تحقق من الاتصال وحاول مجددًا');
+        if (S.game) S.game.submitted = S.game.submitted.filter(id => id !== me.id); // تراجع متفائل كامل
+        const d2 = document.querySelector('[data-vote-done]'); if (d2) d2.hidden = true;
         document.querySelectorAll('.vote-btn, .photo-card').forEach(b => { if (b.tagName === 'BUTTON') b.disabled = false; }); }
     });
   },
@@ -3783,8 +3967,11 @@ window.MG = {
   sendClue() { this.submitAnswerBar('clue-in'); },
   photoUpload(input) {
     const file = input.files && input.files[0]; if (!file) return;
+    const inst = S && S.game && S.game.instanceId;
     const img = new Image();
+    img.onerror = () => toast('تعذر قراءة الصورة — جرّب صورة ثانية 📸');
     img.onload = () => {
+      if (!S.game || S.game.sub !== 'play' || (inst && S.game.instanceId !== inst)) { toast('انتهى وقت التصوير لهذه الجولة'); return; }
       const scale = Math.min(1, 420 / Math.max(img.width, img.height));
       const cv = document.createElement('canvas');
       cv.width = Math.round(img.width * scale); cv.height = Math.round(img.height * scale);
@@ -3792,7 +3979,10 @@ window.MG = {
       const dataUrl = cv.toDataURL('image/jpeg', .55);
       if (!S.game.submitted.includes(me.id)) S.game.submitted.push(me.id);
       updateLightDom();
-      sendActReliable('answer', { value: dataUrl }, 'photo:' + answerContext());
+      sendActReliable('answer', { value: dataUrl }, 'photo:' + answerContext()).then(ok => {
+        if (!ok) { if (S.game) S.game.submitted = S.game.submitted.filter(id => id !== me.id);
+          toast('تعذر إرسال الصورة — تحقق من الاتصال وحاول مجددًا'); render(); }
+      });
       URL.revokeObjectURL(img.src);
     };
     img.src = URL.createObjectURL(file);
@@ -3852,6 +4042,13 @@ window.MG = {
     const g = S && S.game;
     const el = document.querySelector('[data-letters-filled]');
     if (el && g) el.textContent = g.cats.filter((_, j) => String(lettersLocal.values[j] || '').trim()).length;
+    // حفظ تلقائي صامت عند المضيف (debounce) — الـflush الأخير ليس النسخة الوحيدة
+    clearTimeout(lettersLocal._draftTimer);
+    lettersLocal._draftTimer = setTimeout(() => {
+      const gg = S && S.game; if (!gg || gg.mech !== 'letters' || gg.sub !== 'play') return;
+      sendAct('letters-submit', { answers: gg.cats.map((_, j) => String(lettersLocal.values[j] || '').trim()),
+        draft: true, roundId: gg.roundId || '' });
+    }, 900);
   },
   letterKey(event, i) {
     if (!event || event.key !== 'Enter') return;
@@ -3891,14 +4088,22 @@ window.MG = {
     const dedupe = 'letters:' + lettersLocal.ctx + ':' + answers.join('|') + ':' + (g.cfg && g.cfg.stop ? 'stop' : 'done');
     sendActReliable('letters-submit', { answers, stop: !!(g.cfg && g.cfg.stop), roundId: g.roundId || '' }, dedupe).then(ok => {
       if (ok) return;
+      // فشل نهائي: فك القفل حتى يقدر يعيد المحاولة بدل ما يعلق خارج الجولة
+      lettersLocal.isLocked = false; lettersLocal.lockedRoundId = ''; lettersLocal.stopBanner = null;
+      lettersLocal.flushedRoundId = '';
+      if (S.game) S.game.submitted = S.game.submitted.filter(id => id !== me.id);
+      render();
       const s2 = document.querySelector('[data-letters-sent]');
       if (s2) { s2.hidden = false; s2.textContent = 'تعذر الإرسال — إجاباتك محفوظة في الحقول، تحقق من الاتصال واضغط مجددًا'; }
+      toast('تعذر إرسال ستوب — تحقق من الاتصال واضغط مجددًا');
     });
   },
+  hostCloseLetters() { if (isHost) sendAct('host-close-letters', {}); },
+  hostEndRound() { if (isHost && confirm('إنهاء هذه الجولة الآن؟')) sendAct('host-end-round', {}); },
   toggleLettersEntry(idx, accepted) {
     if (!isHost || isSpectator() || ui.tv || !S || !S.game || S.game.mech !== 'letters' || S.game.sub !== 'reveal') return;
     const g = S.game, e = g.judge && g.judge.entries[idx];
-    if (!e || !e.valid || e.accepted === !!accepted) return;
+    if (!e || !e.text || e.accepted === !!accepted) return;
     // متفائل محليًا: النقاط تتحدث فورًا، والمضيف يحسم ويبث الحالة النهائية
     const oldDelta = { ...(g.judge.delta || {}) };
     e.accepted = !!accepted;
@@ -3919,16 +4124,14 @@ window.MG = {
   resumeRound() { resumeRound(); },
   discardSnapshot() { discardSnapshot(); },
   copySummary(title, lines) { copyText(whatsappSummary(title, lines), 'تم نسخ ملخص الواتساب ✅'); },
+  copySummaryStored() { const sm = ui._summary || { title: 'ألعاب المجلس', lines: [] }; copyText(whatsappSummary(sm.title, sm.lines), 'تم نسخ ملخص الواتساب ✅'); },
   // سين جيم
   boardTeamCount(n) { ui.boardCfg.teamCount = n; render(); },
   boardTeamName(i, v) { ui.boardCfg.names[i] = v; },
   boardSuggestNames() { ui.boardCfg.names = [...TEAM_SUGGEST]; render(); },
   boardPlayerNames() { S.players.slice(0, 6).forEach((p, i) => ui.boardCfg.names[i] = p.name);
     ui.boardCfg.teamCount = Math.min(6, Math.max(2, S.players.length)); render(); },
-  catFilter(f) { ui.catFilter = f;
-    document.querySelectorAll('.filter-btn').forEach(b =>
-      b.classList.toggle('sel', (b.getAttribute('onclick') || '').includes("catFilter('" + f + "')")));
-    refreshCatGrid(); },
+  catFilter(f) { ui.catFilter = f; render(); },
   catSearch(v) { ui.catSearch = v;
     clearTimeout(ui._catSearchT);
     ui._catSearchT = setTimeout(refreshCatGrid, 90); }, // بحث فوري بلا رسم لكل حرف
@@ -4004,7 +4207,7 @@ window.MG = {
   zoomImg(btn) { const img = document.getElementById('qimg'); if (!img) return;
     img.classList.toggle('zoom'); btn.textContent = img.classList.contains('zoom') ? '🔍 تصغير' : '🔍 تكبير'; },
 };
-window.__MG = { get S() { return S; }, get isHost() { return isHost; }, get role() { return myRole; }, get isSpectator() { return isSpectator(); }, get displayId() { return displayId; }, me, MG: window.MG, boardQid, gameQid,
+if (location.hostname === 'localhost' || new URLSearchParams(location.search).has('debug')) window.__MG = { get S() { return S; }, get isHost() { return isHost; }, get role() { return myRole; }, get isSpectator() { return isSpectator(); }, get displayId() { return displayId; }, me, MG: window.MG, boardQid, gameQid,
   loadPlayedRounds, excludedQuestionIds, mergePlayedRounds, mergeCustomPacks, loadCloudPending,
   loadUsedQuestionIds, foldUsedQuestions, verifyCloudUser, syncCloud, flushCloudPending, handleAuthCallback, authSheetHtml, authErrorMsg, authPasswordErrorMsg, safeNextPath,
   get authUser() { return authUser; }, get cloudState() { return cloudState; },
@@ -4021,12 +4224,16 @@ window.__MG = { get S() { return S; }, get isHost() { return isHost; }, get role
     reconnect: reconnectTimer ? 1 : 0, connGrace: connGraceTimer ? 1 : 0,
     cloudFlush: cloudFlushTimer ? 1 : 0, cloudRetry: cloudRetryTimer ? 1 : 0,
     confetti: confettiRaf ? 1 : 0, channel: channel ? 1 : 0, authSub: authSub ? 1 : 0 }; } };
+window.addEventListener('pagehide', () => { if (isHost && S) saveHostBackup(true); });
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden' && isHost && S) saveHostBackup(true); });
 foldUsedQuestions();
 initAuth();
 render();
 (function autoRejoin() {
   const urlCode = new URLSearchParams(location.search).get('room');
   if (displayRequested && urlCode) { ui.code = urlCode.toUpperCase(); joinDisplay(urlCode); return; }
+  let dispRoom = null; try { dispRoom = sessionStorage.getItem('mg-display-room'); } catch (e) {}
+  if (dispRoom && !urlCode) { ui.code = dispRoom; joinDisplay(dispRoom); return; }
   const sv = savedRoom();
   if (sv && !sv.host && urlCode && sv.code === urlCode.toUpperCase() && me.name.trim()) {
     ui.code = sv.code; joinRoom();

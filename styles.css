@@ -502,3 +502,14 @@ body.play-screen .timer{transition:none;animation:none}
   .judge-btns{width:100%}
   .judge-btns .tool-btn{flex:1}
 }
+
+/* تدقيق شامل: لمس/هيدر/كيبورد */
+.tool-btn{min-height:44px}
+.icon-btn{min-width:44px;min-height:44px}
+.bottom-bar{bottom:calc(var(--kb,0px) + var(--safe-b,0px) + 14px)}
+.letters-stop{position:sticky;bottom:calc(var(--kb,0px) + 10px);z-index:5}
+@media (max-width:420px){
+  .header-in{flex-wrap:wrap;row-gap:6px}
+  .brand-text{display:none}
+  .conn-chip{font-size:.78rem;padding:4px 8px}
+}
