@@ -523,3 +523,6 @@ body.play-screen .timer{transition:none;animation:none}
 .score-detail-table thead th{color:var(--muted);font-size:.9rem}
 .score-detail-total th,.score-detail-total td{background:#2A2110;color:var(--amber);border-bottom:none}
 .display-stage .score-detail-table{font-size:1.2rem}
+
+.cohost-badge{background:rgba(16,201,141,.18);color:#5eead4;border:1px solid rgba(16,201,141,.45);font-size:.72rem;padding:1px 7px}
+.mod-bar{gap:8px;flex-wrap:wrap}

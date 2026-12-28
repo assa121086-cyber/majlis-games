@@ -27,6 +27,8 @@ const isSpectator = () => myRole === 'display';
 let me = { id: localStorage.getItem('mg-id') || uid(), name: localStorage.getItem('mg-name') || '', emoji: localStorage.getItem('mg-emoji') || '🦁', role: myRole, isSpectator: isSpectator() };
 try { localStorage.setItem('mg-id', me.id); } catch (e) {}
 let isHost = false, channel = null, sb = null, connected = false;
+let shadowHost = null, hostSyncTimer = null, promoteTimer = null; // نسخة حالة كاملة عند المساعدين للترقية
+const HOST_GRACE_MS = 12000; // مهلة سماح 10-15 ثانية قبل «غير متصل»/الترقية
 let connShown = false, connGraceTimer = null, channelKey = ''; // مؤشر الاتصال المعروض (مهلة قبل «إعادة اتصال»)
 let S = null;               // الحالة العامة المبثوثة
 let H = null;               // أسرار المضيف فقط (لا تُبث)
@@ -197,7 +199,7 @@ function hostApplyDrawBatch(from, data) {
   const payload = { kind: 'batch', key: g.drawKey, seq: store.seq, batch: data };
   if (g.actorId !== me.id) applyDrawEvent(payload); // المضيف المخمّن يرسم فورًا دون انتظار بثه
   broadcastDraw(payload);
-  saveHostBackup();
+  saveHostBackup(); scheduleHostSync();
 }
 function hostApplyDrawOp(from, data) {
   const g = currentDrawGame();
@@ -534,7 +536,7 @@ function confetti() {
 // ---------- الشبكة ----------
 function newHostSecrets() { return { answers: {}, votes: {}, secret: {}, used: {}, genUsed: [], boardCells: null, boardOpen: null, snapshot: null, currentRound: null }; }
 function freshState(code) {
-  return { v: 0, code, hostId: me.id, phase: 'lobby',
+  return { v: 0, code, hostId: me.id, coHosts: [], phase: 'lobby',
     players: [{ id: me.id, name: me.name, emoji: me.emoji, score: 0, host: true, online: true }],
     selected: 'majority', rounds: 3, generated: [], game: null, board: null, prevRanks: {}, activeRoundSnapshot: null, scoreLedger: [], gameLedgers: {}, scoreBreakdown: [],
     lettersCfg: { dur: 60, stop: false, cats: [...LETTER_CATS_DEFAULT], excludeHard: true }, lettersUsed: [],
@@ -542,6 +544,71 @@ function freshState(code) {
     sessionId: uid(), lastFx: null, tournament: null, sentAt: Date.now(), displayCount: 0,
     buzzer: { enabled: false, open: false, winnerId: null, winnerName: '', winnerEmoji: '', roundId: 0, openedAt: null, winnerAt: null },
     stats: { games: {}, cats: {}, players: {}, teams: {} } };
+}
+// ---------- حتى 5 مضيفين: أساسي واحد + حتى 4 مساعدين ----------
+const coHostIds = () => (S && Array.isArray(S.coHosts) ? S.coHosts : []).filter(id => id && id !== S.hostId && S.players.some(p => p.id === id)).slice(0, 4);
+const hostIds = () => S ? [S.hostId, ...coHostIds()] : [];
+const isAnyHostId = id => !!S && hostIds().includes(id);
+const amAnyHost = () => !isSpectator() && isAnyHostId(me.id);
+const presenceRole = () => isSpectator() ? 'display' : (isHost ? 'host' : (amAnyHost() ? 'cohost' : 'player'));
+function trackPresence() {
+  if (!channel || !connected) return Promise.resolve();
+  return channel.track(isSpectator()
+    ? { id: displayId, role: 'display', isSpectator: true, host: false }
+    : { id: me.id, name: me.name, emoji: me.emoji, host: isHost, role: presenceRole(), isSpectator: false }).catch(() => {});
+}
+// نسخة حالة كاملة موجهة للمساعدين وحدهم (سجل نقاط وأسرار وضربات) حتى يترقى
+// أقدمهم دون فقدان جولة. لا تصل بقية اللاعبين ولا التلفزيون في الواجهة، لكنها
+// تمر بقناة البث العامة كأي priv: لاعب تقني يتنصت قد يراها (حد معماري معروف).
+function scheduleHostSync(force) {
+  if (!isHost || !S || !coHostIds().length) return;
+  const send = () => { hostSyncTimer = null;
+    if (!isHost || !S) return;
+    const snap = JSON.parse(JSON.stringify({ S, H, at: Date.now(), v: S.v }));
+    coHostIds().forEach(id => sendPriv(id, 'host-backup', snap)); };
+  if (force) { clearTimeout(hostSyncTimer); send(); return; }
+  if (!hostSyncTimer) hostSyncTimer = setTimeout(send, 400);
+}
+function oldestOnlineCoHost() {
+  const present = ui._presentIds;
+  return coHostIds().find(id => {
+    const pl = S.players.find(x => x.id === id);
+    return pl && pl.online !== false && (!present || present.has(id));
+  }) || null;
+}
+function promoteSelf(force) {
+  if (isHost || isSpectator() || !S || !shadowHost || !shadowHost.S) return false;
+  if (S.hostId === me.id) return false;
+  if (!force && oldestOnlineCoHost() !== me.id) return false;
+  if (force && !coHostIds().includes(me.id)) return false;
+  const snap = JSON.parse(JSON.stringify(shadowHost));
+  S = snap.S; H = snap.H || newHostSecrets();
+  S.hostId = me.id;
+  S.coHosts = (S.coHosts || []).filter(id => id !== me.id && S.players.some(p => p.id === id)).slice(0, 4);
+  S.players.forEach(pl => { pl.host = pl.id === me.id; if (pl.id === me.id) pl.online = true; });
+  isHost = true; shadowHost = null; lastSentView = null; patchesSinceFull = 0;
+  channelKey = curCode + '|host'; ui.hostOnline = true;
+  clearTimeout(hostOfflineTimer); hostOfflineTimer = null;
+  clearTimeout(promoteTimer); promoteTimer = null;
+  try { localStorage.setItem('mg-room', JSON.stringify({ code: curCode, host: true, at: Date.now() })); } catch (e) {}
+  rebuildScoresFromLedger();
+  trackPresence();
+  pushState(true); // نسخة جديدة برقم أعلى: الكل ينتقل للمضيف الجديد
+  if (S.game && S.game.actorId) deliverRoundWord();
+  if (H.secret && H.secret.priv) Object.entries(H.secret.priv).forEach(([pid, kinds]) =>
+    Object.entries(kinds).forEach(([k, v]) => { if (pid !== me.id) sendPriv(pid, k, v); }));
+  hostDrawSnapshot('*');
+  scheduleHostSync(true);
+  saveHostBackup(true);
+  toast('ترقيت لمضيف أساسي 👑 اللعب مستمر');
+  render();
+  return true;
+}
+function schedulePromotion() {
+  if (isHost || isSpectator() || promoteTimer || !S || !coHostIds().includes(me.id)) return;
+  promoteTimer = setTimeout(() => { promoteTimer = null;
+    if (!isHost && ui.hostOnline === false) promoteSelf(false);
+  }, HOST_GRACE_MS);
 }
 // ---------- تسليم الكلمة السرية لصاحب الدور (رسّام/شارح) ----------
 const roundIdOf = g => (g && (g.roundId || g.instanceId)) || '';
@@ -658,7 +725,14 @@ function connect(code, asHost) {
   connGraceTimer = setTimeout(() => { connGraceTimer = null; if (!connected) { connShown = false; render(); } }, 2500);
   channel = sb.channel('room:' + code, { config: { broadcast: { self: false }, presence: { key: presenceId } } });
   channel.on('broadcast', { event: 'state' }, ({ payload }) => {
-    if (gen !== connGen || isHost || !payload) return;
+    if (gen !== connGen || !payload) return;
+    // مضيف أساسي عاد بعد ترقية مساعد: يتنحى ويقبل نسخة المضيف الجديد الأعلى
+    if (isHost && payload.hostId && payload.hostId !== me.id && S && payload.code === S.code && payload.v > S.v) {
+      isHost = false; channelKey = curCode + '|' + (isSpectator() ? 'display' : 'player');
+      try { localStorage.setItem('mg-room', JSON.stringify({ code: curCode, host: false, at: Date.now() })); } catch (e) {}
+      setTimeout(() => sendAct('join', { name: me.name, emoji: me.emoji, role: 'player' }), 60);
+    }
+    if (isHost) return;
     let light = false;
     if (payload.__patch) {
       if (!S || payload.base !== S.v) { requestFullSync(); return; } // فاتنا تحديث: حالة كاملة
@@ -711,6 +785,8 @@ function connect(code, asHost) {
     // تحديث خفيف (عدّاد/تخمين/حضور): DOM موضعي، الكتابة والكيبورد لا يُلمسان
     if (!(light && updateLightDom())) render();
     else lastRenderSig = renderSig();
+    if (amAnyHost() && ui._presenceRole !== 'cohost') { ui._presenceRole = 'cohost'; trackPresence(); }
+    if (!isHost && !coHostIds().includes(me.id)) shadowHost = null; // أُزيل من المساعدين: تُمسح نسخة الحالة
     ensureSecret(); // صاحب الدور/البطاقة بلا سرّ؟ طلب صريح فوري + إعادات مجدولة
     const dg = currentDrawGame();
     if (dg && dg.drawKey && (drawRemote.key !== dg.drawKey || (dg.drawSeq || 0) > drawRemote.seq))
@@ -719,9 +795,21 @@ function connect(code, asHost) {
   channel.on('broadcast', { event: 'act' }, ({ payload }) => { if (gen === connGen && isHost) hostAction(payload); });
   channel.on('broadcast', { event: 'draw' }, ({ payload }) => { if (gen === connGen) applyDrawEvent(payload); });
   channel.on('broadcast', { event: 'STOP_ROUND' }, ({ payload }) => { if (gen === connGen) applyLettersStop(payload); });
+  channel.on('broadcast', { event: 'hostctl' }, ({ payload }) => {
+    if (gen !== connGen || !payload || isSpectator()) return;
+    if (payload.kind === 'leaving' && S && payload.from === S.hostId && coHostIds().includes(me.id)) {
+      ui.hostOnline = false;
+      setTimeout(() => promoteSelf(false), 350); // أقدم مساعد متصل يترقى فورًا عند مغادرة صريحة
+    }
+  });
   channel.on('broadcast', { event: 'priv' }, ({ payload }) => {
     if (gen !== connGen) return;
     if (!isSpectator() && payload.to === me.id) {
+      if (payload.kind === 'host-backup') {
+        if (S && payload.from === S.hostId && coHostIds().includes(me.id) && payload.data && payload.data.S)
+          shadowHost = payload.data;
+        return;
+      }
       if (payload.kind === 'word') { if (applyWordPriv(payload.data)) render(); return; }
       if (payload.kind === 'card') {
         const g = S && S.game, d = payload.data || {};
@@ -740,13 +828,17 @@ function connect(code, asHost) {
     if (gen !== connGen) return;
     if (!isHost) { // كشف غياب المضيف عند الضيف/التلفزيون
       const pres = channel.presenceState();
-      const hostHere = Object.values(pres).some(metas => (metas || []).some(m => m && m.role === 'host'));
-      // مهلة سماح: غياب لحظي في Presence لا يقلب الشارة ولا يربط استلام الكلمة به
+      ui._presentIds = new Set(Object.keys(pres));
+      const hostHere = !!(S && ui._presentIds.has(S.hostId));
+      // مهلة سماح 12 ثانية: تأخر Presence لا يقلب الشارة ولا يقطع اللعب ولا يرقّي أحدًا
       if (hostHere) {
         clearTimeout(hostOfflineTimer); hostOfflineTimer = null;
+        clearTimeout(promoteTimer); promoteTimer = null;
         if (ui.hostOnline !== true) { ui.hostOnline = true; render(); }
-      } else if (ui.hostOnline !== false && !hostOfflineTimer) {
-        hostOfflineTimer = setTimeout(() => { hostOfflineTimer = null; ui.hostOnline = false; render(); }, 2500);
+      } else if (S && !hostOfflineTimer) {
+        hostOfflineTimer = setTimeout(() => { hostOfflineTimer = null; ui.hostOnline = false; render();
+          if (!isHost && ui.hostOnline === false) promoteSelf(false); }, HOST_GRACE_MS);
+        schedulePromotion();
       }
       return;
     }
@@ -766,9 +858,7 @@ function connect(code, asHost) {
     setConnected(status === 'SUBSCRIBED');
     if (connected) {
       reconnectDelay = 800;
-      await channel.track(isSpectator()
-        ? { id: displayId, role: 'display', isSpectator: true, host: false }
-        : { id: me.id, name: me.name, emoji: me.emoji, host: isHost, role: isHost ? 'host' : 'player', isSpectator: false });
+      ui._presenceRole = presenceRole(); await trackPresence();
       if (isHost) { pushState(true); hostDrawSnapshot('*'); }
       else if (isSpectator()) sendAct('sync', { role: 'display', isSpectator: true });
       else sendAct('join', { name: me.name, emoji: me.emoji, role: 'player' }); // join وحده يرد بحالة كاملة
@@ -891,12 +981,8 @@ function updateLightDom() {
     const lst = q('[data-letters-status]');
     if (lst && S.game.mech === 'letters') lst.innerHTML = lettersStatusHtml();
     const gz = q('[data-guesses]');
-    if (gz) {
-      const list = (S.game.guesses || []).slice(-8);
-      gz.hidden = !list.length;
-      gz.innerHTML = '<h3>التخمينات</h3>' + list.map(x =>
-        '<div>' + x.emoji + ' <b>' + esc(x.name) + ':</b> ' + esc(x.text) + '</div>').join('');
-    }
+    if (gz) { const tmp = document.createElement('div'); tmp.innerHTML = guessesHtml(S.game, gz.className.replace('card','').trim());
+      if (tmp.firstElementChild) gz.replaceWith(tmp.firstElementChild); }
     const cl = q('[data-clues]');
     if (cl) {
       const list = S.game.clues || [];
@@ -950,6 +1036,7 @@ function pushState(forceFull) {
   // نسخة عميقة للمقارنة التالية: الكائنات الحية تُعدّل في مكانها (submitted/guesses)
   lastSentView = JSON.parse(JSON.stringify(view)); lastSentV = S.v;
   if (channel && connected) channel.send({ type: 'broadcast', event: 'state', payload });
+  scheduleHostSync(); // نسخة المساعدين تبقى حديثة للترقية
   if (light && updateLightDom()) { lastRenderSig = renderSig(); return; }
   render();
 }
@@ -1012,7 +1099,7 @@ function sendActReliable(type, data, dedupeKey) {
 }
 function sendPriv(to, kind, data) {
   if (to === me.id) { priv[kind] = data; return; }
-  if (channel) channel.send({ type: 'broadcast', event: 'priv', payload: { to, kind, data } });
+  if (channel) channel.send({ type: 'broadcast', event: 'priv', payload: { to, kind, data, from: me.id } });
 }
 function createRoom() {
   myRole = 'player'; me.role = 'player'; me.isSpectator = false; ui.tv = false;
@@ -1063,10 +1150,14 @@ function leaveRoom() {
     ? 'فيه جولة نشطة — مغادرتك كمضيف توقف الغرفة على الجميع. متأكد أنك تبي تغادر؟'
     : 'فيه جولة نشطة — متأكد أنك تبي تغادر الغرفة؟')) return;
   if (isHost) finalizePlayedRound();
-  cleanupRoomRuntime(); // إيقاف المؤقتات/الطلبات/Wake Lock قبل المغادرة (unmount)
+  const handingOver = isHost && coHostIds().length > 0;
+  if (handingOver && channel && connected)
+    channel.send({ type: 'broadcast', event: 'hostctl', payload: { kind: 'leaving', from: me.id } });
+  cleanupRoomRuntime();
   intentionalLeave = true;
   try { localStorage.removeItem('mg-room'); if (isHost) localStorage.removeItem('mg-host-backup'); } catch (e) {}
-  location.href = location.pathname;
+  if (handingOver) setTimeout(() => { location.href = location.pathname; }, 400);
+  else location.href = location.pathname;
 }
 function inviteLink() { return location.origin + location.pathname + '?room=' + (S ? S.code : ''); }
 function tvLink() { return inviteLink() + '&mode=tv'; }
@@ -1093,6 +1184,7 @@ function restoreHostRoom() {
     S.phase = 'lobby'; S.game = null; S.board = null;
   }
   S.hostId = me.id; // تاج واحد فقط لصاحب hostId
+  S.coHosts = (S.coHosts || []).filter(id => id !== me.id && S.players.some(p => p.id === id)).slice(0, 4);
   S.players.forEach(pl => { pl.host = pl.id === S.hostId; });
   const meP = playerById(me.id);
   if (meP) { meP.online = true; }
@@ -1162,6 +1254,7 @@ function hostAction({ type, from, data }) {
     const keys = Object.keys(H.seenMsgs);
     if (keys.length > 300) keys.slice(0, keys.length - 300).forEach(k => delete H.seenMsgs[k]);
   }
+  if (type === 'mod') return modAction(from, data || {});
   if (type === 'card') return cardAction(from, data);
   if (type === 'buzz') {
     ensureStats();
@@ -1177,16 +1270,93 @@ function hostAction({ type, from, data }) {
     }
     return;
   }
-  if (type === 'host-close-letters' && from === me.id && S.game && S.game.mech === 'letters' && S.game.sub === 'play') {
+  if (type === 'host-close-letters' && isAnyHostId(from) && S.game && S.game.mech === 'letters' && S.game.sub === 'play') {
     // إقفال مضيف: قفل عند الكل ثم جمع
     const p = playerById(from);
     S.game.stopRound = { stoppedBy: from, stoppedAt: Date.now(), roundId: S.game.roundId || '', name: p ? p.name : '', emoji: p ? p.emoji : '' };
     broadcastStopRound(S.game.stopRound); applyLettersStop(S.game.stopRound);
     return beginLettersCollect('host', from);
   }
-  if (type === 'host-end-round' && from === me.id && S.game && S.game.sub === 'play') return revealRound();
+  if (type === 'host-end-round' && isAnyHostId(from) && S.game && S.game.sub === 'play') return revealRound();
   if (S.phase === 'game') return gameAction(type, from, data);
   if (S.phase === 'board') return boardAction(type, from, data);
+}
+// أفعال المضيفين (حتى 5): تمر بحسم الأساسي ما دام متصلًا، وبعد الترقية يحسم الجديد.
+// قفل فوري roundId/actionId: أول اعتماد صحيح يقفل التعديل التلقائي، واليدوي للمضيفين فقط.
+function hostKick(pid) {
+  if (!S || pid === S.hostId) return false;
+  S.banned = [...new Set([...(S.banned || []), pid])];
+  S.coHosts = coHostIds().filter(id => id !== pid);
+  sendPriv(pid, 'kicked', { msg: 'أخرجك المضيف من الغرفة' });
+  removePlayerData(pid);
+  if (!maybeCompleteRound()) pushState();
+  scheduleHostSync(true);
+  return true;
+}
+function hostCleanupAbsent() {
+  if (!S) return 0;
+  const absent = S.players.filter(p => p.online === false && p.id !== S.hostId);
+  absent.forEach(p => { S.coHosts = coHostIds().filter(id => id !== p.id); removePlayerData(p.id); });
+  if (absent.length && !maybeCompleteRound()) pushState();
+  if (absent.length) scheduleHostSync(true);
+  return absent.length;
+}
+function modAction(from, data) {
+  if (!isHost || !S || !isAnyHostId(from)) return;
+  H.modLocks = H.modLocks || {};
+  const actionId = data.actionId || '';
+  if (actionId && H.modLocks[actionId]) return; // نفس القرار لا ينفذ مرتين
+  if (actionId) H.modLocks[actionId] = { from, at: Date.now() };
+  const g = S.game;
+  const rid = data.roundId || (g && (g.roundId || g.instanceId)) || '';
+  const lockKey = data.action + ':' + rid;
+  const reject = msg => { if (from !== me.id) sendPriv(from, 'card-msg', { msg }); else toast(msg); };
+  switch (data.action) {
+    case 'kick': hostKick(data.pid); return;
+    case 'cleanup': hostCleanupAbsent(); return;
+    case 'resync':
+      scheduleFullPush(); hostDrawSnapshot('*');
+      if (g && g.actorId) deliverRoundWord();
+      if (H.secret && H.secret.priv) Object.entries(H.secret.priv).forEach(([pid, kinds]) =>
+        Object.entries(kinds).forEach(([k, v]) => sendPriv(pid, k, v)));
+      scheduleHostSync(true); return;
+    case 'approve': {
+      if (!g || g.sub !== 'reveal') return reject('لا توجد نتيجة للاعتماد الآن');
+      if (g.approvedBy) return reject('اعتُمدت النتيجة أصلًا — التعديل اليدوي للمضيفين فقط');
+      if (H.modLocks[lockKey] && H.modLocks[lockKey].from !== from) return reject('سبقك مضيف آخر للاعتماد');
+      H.modLocks[lockKey] = { from, at: Date.now() };
+      g.approvedBy = from; g.approvedAt = Date.now(); pushState(); return;
+    }
+    case 'next': hostNext(); return;
+    case 'out-vote':
+      if (g && g.mech === 'out' && g.sub === 'secret') {
+        g.sub = 'vote'; g.submitted = []; g.dur = 30; g.endsAt = Date.now() + 30000; pushState();
+      } return;
+    case 'skip': {
+      if (H.modLocks[lockKey]) return reject('تجاوز هذه الجولة نُفّذ أصلًا');
+      H.modLocks[lockKey] = { from, at: Date.now() };
+      if (S.phase === 'board' && S.board && S.board.open) { return boardAction('end-board', from, {}); }
+      if (!g) return;
+      if (g.sub === 'reveal') return hostNext();
+      if (g.mech === 'letters' && g.sub === 'play') return beginLettersCollect('host', from);
+      if (g.mech === 'letters' && g.sub === 'collect') return judgeLetters();
+      if (g.mech === 'out' && g.sub === 'secret') return modAction(from, { action: 'out-vote' });
+      if (g.mech === 'out' && g.sub === 'vote') return outVoteReveal();
+      if (g.mech === 'out' && g.sub === 'rescue') return outFinal();
+      return revealRound();
+    }
+    case 'accept-guess': {
+      if (!g || !['draw','forbidden'].includes(g.mech) || g.sub !== 'play' || g.scored || g.winnerId) return;
+      if (H.modLocks[lockKey]) return reject('قُبل تخمين لهذه الجولة أصلًا');
+      const guess = (g.guesses || []).find(x => x.pid === data.pid && x.text === data.text);
+      if (!guess || data.pid === g.actorId) return reject('التخمين غير موجود');
+      H.modLocks[lockKey] = { from, at: Date.now() };
+      const remain = Math.max(0, ((g.endsAt || Date.now()) - Date.now()) / 1000);
+      g.winnerId = data.pid; g.winPts = 3 + Math.round(remain / (g.dur || 60) * 5);
+      g.winnerAt = Date.now(); g.acceptedGuess = { text: data.text, by: from };
+      return revealRound();
+    }
+  }
 }
 function setPriv(pid, kind, data) {
   H.secret.priv = H.secret.priv || {};
@@ -2506,7 +2676,7 @@ function guessAction(from, text) {
     g.winnerId = from; g.winPts = pts; g.winnerAt = Date.now(); // لحظة وصول أول صح للمضيف
     return revealRound(); // تقفل الجولة فورًا عند الكل
   }
-  g.guesses.push({ name: p ? p.name : 'لاعب', emoji: p ? p.emoji : '🙂', text: t });
+  g.guesses.push({ pid: from, name: p ? p.name : 'لاعب', emoji: p ? p.emoji : '🙂', text: t });
   if (g.guesses.length > 30) g.guesses.shift();
   pushState();
 }
@@ -2624,7 +2794,7 @@ function judgeLetters() {
 }
 function lettersToggleAction(from, data) {
   const g = S.game;
-  if (from !== S.hostId) return; // تعديل سريع للمضيف فقط
+  if (!isAnyHostId(from)) return; // تعديل سريع للمضيفين فقط (حتى 5)
   if (!g || g.mech !== 'letters' || g.sub !== 'reveal' || !g.judge) return;
   if (data.roundId && g.roundId && data.roundId !== g.roundId) return;
   const e = g.judge.entries[Number(data.idx)];
@@ -3088,13 +3258,14 @@ function moreMenuHtml() {
   const p = myPlayer();
   const item = (fn, label, cls) => `<button class="more-item ${cls || ''}" onclick="${fn}">${label}</button>`;
   return `<div class="more-menu" role="menu">
-    ${p ? `<div class="more-head">${p.emoji} ${esc(p.name)} — ⭐ <span class="num">${fmtPts(p.score)}</span> نقطة${isHost ? ' · 👑 مضيف' : ''}</div>` : ''}
+    ${p ? `<div class="more-head">${p.emoji} ${esc(p.name)} — ⭐ <span class="num">${fmtPts(p.score)}</span> نقطة${isHost ? ' · 👑 مضيف أساسي' : (amAnyHost() ? ' · 🛡️ مضيف مساعد' : '')}</div>` : ''}
     ${item('MG.toggleTv()', ui.tv ? '📱 إيقاف وضع التلفزيون (شاشة العرض)' : '📺 وضع التلفزيون / شاشة المجلس')}
     ${item('MG.toggleMute()', ui.muted ? '🔇 الصوت: مكتوم' : '🔊 الصوت: شغال')}
     ${S.phase === 'lobby' ? item('MG.toggleHistory()', '🏆 أفضل النتائج') : ''}
     ${S.phase === 'lobby' ? item('MG.togglePlayed()', '🗂️ الجولات السابقة') : ''}
     ${isHost && S.phase === 'lobby' ? item('MG.resetScores()', '🔄 إعادة ضبط النقاط') : ''}
-    ${isHost && S.phase === 'game' && S.game && S.game.sub === 'reveal' ? item('MG.next()', '⏭️ الجولة التالية') : ''}
+    ${amAnyHost() && S.phase === 'game' && S.game && S.game.sub === 'reveal' ? item('MG.next()', '⏭️ الجولة التالية') : ''}
+    ${amAnyHost() ? item('MG.resyncRoom()', '🔄 إعادة مزامنة الغرفة') : ''}
     ${isHost && S.phase === 'board' ? item("MG.boardAct('undo')", '↩️ تراجع عن آخر خانة') : ''}
     ${isHost && S.phase === 'board' ? item("MG.boardAct('end-board')", '🏁 إنهاء اللوحة') : ''}
     ${isHost && S.buzzer && S.buzzer.enabled ? item('MG.reopenBuzzer()', '🔁 إعادة فتح الجرس') : ''}
@@ -3428,13 +3599,18 @@ function lobbyHtml() {
   </div>
   <h2>اللاعبون (<span class="num" data-player-count>${S.players.length}</span>)${ready !== S.players.length ? ` <span class="muted small">— الجاهزون الآن <span class="num" data-ready-count>${ready}</span></span>` : ''}</h2>
   <div class="players">${S.players.map(p => `<div class="player">
-    <span class="em">${p.emoji}</span><span class="nm">${esc(p.name)}${p.id === S.hostId ? ' 👑' : ''}${p.id === me.id ? ' (أنت)' : ''}</span>
+    <span class="em">${p.emoji}</span><span class="nm">${esc(p.name)}${p.id === S.hostId ? ' 👑' : (coHostIds().includes(p.id) ? ' <span class="badge cohost-badge">🛡️ مساعد</span>' : '')}${p.id === me.id ? ' (أنت)' : ''}</span>
     <span class="dot ${p.online === false ? 'off' : ''}" data-player-dot="${p.id}"></span>
     <b class="num">${fmtPts(p.score)}</b>
-    ${isHost && p.id !== S.hostId ? `<button class="tool-btn" onclick="MG.kick('${p.id}')">طرد</button>` : ''}
+    ${isHost && p.id !== S.hostId ? (coHostIds().includes(p.id)
+      ? `<button class="tool-btn" onclick="MG.toggleCoHost('${p.id}')">إزالة مساعد</button>`
+      : (coHostIds().length < 4 ? `<button class="tool-btn" onclick="MG.toggleCoHost('${p.id}')">تعيين مساعد</button>` : '')) : ''}
+    ${amAnyHost() && p.id !== S.hostId && p.id !== me.id ? `<button class="tool-btn" onclick="MG.kick('${p.id}')">طرد</button>` : ''}
   </div>`).join('')}</div>
-  ${isHost && S.players.some(p => p.online === false && p.id !== S.hostId)
+  ${amAnyHost() && S.players.some(p => p.online === false && p.id !== S.hostId)
     ? `<div class="row" style="margin-top:10px"><button class="tool-btn" onclick="MG.cleanupAbsent()">🧹 تنظيف الغائبين (<span class="num">${S.players.filter(p => p.online === false && p.id !== S.hostId).length}</span>)</button></div>` : ''}
+  ${amAnyHost() ? `<div class="row" style="margin-top:10px;justify-content:center"><button class="tool-btn" onclick="MG.resyncRoom()">🔄 إعادة مزامنة الغرفة</button>
+    <span class="muted small">المضيفون: <span class="num">${hostIds().length}</span> من ٥</span></div>` : ''}
   ${((S.excludedCount != null ? S.excludedCount : (S.excludedQuestionIds || []).length)) ? `<p class="muted small center">🚫 <span class="num">${S.excludedCount != null ? S.excludedCount : S.excludedQuestionIds.length}</span> سؤال من جولات سابقة مستبعد حتى لا يتكرر</p>` : ''}
   ${ui.showHistory ? historyHtml() : ''}
   ${ui.showPlayed ? playedRoundsHtml() : ''}
@@ -3613,13 +3789,13 @@ function lettersPlayHtml(g) {
       ${mine ? '✅ تم الإرسال — تحديث إجاباتي' : (g.cfg && g.cfg.stop ? '🛑 خلصت / ستوب!' : '✅ خلصت!')}</button>
     <div class="sent-status center" data-letters-sent role="status" ${lettersLocal.sentCtx === lettersLocal.ctx ? '' : 'hidden'}>تم الإرسال ✅ إجاباتك سرية حتى التصحيح 🔒</div>
     <div class="row letters-status" data-letters-status>${lettersStatusHtml()}</div>
-    ${isHost && !ui.tv ? '<button type="button" class="btn ghost" onclick="MG.hostCloseLetters()">🔒 إقفال وجمع الآن (مضيف)</button>' : ''}
+    ${amAnyHost() && !ui.tv ? '<button type="button" class="btn ghost" onclick="MG.hostCloseLetters()">🔒 إقفال وجمع الآن (مضيف)</button>' : ''}
     ${submittedNote(g)}`;
 }
 function lettersReviewHtml(g) {
   const judge = g.judge || { entries: [], delta: {}, mult: 1 };
   const mult = judge.mult || 1;
-  const canEdit = isHost && !ui.tv && !isSpectator(); // تعديل سريع للمضيف فقط
+  const canEdit = amAnyHost() && !ui.tv && !isSpectator(); // تعديل سريع للمضيفين فقط
   const pids = [...new Set(judge.entries.map(e => e.pid))];
   const totals = pids.map(pid => ({ p: playerById(pid) || { emoji: '🙂', name: 'لاعب' },
       pts: (judge.delta[pid] || 0) * mult })).sort((a, b) => b.pts - a.pts);
@@ -3649,14 +3825,28 @@ function lettersReviewHtml(g) {
             ${g.cats.map((_, ci) => cell(pid, ci)).join('')}
             <td><b class="num">+${fmtPts((judge.delta[pid] || 0) * mult)}</b></td></tr>`; }).join('')}
         </tbody></table></div>
-    ${canEdit ? '<p class="muted center small">✏️ تعديل سريع للنتيجة (للمضيف فقط): أزرار ✅/❌ داخل الخانات تحدّث النقاط فورًا</p>' : ''}
+    ${canEdit ? '<p class="muted center small">✏️ تعديل سريع للنتيجة (للمضيفين فقط): أزرار ✅/❌ داخل الخانات تحدّث النقاط فورًا</p>' : ''}
     <h2>نقاط الجولة</h2>
     <div class="lb">${totals.map(({ p, pts }, i) => `<div class="lb-row ${i === 0 ? 'first' : ''}">
       <span class="rank num">${i + 1}</span><span style="font-size:1.4rem">${p.emoji}</span>
       <span class="nm">${esc(p.name)}</span><b class="num">+${fmtPts(pts)}</b></div>`).join('')}</div>
     <h2>لوحة الصدارة</h2>${leaderboardHtml()}
-    ${isHost && !ui.tv && !isSpectator() ? `<button class="btn big" style="margin-top:16px" onclick="MG.next()">${g.round >= g.rounds ? '🏆 شاشة التتويج' : 'الجولة التالية ⏭️'}</button>`
+    ${amAnyHost() && !ui.tv && !isSpectator() ? `<button class="btn big" style="margin-top:16px" onclick="MG.next()">${g.round >= g.rounds ? '🏆 شاشة التتويج' : 'الجولة التالية ⏭️'}</button>`
       : '<p class="muted center">بانتظار المضيف للجولة التالية...</p>'}`;
+}
+function guessesHtml(g, cls) {
+  const list = (g.guesses || []).slice(-8);
+  return `<div class="card ${cls || ''}" data-guesses ${list.length ? '' : 'hidden'}><h3>التخمينات</h3>
+    ${list.map(x => `<div>${x.emoji} <b>${esc(x.name)}:</b> ${esc(x.text)}
+      ${amAnyHost() && !ui.tv && !isSpectator() && g.sub === 'play' && x.pid ? `<button type="button" class="tool-btn" onclick="MG.acceptGuess('${x.pid}',this)" data-guess-text="${esc(x.text)}">✅ قبول قريب</button>` : ''}</div>`).join('')}</div>`;
+}
+function modBarHtml(g) {
+  if (!amAnyHost() || ui.tv || isSpectator() || !g) return '';
+  return `<div class="row mod-bar" style="justify-content:center;margin:8px 0">
+    ${g.sub !== 'reveal' ? '<button type="button" class="tool-btn" onclick="MG.skipTurn()">⏭️ تجاوز دور عالق</button>' : ''}
+    ${g.sub === 'reveal' && !g.approvedBy ? '<button type="button" class="tool-btn" onclick="MG.approveRound()">✅ اعتماد النتيجة</button>' : ''}
+    ${g.approvedBy ? '<span class="chip">✅ معتمدة</span>' : ''}
+    <button type="button" class="tool-btn" onclick="MG.resyncRoom()">🔄 إعادة مزامنة</button></div>`;
 }
 function gameHtml() {
   const g = S.game; if (!g) return '';
@@ -3664,8 +3854,8 @@ function gameHtml() {
     <h2>${esc(g.title)}</h2>
     <span class="row"><span class="chip">الجولة <span class="num">${g.round}</span> من <span class="num">${g.rounds}</span>${g.final ? ' <span class="badge amber">الأخيرة ×٢</span>' : ''}</span>
     ${FAST_MECHS.includes(g.mech) && g.sub !== 'reveal' ? buzzerToggleHtml() : ''}</span></div>`;
-  if (g.mech === 'letters' && g.sub === 'reveal') return head + lettersReviewHtml(g);
-  if (g.sub === 'reveal') return head + revealHtml(g);
+  if (g.mech === 'letters' && g.sub === 'reveal') return head + modBarHtml(g) + lettersReviewHtml(g);
+  if (g.sub === 'reveal') return head + modBarHtml(g) + revealHtml(g);
   const timer = g.mech === 'letters' && g.sub === 'draw' ? ''
     : g.mech === 'letters' && g.cfg && g.cfg.stop && g.sub === 'play' ? countupTimerHtml(g.startedAt)
     : timerHtml(g.endsAt, g.dur);
@@ -3677,11 +3867,11 @@ function gameHtml() {
       stage = `<div class="prompt">🛟 انكشف اللي برا السالفة ويحاول يخمّن الكلمة من جواله…</div>`;
     else if (g.mech === 'draw')
       stage = `<div class="prompt">🎨 خمّنوا الرسمة!</div><div class="draw-canvas-wrap tv-draw"><canvas class="draw" id="draw-view-canvas" width="640" height="480" aria-label="الرسمة"></canvas><div class="draw-wait-hint" id="draw-wait-hint">الرسّام يرسم الحين… 🎨</div></div>
-        <div class="card" data-guesses ${(g.guesses || []).length ? '' : 'hidden'}><h3>التخمينات</h3>${(g.guesses || []).slice(-6).map(x => `<div>${x.emoji} <b>${esc(x.name)}:</b> ${esc(x.text)}</div>`).join('')}</div>`;
+        ${guessesHtml(g)}`;
     else if (g.mech === 'forbidden')
       stage = `<div class="prompt">🚫 خمّنوا الكلمة من التلميحات</div>
         <div class="card"><h3>التلميحات</h3><div data-clues>${(g.clues || []).length ? g.clues.map(c => `<div class="chip" style="margin:3px">${esc(c)}</div>`).join('') : '<span class="muted">لسا ما وصل تلميح</span>'}</div></div>
-        <div class="card" data-guesses ${(g.guesses || []).length ? '' : 'hidden'}><h3>التخمينات</h3>${(g.guesses || []).slice(-6).map(x => `<div>${x.emoji} <b>${esc(x.name)}:</b> ${esc(x.text)}</div>`).join('')}</div>`;
+        ${guessesHtml(g)}`;
     else if (g.mech === 'photo' && g.sub === 'vote')
       stage = `<div class="prompt">📸 صوّتوا لأفضل صورة من جوالاتكم ⭐</div>
         <div class="photos">${(g.photos || []).map(ph => { const p = playerById(ph.pid);
@@ -3751,7 +3941,7 @@ function gameHtml() {
          <div style="margin-top:10px"><button type="button" class="btn amber" onclick="MG.refetchCard()">🔁 إعادة جلب بطاقتي</button></div></div>`;
     if (isHost) body += `<p class="center muted">وصلت البطاقات: ${(g.cardAcks || []).length + 1} من ${g.participants ? g.participants.length : S.players.length} 📩</p>`;
     body += `<p class="muted center">وقت النقاش — بعدها التصويت السري</p>
-      ${isHost ? '<button class="btn big amber" onclick="MG.outVoteNow()">🗳️ بدء التصويت الآن</button>' : ''}`;
+      ${amAnyHost() ? '<button class="btn big amber" onclick="MG.outVoteNow()">🗳️ بدء التصويت الآن</button>' : ''}`;
   } else if (g.mech === 'out' && g.sub === 'rescue') {
     const rescue = priv.rescue;
     body = rescue
@@ -3779,7 +3969,7 @@ function gameHtml() {
     const iAmActor = g.actorId === me.id;
     const isDraw = g.mech === 'draw';
     const wordReady = myWordReady(g);
-    const refetchBtn = (isHost && !ui.tv && !isSpectator())
+    const refetchBtn = (amAnyHost() && !ui.tv && !isSpectator())
       ? ' <button type="button" class="tool-btn" onclick="MG.refetchWord()">🔁 إعادة جلب الكلمة</button>' +
         (iAmActor || g.wordAck ? ' <span class="chip">وصلت الكلمة ✅</span>' : ' <span class="chip">بانتظار وصول الكلمة 📩</span>') : '';
     body = `<div class="${isDraw ? 'draw-info' : ''}"><div class="prompt ${isDraw ? 'draw-prompt' : ''}">${esc(g.prompt)}</div>
@@ -3811,16 +4001,15 @@ function gameHtml() {
       }
       body += `<div class="card"><h3>التلميحات</h3><div data-clues>${(g.clues || []).length ? g.clues.map(c => `<div class="chip" style="margin:3px">${esc(c)}</div>`).join('') : '<span class="muted">لسا ما وصل تلميح</span>'}</div></div>`;
     }
-    const guessesHtml = `<div class="card ${isDraw ? 'draw-guesses' : ''}" data-guesses ${(g.guesses || []).length ? '' : 'hidden'}><h3>التخمينات</h3>
-      ${(g.guesses || []).slice(-8).map(x => `<div>${x.emoji} <b>${esc(x.name)}:</b> ${esc(x.text)}</div>`).join('')}</div>`;
+    const guessesBlock = guessesHtml(g, isDraw ? 'draw-guesses' : '');
     const guessRow = !iAmActor ? AnswerInputBar({ id: 'guess-in', placeholder: 'اكتب تخمينك', label: 'تخمين',
           rowCls: isDraw ? 'draw-answer' : '' }) : '';
     // في «خمّن الرسمة» التخمينات شريط مضغوط فوق حقل الإجابة الملتصق أسفل الشاشة
-    body += isDraw ? guessesHtml + guessRow : guessRow + guessesHtml;
+    body += isDraw ? guessesBlock + guessRow : guessRow + guessesBlock;
   }
   if (g.mech === 'draw')
-    return `<div class="draw-layout"><div class="draw-top">${head}${timer}${buzzerWrapHtml()}</div><div class="draw-body">${body}</div></div>`;
-  return head + timer + (FAST_MECHS.includes(g.mech) ? buzzerWrapHtml() : '') +
+    return `<div class="draw-layout"><div class="draw-top">${head}${timer}${modBarHtml(g)}${buzzerWrapHtml()}</div><div class="draw-body">${body}</div></div>`;
+  return head + timer + modBarHtml(g) + (FAST_MECHS.includes(g.mech) ? buzzerWrapHtml() : '') +
     (notParticipant ? '<div class="card center">👀 دخلت أثناء الجولة — تتفرج الحين وتدخل من الجولة التالية</div>' : '') + body;
 }
 function revealHtml(g) {
@@ -3838,7 +4027,7 @@ function revealHtml(g) {
       ${row.pts ? `<span class="badge">+<span class="num">${fmtPts(row.pts * r.mult)}</span></span>` : ''}
     </div>`).join('') || '<p class="muted center">ما وصلت إجابات هذه الجولة</p>'}</div>
     <h2>لوحة الصدارة</h2>${leaderboardHtml()}
-    ${isHost ? `<button class="btn big" style="margin-top:16px" onclick="MG.next()">${g.round >= g.rounds ? '🏆 شاشة التتويج' : 'الجولة التالية ⏭️'}</button>`
+    ${amAnyHost() ? `<button class="btn big" style="margin-top:16px" onclick="MG.next()">${g.round >= g.rounds ? '🏆 شاشة التتويج' : 'الجولة التالية ⏭️'}</button>`
       : '<p class="muted center">بانتظار المضيف للجولة التالية...</p>'}`;
 }
 function podiumHtml(isBoard) {
@@ -4327,20 +4516,40 @@ window.MG = {
   startFromBrief() { const id = ui.briefFor; ui.briefFor = null; renderSheet(); startGame(id); },
   startSelected() { startGame(S.selected); },
   setRounds(n) { if (!isHost) return; S.rounds = n; pushState(); },
+  toggleCoHost(pid) {
+    if (!isHost || !S || pid === S.hostId || !playerById(pid)) return;
+    S.coHosts = coHostIds();
+    if (S.coHosts.includes(pid)) S.coHosts = S.coHosts.filter(id => id !== pid);
+    else {
+      if (S.coHosts.length >= 4) return toast('الحد الأقصى ٥ مضيفين بالإجمال');
+      S.coHosts.push(pid);
+    }
+    pushState(); scheduleHostSync(true);
+    toast(S.coHosts.includes(pid) ? 'صار مضيفًا مساعدًا 🛡️' : 'أُزيل من المساعدين');
+  },
+  modSend(action, extra) {
+    const g = S && S.game;
+    sendAct('mod', { action, actionId: uid() + '-' + Date.now().toString(36),
+      roundId: g ? (g.roundId || g.instanceId || '') : '', ...(extra || {}) });
+  },
+  resyncRoom() { if (amAnyHost()) { this.modSend('resync'); toast('طلبنا إعادة مزامنة الغرفة 🔄'); } },
+  skipTurn() { if (amAnyHost() && confirm('تجاوز الدور/الجولة العالقة الآن؟')) this.modSend('skip'); },
+  approveRound() { if (amAnyHost()) this.modSend('approve'); },
+  acceptGuess(pid, btn) {
+    if (!amAnyHost() || !btn) return;
+    this.modSend('accept-guess', { pid, text: btn.dataset.guessText || '' });
+  },
   kick(pid) {
-    if (!isHost || !S || pid === S.hostId) return;
-    S.banned = [...new Set([...(S.banned || []), pid])];
-    sendPriv(pid, 'kicked', { msg: 'أخرجك المضيف من الغرفة' });
-    removePlayerData(pid);
-    if (!maybeCompleteRound()) pushState();
+    if (!amAnyHost() || !S || pid === S.hostId || pid === me.id) return;
+    if (!confirm('طرد هذا اللاعب من الغرفة؟')) return;
+    this.modSend('kick', { pid });
   },
   cleanupAbsent() {
-    if (!isHost || !S) return;
+    if (!amAnyHost() || !S) return;
     const absent = S.players.filter(p => p.online === false && p.id !== S.hostId);
     if (!absent.length) return toast('ما فيه غائبون لتنظيفهم');
     if (!confirm('إزالة ' + absent.length + ' لاعب غائب من القائمة؟ يقدرون يرجعون بنفس الكود.')) return;
-    absent.forEach(p => removePlayerData(p.id)); // بلا حظر: التنظيف ليس طردًا
-    if (!maybeCompleteRound()) pushState();
+    this.modSend('cleanup');
     toast('نُظّف الغائبون 🧹');
   },
   resetScores() {
@@ -4422,8 +4631,7 @@ window.MG = {
     document.querySelectorAll('.vote-btn').forEach(b => b.disabled = true);
     sendActReliable('rescue', { value: v }, 'rescue:' + answerContext());
   },
-  outVoteNow() { if (!isHost || !S.game || S.game.sub !== 'secret') return;
-    S.game.sub = 'vote'; S.game.submitted = []; S.game.dur = 30; S.game.endsAt = Date.now() + 30000; pushState(); },
+  outVoteNow() { if (amAnyHost()) this.modSend('out-vote'); },
   submitGuess() { this.submitAnswerBar('guess-in'); },
   sendClue() { this.submitAnswerBar('clue-in'); },
   photoUpload(input) {
@@ -4563,6 +4771,7 @@ window.MG = {
     const g = S && S.game;
     if (!isActorRound(g) || isSpectator() || ui.tv) return;
     if (isHost) { if (deliverRoundWord()) toast('أُعيد إرسال الكلمة لصاحب الدور 🔁'); return; }
+    if (amAnyHost()) { this.modSend('resync'); toast('طلبنا إعادة إرسال الكلمة 🔁'); return; }
     if (g.actorId === me.id) { requestRoundWord(true); toast('طلبنا كلمتك من المضيف 🔁'); }
   },
   refetchCard() {
@@ -4573,19 +4782,20 @@ window.MG = {
         Object.entries(kinds).forEach(([k, v]) => sendPriv(pid, k, v)));
       toast('أُعيد إرسال البطاقات السرية 🔁'); return;
     }
+    if (amAnyHost()) { this.modSend('resync'); toast('طلبنا إعادة إرسال البطاقات 🔁'); return; }
     requestCard(true); toast('طلبنا بطاقتك من المضيف 🔁');
   },
-  hostCloseLetters() { if (isHost) sendAct('host-close-letters', {}); },
-  hostEndRound() { if (isHost && confirm('إنهاء هذه الجولة الآن؟')) sendAct('host-end-round', {}); },
+  hostCloseLetters() { if (amAnyHost()) sendAct('host-close-letters', {}); },
+  hostEndRound() { if (amAnyHost() && confirm('إنهاء هذه الجولة الآن؟')) sendAct('host-end-round', {}); },
   toggleLettersEntry(idx, accepted) {
-    if (!isHost || isSpectator() || ui.tv || !S || !S.game || S.game.mech !== 'letters' || S.game.sub !== 'reveal') return;
+    if (!amAnyHost() || isSpectator() || ui.tv || !S || !S.game || S.game.mech !== 'letters' || S.game.sub !== 'reveal') return;
     const g = S.game, e = g.judge && g.judge.entries[idx];
     if (!e || !e.text || e.accepted === !!accepted) return;
     // لا حساب محلي متفائل: فعل المضيف نفسه يعيد حساب قيد الجولة في السجل ويبث المجاميع
     sendActReliable('letters-toggle', { idx, accepted: !!accepted, roundId: g.roundId || '' },
       'letters-toggle:' + lettersContext() + ':' + idx + ':' + !!accepted + ':' + Date.now());
   },
-  next() { if (isHost) hostNext(); },
+  next() { if (amAnyHost()) this.modSend('next'); },
   backToLobby() { goToLobby(); },
   goToLobby() { goToLobby(); },
   resumeRound() { resumeRound(); },
@@ -4684,7 +4894,7 @@ if (location.hostname === 'localhost' || new URLSearchParams(location.search).ha
   render, renderSheet, syncWakeLock, cleanupRoomRuntime, AnswerInputBar, answerLocal, sendActReliable,
   drawState, drawRemote, applyDrawEvent, requestDrawSnapshot, paintDrawView, queueDrawFlush,
   lettersLocal, rebuildScoresFromLedger, ensureScoreLedger, ensureGameLedgers, computeScoreBreakdown, applyScores, recordTournamentGame, requestRoundWord, ensureRoundWord, applyWordPriv, myWordReady, hostWordPayload, deliverRoundWord,
-  get priv() { return priv; }, get privPendingWord() { return privPendingWord; }, get wordReq() { return wordReq; }, lettersKey, lettersValid, normLetters, lettersCfg, recomputeLettersJudge, applyLettersStop, flushLettersSubmit, hostAction,
+  get priv() { return priv; }, get shadowHost() { return shadowHost; }, coHostIds, hostIds, amAnyHost, promoteSelf, modAction, scheduleHostSync, get privPendingWord() { return privPendingWord; }, get wordReq() { return wordReq; }, lettersKey, lettersValid, normLetters, lettersCfg, recomputeLettersJudge, applyLettersStop, flushLettersSubmit, hostAction,
   get renderError() { return renderError; },
   get wakeLockHeld() { return !!wakeLock; },
   get wakeLockPending() { return wakeLockPending; },
