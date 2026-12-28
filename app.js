@@ -30,6 +30,12 @@ let connShown = false, connGraceTimer = null, channelKey = ''; // مؤشر ال�
 let S = null;               // الحالة العامة المبثوثة
 let H = null;               // أسرار المضيف فقط (لا تُبث)
 let priv = {};              // رسائل خاصة وصلتني (كلمة سرية إلخ)
+// كلمة صاحب الدور: قد تصل حزمتها قبل حالة الجولة نفسها (سباق بث) فتُخزّن مؤقتًا
+// برقم جولتها وتُطبّق عند وصول الحالة المطابقة، بدل أن تُمسح كبقايا جولة سابقة.
+let privPendingWord = null;
+const seenRoundIds = new Set(); // جولات عرفناها: حزمها المتأخرة تُتجاهل لا تُخزّن
+let wordReq = { roundId: '', attempts: 0, timer: null };
+let hostOfflineTimer = null;
 let ui = { screen: 'home', mode: 'create', code: new URLSearchParams(location.search).get('room') || '',
   filter: 'all', tv: displayRequested, muted: localStorage.getItem('mg-muted') === '1', draft: '', draftKey: '',
   briefFor: null, hideBrief: false, catFilter: 'all', catSearch: '', boardCfg: null, joinError: '', waiting: false,
@@ -421,6 +427,7 @@ function abortCloud() { abortCtl(cloudAbort); cloudAbort = null; }
 function cleanupRoomRuntime() {
   clearTimeout(reconnectTimer); reconnectTimer = null;
   clearTimeout(connGraceTimer); connGraceTimer = null;
+  clearWordRetry(); clearTimeout(hostOfflineTimer); hostOfflineTimer = null;
   clearTimerRef('joinWait'); clearTimerRef('cloudKick');
   abortCloud(); resetScreenAbort();
   if (confettiRaf) { cancelAnimationFrame(confettiRaf); confettiRaf = null; }
@@ -530,6 +537,71 @@ function freshState(code) {
     buzzer: { enabled: false, open: false, winnerId: null, winnerName: '', winnerEmoji: '', roundId: 0, openedAt: null, winnerAt: null },
     stats: { games: {}, cats: {}, players: {}, teams: {} } };
 }
+// ---------- تسليم الكلمة السرية لصاحب الدور (رسّام/شارح) ----------
+const roundIdOf = g => (g && (g.roundId || g.instanceId)) || '';
+const isActorRound = g => !!g && (g.mech === 'draw' || g.mech === 'forbidden') && g.sub === 'play';
+function validWordData(g, data) {
+  if (!isActorRound(g) || !data || !data.word) return false;
+  if (data.roundId && data.roundId !== roundIdOf(g)) return false; // حزمة جولة أخرى
+  const owner = data.drawerId || data.clueGiverId || g.actorId;
+  return owner === g.actorId;
+}
+const myWordReady = g => !!g && g.actorId === me.id && !isSpectator() && !ui.tv && validWordData(g, priv.word);
+function clearWordRetry() { clearTimeout(wordReq.timer); wordReq.timer = null; }
+// طلب صريح REQUEST_ROUND_WORD: فوري عند بدء الجولة/إعادة الاشتراك، ثم إعادة
+// تلقائية كل 1.5 ثانية حتى 3 محاولات إن لم تصل كلمة هذه الجولة.
+function requestRoundWord(manual) {
+  const g = S && S.game;
+  if (!isActorRound(g) || g.actorId !== me.id || isSpectator() || ui.tv) return;
+  if (myWordReady(g)) { clearWordRetry(); return; }
+  const rid = roundIdOf(g);
+  if (manual || wordReq.roundId !== rid) { wordReq = { roundId: rid, attempts: 0, timer: null }; }
+  if (wordReq.attempts >= 4 && !manual) return; // طلب أول + 3 إعادات
+  wordReq.attempts++;
+  sendAct('request-round-word', { roundId: rid,
+    ...(g.mech === 'draw' ? { drawerId: me.id } : { clueGiverId: me.id }) });
+  clearWordRetry();
+  if (wordReq.attempts < 4) wordReq.timer = setTimeout(() => {
+    wordReq.timer = null;
+    const gg = S && S.game;
+    if (gg && roundIdOf(gg) === rid && !myWordReady(gg)) requestRoundWord();
+  }, 1500);
+}
+// عند كل حالة/اشتراك: إن كنت صاحب الدور وكلمتي ناقصة اطلبها (مرة لكل جولة تلقائيًا)
+function ensureRoundWord() {
+  const g = S && S.game;
+  if (!isActorRound(g) || g.actorId !== me.id || isSpectator() || ui.tv) return;
+  if (myWordReady(g)) { clearWordRetry(); return; }
+  if (wordReq.roundId !== roundIdOf(g)) requestRoundWord();
+}
+// حزمة كلمة وصلتني: تُقبل إن طابقت الجولة الحالية، وتُخزّن إن سبقت حالتها،
+// وتُتجاهل إن كانت لجولة عرفناها وانتهت أو لصاحب دور غيري.
+function applyWordPriv(data) {
+  if (!data || !data.word || isSpectator()) return false;
+  const g = S && S.game;
+  if (g && validWordData(g, data) && g.actorId === me.id) {
+    priv.word = data; privPendingWord = null; clearWordRetry(); return true;
+  }
+  if (data.roundId && !seenRoundIds.has(data.roundId) &&
+      (data.drawerId || data.clueGiverId) === me.id) {
+    privPendingWord = data; return false; // سبقت حالة جولتها: تُطبّق عند وصولها
+  }
+  return false;
+}
+// المضيف: حزمة الكلمة الحالية مربوطة برقم الجولة وصاحب الدور
+function hostWordPayload() {
+  const g = S && S.game;
+  if (!isActorRound(g) || !H || !H.secret || !H.secret.word) return null;
+  return { word: H.secret.word, ...(g.mech === 'forbidden' ? { forb: H.secret.forb || [] } : {}),
+    roundId: roundIdOf(g), mech: g.mech,
+    ...(g.mech === 'draw' ? { drawerId: g.actorId } : { clueGiverId: g.actorId }) };
+}
+function deliverRoundWord() { // SYNC_ROUND_STATE لصاحب الدور وحده
+  const payload = hostWordPayload(); if (!payload) return false;
+  setPriv(S.game.actorId, 'word', payload);
+  if (S.game.actorId === me.id) render();
+  return true;
+}
 function connect(code, asHost) {
   // اشتراك واحد يعتمد على كود الغرفة والدور فقط: لا يُعاد إنشاؤه عند الفلاتر/السكرول/النقاط/إعادة الرسم
   const key = code + '|' + (asHost ? 'host' : (isSpectator() ? 'display' : 'player'));
@@ -564,8 +636,18 @@ function connect(code, asHost) {
       awaitingFull = false;
       S = payload;
     }
-    if (S.game && S.game.instanceId && ui._lastInst && ui._lastInst !== S.game.instanceId) priv = {}; // بطاقة جولة سابقة لا تبقى
-    if (S.game && S.game.instanceId) ui._lastInst = S.game.instanceId;
+    if (S.game && S.game.instanceId && ui._lastInst !== S.game.instanceId) {
+      if (ui._lastInst) seenRoundIds.add(ui._lastInst);
+      priv = {}; clearWordRetry(); wordReq = { roundId: '', attempts: 0, timer: null };
+      // ضربات الجولة السابقة تُمسح فور تغيّر الجولة عند الرسّام والمخمّنين
+      resetDrawLocal((S.game && S.game.drawKey) || '');
+      if (S.game && S.game.drawKey) ensureDrawRemoteKey(S.game.drawKey);
+      else { drawRemote.key = ''; drawRemote.seq = 0; drawRemote.strokes = new Map(); drawRemote.img = ''; drawRemote.dirty = true; }
+      // كلمة سبقت حالة جولتها تُطبّق الآن إن طابقتها، وغيرها يُرمى
+      if (privPendingWord && validWordData(S.game, privPendingWord) && S.game.actorId === me.id) priv.word = privPendingWord;
+      privPendingWord = null;
+    }
+    if (S.game && S.game.instanceId) { ui._lastInst = S.game.instanceId; seenRoundIds.add(S.game.instanceId); }
     if (!isSpectator() && S.players && !S.players.some(p => p.id === me.id) && me.name.trim()) {
       // دخلت قبل إنشاء الغرفة/أثناء غياب المضيف: أعد الانضمام حتى تُسجَّل لاعبًا
       const nowJ = Date.now();
@@ -583,6 +665,7 @@ function connect(code, asHost) {
     // تحديث خفيف (عدّاد/تخمين/حضور): DOM موضعي، الكتابة والكيبورد لا يُلمسان
     if (!(light && updateLightDom())) render();
     else lastRenderSig = renderSig();
+    ensureRoundWord(); // صاحب الدور بلا كلمة؟ طلب صريح فوري + إعادات مجدولة
     const dg = currentDrawGame();
     if (dg && dg.drawKey && (drawRemote.key !== dg.drawKey || (dg.drawSeq || 0) > drawRemote.seq))
       requestDrawSnapshot();
@@ -592,7 +675,9 @@ function connect(code, asHost) {
   channel.on('broadcast', { event: 'STOP_ROUND' }, ({ payload }) => { if (gen === connGen) applyLettersStop(payload); });
   channel.on('broadcast', { event: 'priv' }, ({ payload }) => {
     if (gen !== connGen) return;
-    if (!isSpectator() && payload.to === me.id) { priv[payload.kind] = payload.data;
+    if (!isSpectator() && payload.to === me.id) {
+      if (payload.kind === 'word') { if (applyWordPriv(payload.data)) render(); return; }
+      priv[payload.kind] = payload.data;
       if (payload.kind === 'card-msg' && payload.data && payload.data.msg) toast(payload.data.msg);
       if (payload.kind === 'kicked') { toast('أخرجك المضيف من الغرفة 🚪'); setTimeout(() => { try { localStorage.removeItem('mg-room'); } catch (e) {} location.href = location.pathname; }, 1200); }
       render(); }
@@ -602,7 +687,13 @@ function connect(code, asHost) {
     if (!isHost) { // كشف غياب المضيف عند الضيف/التلفزيون
       const pres = channel.presenceState();
       const hostHere = Object.values(pres).some(metas => (metas || []).some(m => m && m.role === 'host'));
-      if (ui.hostOnline !== hostHere) { ui.hostOnline = hostHere; render(); }
+      // مهلة سماح: غياب لحظي في Presence لا يقلب الشارة ولا يربط استلام الكلمة به
+      if (hostHere) {
+        clearTimeout(hostOfflineTimer); hostOfflineTimer = null;
+        if (ui.hostOnline !== true) { ui.hostOnline = true; render(); }
+      } else if (ui.hostOnline !== false && !hostOfflineTimer) {
+        hostOfflineTimer = setTimeout(() => { hostOfflineTimer = null; ui.hostOnline = false; render(); }, 2500);
+      }
       return;
     }
     if (!S) return;
@@ -628,6 +719,7 @@ function connect(code, asHost) {
       else if (isSpectator()) sendAct('sync', { role: 'display', isSpectator: true });
       else sendAct('join', { name: me.name, emoji: me.emoji, role: 'player' }); // join وحده يرد بحالة كاملة
       if (!isHost) requestDrawSnapshot(true); // إعادة اتصال: لقطة رسمة فورية
+      ensureRoundWord(); // إعادة اشتراك/تحديث صفحة صاحب الدور: طلب كلمته صراحة
       const dg2 = currentDrawGame();
       if (dg2 && dg2.actorId === me.id && drawState.strokes.length && drawState.key === dg2.drawKey)
         sendAct('draw-resync', { key: dg2.drawKey, strokes: drawState.strokes.map(compactStroke) });
@@ -961,13 +1053,21 @@ function hostAction({ type, from, data }) {
     else { p.name = safeName; p.emoji = safeEmoji; p.online = true; }
     if (S.tournament && S.tournament.active) { initTournamentPlayer(from);
       if (H && H.tournStart && H.tournStart[from] == null) H.tournStart[from] = p.score; }
-    pushState(true); // المنضم يحتاج الحالة كاملة
+    pushState(true); // المنضم يحتاج الحالة كاملة قبل أي سرّ
     // إعادة إرسال الأسرار الخاصة لهذا اللاعب إن كانت الجولة جارية
     if (H.secret && H.secret.priv && H.secret.priv[from]) Object.entries(H.secret.priv[from]).forEach(([k, v]) => sendPriv(from, k, v));
+    if (S.game && S.game.actorId === from) deliverRoundWord(); // تحديث صفحة صاحب الدور يعيد كلمته
     hostDrawSnapshot(from); // لاعب متأخر يستلم الرسمة كاملة فور دخوله
     return;
   }
-  if (type === 'sync' || type === 'draw-sync') { scheduleFullPush(); hostDrawSnapshot(from); return; }
+  if (type === 'sync' || type === 'draw-sync') { scheduleFullPush(); hostDrawSnapshot(from);
+    if (S.game && S.game.actorId === from) deliverRoundWord(); return; }
+  if (type === 'request-round-word') { // REQUEST_ROUND_WORD من صاحب الدور وحده ولجولته الحالية
+    const g = S.game;
+    if (isActorRound(g) && from === g.actorId && (!data || !data.roundId || data.roundId === roundIdOf(g)))
+      deliverRoundWord();
+    return;
+  }
   // أي فعل لعب من جهاز ليس لاعبًا مسجلًا (شاشة عرض أو غريب) يُتجاهل بالكامل
   if (!playerById(from)) return;
   // إعادة محاولة الإرسال المتفائل تحمل نفس _mid: المكرر يُتجاهل حتى لا تتضاعف إجابة/تخمين
@@ -1751,11 +1851,12 @@ function resumeRound() {
   }
   S.activeRoundSnapshot = null;
   try { localStorage.removeItem(snapshotKey()); } catch (e) {}
+  pushState(); // الحالة أولًا حتى لا تُمسح الأسرار كجولة سابقة عند وصولها
   // إعادة إرسال البطاقات/الكلمات السرية لأصحابها
   if (H && H.secret && H.secret.priv)
     Object.entries(H.secret.priv).forEach(([pid, kinds]) =>
       Object.entries(kinds).forEach(([k, v]) => sendPriv(pid, k, v)));
-  pushState();
+  deliverRoundWord(); // كلمة الرسّام/الشارح بحزمة مربوطة برقم الجولة
   hostDrawSnapshot('*'); // استئناف: الرسمة تعود لكل الأجهزة بلقطة كاملة
   toast('استؤنفت الجولة من حيث وقفت ▶️');
 }
@@ -2037,14 +2138,16 @@ function setupRound() {
   } else if (mech === 'draw' || mech === 'forbidden') {
     const actor = players[(round - 1) % players.length];
     base.actorId = actor.id; base.guesses = []; base.img = null; base.clues = [];
-    if (mech === 'draw') { const w = pickPrompt(S.game.id, bank); H.secret.word = w; base.prompt = 'خمّنوا الرسمة!'; setPriv(actor.id, 'word', { word: w });
+    base.roundId = base.instanceId; // الكلمة مربوطة برقم هذه الجولة وصاحب دورها
+    if (mech === 'draw') { const w = pickPrompt(S.game.id, bank); H.secret.word = w; base.prompt = 'خمّنوا الرسمة!';
       base.drawKey = uid(); base.drawSeq = 0;
       H.drawSync = { key: base.drawKey, strokes: [], seq: 0, seen: {}, img: '' }; }
-    else { const [w, forb] = pickPrompt(S.game.id, bank); H.secret = { word: w, forb }; base.prompt = 'خمّنوا الكلمة من تلميحات الشارح'; setPriv(actor.id, 'word', { word: w, forb }); }
+    else { const [w, forb] = pickPrompt(S.game.id, bank); H.secret = { word: w, forb }; base.prompt = 'خمّنوا الكلمة من تلميحات الشارح'; }
   }
   base.endsAt = mech === 'letters' ? Date.now() + 1400 : Date.now() + base.dur * 1000; // قرعة حرف سريعة أولًا
   S.game = base;
-  pushState();
+  pushState(); // الحالة أولًا ثم الكلمة: لا تسبقها فتُمسح كبقايا جولة سابقة
+  if (mech === 'draw' || mech === 'forbidden') deliverRoundWord();
 }
 function eligibleIds() {
   const g = S.game;
@@ -3348,10 +3451,18 @@ function gameHtml() {
     const actor = playerById(g.actorId);
     const iAmActor = g.actorId === me.id;
     const isDraw = g.mech === 'draw';
+    const wordReady = myWordReady(g);
+    const refetchBtn = (isHost && !ui.tv && !isSpectator())
+      ? ' <button type="button" class="tool-btn" onclick="MG.refetchWord()">🔁 إعادة جلب الكلمة</button>' : '';
     body = `<div class="${isDraw ? 'draw-info' : ''}"><div class="prompt ${isDraw ? 'draw-prompt' : ''}">${esc(g.prompt)}</div>
-      <p class="center muted ${isDraw ? 'draw-actor' : ''}">${isDraw ? 'الرسّام' : 'الشارح'}: ${actor ? actor.emoji + ' ' + esc(actor.name) : ''}</p></div>`;
+      <p class="center muted ${isDraw ? 'draw-actor' : ''}">${isDraw ? 'الرسّام' : 'الشارح'}: ${actor ? actor.emoji + ' ' + esc(actor.name) : ''}${refetchBtn}</p></div>`;
+    const wordWait = `<div class="card center" data-word-wait><div style="font-size:2.4rem">${isDraw ? '🎨' : '💬'}</div>
+      <h3>بانتظار وصول كلمتك السرية...</h3>
+      <p class="muted">${isDraw ? 'الكانفاس مقفل حتى توصلك الكلمة' : 'ما تقدر تعطي تلميحات حتى توصلك الكلمة والممنوعات'} — نطلبها تلقائيًا</p>
+      <button type="button" class="btn amber" onclick="MG.refetchWord()">🔁 إعادة جلب الكلمة</button></div>`;
     if (isDraw) {
-      body += iAmActor
+      body += iAmActor && !wordReady ? wordWait
+        : iAmActor
         ? `<div class="secret draw-secret"><span class="muted">كلمتك:</span> <b>${esc((priv.word || {}).word || '...')}</b></div>
            <div class="draw-tools">
              ${['#111827','#E11D48','#2563EB','#059669'].map(c => `<button class="color-dot ${drawState.color === c ? 'sel' : ''}" data-draw-color="${c}" style="background:${c}" onclick="MG.drawColor('${c}')" aria-label="لون القلم"></button>`).join('')}
@@ -3362,7 +3473,8 @@ function gameHtml() {
            <div class="draw-canvas-wrap"><canvas class="draw" id="draw-canvas" width="640" height="480"></canvas></div>`
         : `<div class="draw-canvas-wrap"><canvas class="draw" id="draw-view-canvas" width="640" height="480" aria-label="الرسمة"></canvas><div class="draw-wait-hint" id="draw-wait-hint">الرسّام يرسم الحين... 🎨</div></div>`;
     } else {
-      if (iAmActor) {
+      if (iAmActor && !wordReady) body += wordWait;
+      else if (iAmActor) {
         const w = priv.word || {};
         body += `<div class="secret" style="padding:14px"><span class="muted">كلمتك:</span> <b style="font-size:1.6rem">${esc(w.word || '...')}</b>
           <div class="muted">الممنوعات: ${(w.forb || []).map(esc).join('، ')}</div></div>
@@ -3683,7 +3795,7 @@ function initDrawCanvas() {
   paintStrokes(drawCtx, drawState.strokes, cv.width, cv.height);
   const pos = e => { const r = cv.getBoundingClientRect();
     return { x: (e.clientX - r.left) / r.width * cv.width, y: (e.clientY - r.top) / r.height * cv.height }; };
-  cv.onpointerdown = e => { if (drawState.drawing) return; drawState.pointerId = e.pointerId; try { cv.setPointerCapture(e.pointerId); } catch (err) {}
+  cv.onpointerdown = e => { if (drawState.drawing || !myWordReady(currentDrawGame())) return; // لا رسم قبل وصول الكلمة drawState.pointerId = e.pointerId; try { cv.setPointerCapture(e.pointerId); } catch (err) {}
     drawState.cur = { id: uid() + '-' + (drawState.nextStroke++), color: drawState.color, size: drawState.size, pts: [pos(e)], sent: 0 };
     drawState.drawing = true; queueDrawFlush(); };
   cv.onpointermove = e => { const cur = drawState.cur; if (!cur || e.pointerId !== drawState.pointerId) return;
@@ -4098,6 +4210,12 @@ window.MG = {
       toast('تعذر إرسال ستوب — تحقق من الاتصال واضغط مجددًا');
     });
   },
+  refetchWord() {
+    const g = S && S.game;
+    if (!isActorRound(g) || isSpectator() || ui.tv) return;
+    if (isHost) { if (deliverRoundWord()) toast('أُعيد إرسال الكلمة لصاحب الدور 🔁'); return; }
+    if (g.actorId === me.id) { requestRoundWord(true); toast('طلبنا كلمتك من المضيف 🔁'); }
+  },
   hostCloseLetters() { if (isHost) sendAct('host-close-letters', {}); },
   hostEndRound() { if (isHost && confirm('إنهاء هذه الجولة الآن؟')) sendAct('host-end-round', {}); },
   toggleLettersEntry(idx, accepted) {
@@ -4215,7 +4333,8 @@ if (location.hostname === 'localhost' || new URLSearchParams(location.search).ha
   get channelState() { return channel ? channel.state : null; }, cloudStatusText,
   render, renderSheet, syncWakeLock, cleanupRoomRuntime, AnswerInputBar, answerLocal, sendActReliable,
   drawState, drawRemote, applyDrawEvent, requestDrawSnapshot, paintDrawView, queueDrawFlush,
-  lettersLocal, lettersKey, lettersValid, normLetters, lettersCfg, recomputeLettersJudge, applyLettersStop, flushLettersSubmit, hostAction,
+  lettersLocal, requestRoundWord, ensureRoundWord, applyWordPriv, myWordReady, hostWordPayload, deliverRoundWord,
+  get priv() { return priv; }, get privPendingWord() { return privPendingWord; }, get wordReq() { return wordReq; }, lettersKey, lettersValid, normLetters, lettersCfg, recomputeLettersJudge, applyLettersStop, flushLettersSubmit, hostAction,
   get renderError() { return renderError; },
   get wakeLockHeld() { return !!wakeLock; },
   get wakeLockPending() { return wakeLockPending; },
