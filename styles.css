@@ -451,3 +451,41 @@ body.play-screen .timer{transition:none;animation:none}
 /* أداء: عناصر القوائم الطويلة خارج الشاشة لا تُرسم حتى تقترب */
 .game-card,.cat-card{content-visibility:auto;contain-intrinsic-size:auto 120px}
 .player,.lb-row,.result-row{content-visibility:auto;contain-intrinsic-size:auto 56px}
+
+/* ===== «اسم حيوان جماد» ===== */
+.letters-settings h3{margin-top:0}
+.letters-cat-chips{gap:8px;flex-wrap:wrap}
+.letters-settings .field{flex:1;min-width:160px}
+.letter-big{font-size:6rem;font-weight:800;line-height:1.15;color:var(--amber);unicode-bidi:isolate}
+.letter-big.sm{font-size:3.4rem}
+.letters-head{margin:6px 0 14px}
+.letters-form{display:flex;flex-direction:column;gap:12px;max-width:640px;margin:0 auto}
+.letter-field{display:flex;align-items:center;gap:12px}
+.letter-cat{flex:0 0 104px;font-weight:800;text-align:right}
+.letters-input{flex:1;min-width:0;font-size:max(16px,1.15rem);padding:15px 16px;scroll-margin-bottom:calc(var(--kb) + 110px)}
+.letters-stop{max-width:640px;margin:14px auto 0;display:flex;touch-action:manipulation}
+.letters-status{justify-content:center;flex-wrap:wrap;gap:8px;margin-top:14px}
+.letters-status-chip{font-weight:700}
+.judge-card h3{margin-top:0}
+.judge-table{display:flex;flex-direction:column}
+.judge-row{display:flex;align-items:center;gap:12px;padding:10px 0;border-bottom:1px solid var(--line);flex-wrap:wrap}
+.judge-row:last-child{border-bottom:0}
+.judge-row.rejected .judge-answer{opacity:.55;text-decoration:line-through}
+.judge-player{flex:0 0 150px;font-weight:800}
+.judge-answer{flex:1;min-width:130px;font-size:1.15rem;font-weight:700}
+.judge-answer .small{display:block;text-decoration:none}
+.judge-pts{font-variant-numeric:tabular-nums}
+.judge-btns{display:flex;gap:8px}
+.judge-btns .tool-btn{min-height:44px;padding:10px 14px;touch-action:manipulation}
+.tv .letter-big,.display-stage .letter-big{font-size:clamp(7rem,16vw,13rem)}
+.tv .letters-status-chip,.display-stage .letters-status-chip{font-size:1.5rem;padding:12px 20px}
+.tv .judge-row,.display-stage .judge-row{font-size:1.5rem;padding:16px 0}
+.tv .judge-answer,.display-stage .judge-answer{font-size:1.7rem}
+.tv .judge-player,.display-stage .judge-player{flex-basis:240px}
+@media (max-width:560px){
+  .letter-big{font-size:4.6rem}
+  .letter-cat{flex-basis:86px;font-size:.95rem}
+  .judge-player{flex-basis:110px}
+  .judge-btns{width:100%}
+  .judge-btns .tool-btn{flex:1}
+}

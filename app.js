@@ -35,6 +35,7 @@ let ui = { screen: 'home', mode: 'create', code: new URLSearchParams(location.se
   briefFor: null, hideBrief: false, catFilter: 'all', catSearch: '', boardCfg: null, joinError: '', waiting: false,
   familyMode: localStorage.getItem('mg-family') === '1', showHistory: false, showPlayed: false, customOpen: false, lastFxId: 0,
   moreOpen: false, season: 'all', tourneyGames: 3, cardTarget: '',
+  lettersCatDraft: '',
   authOpen: false, authTab: 'login', authEmail: '', authPassword: '', authName: '', authShowPass: false, authMsg: '', authBusy: false };
 // كاش تحليل localStorage: قراءة النص رخيصة، والتحليل المتكرر (سجل/حزم/نسخة مضيف)
 // عند كل إعادة رسم كان يثقل الخيط الرئيسي. يُبطَل تلقائيًا بتغيّر النص الخام.
@@ -211,6 +212,41 @@ const ANSWER_FIELDS = new Set(['ans-in', 'board-ans', 'guess-in', 'clue-in']);
 // فقط، لا يرتبط بحالة الصفحة أو المؤقت أو Realtime أثناء الكتابة، وعقدته
 // المركّزة ثابتة فلا إعادة رسم عند timer ticks أو تحديثات الحضور/المتصلين.
 const answerLocal = { ctx: '', values: {}, sent: {}, inFlight: new Map(), lastKey: {} };
+// «اسم حيوان جماد»: حقول معزولة بحالة محلية لكل فئة — المؤقت/Realtime لا يعيدان
+// رسمها ولا يسرقان تركيزها، والإجابات عند المضيف فقط حتى مرحلة التصحيح.
+const LETTER_POOL = 'ابتثجحخدذرزسشصضطظعغفقكلمنهوي'.split('');
+const LETTER_HARD = ['ظ','ذ','ث'];
+const LETTER_CATS_DEFAULT = ['إنسان / اسم','حيوان','نبات','جماد','بلاد'];
+const lettersLocal = { ctx: '', values: {}, autoSentCtx: '', sentCtx: '' };
+function lettersCfg() {
+  if (!S) return { dur: 60, stop: false, cats: [...LETTER_CATS_DEFAULT], excludeHard: true };
+  if (!S.lettersCfg) S.lettersCfg = { dur: 60, stop: false, cats: [...LETTER_CATS_DEFAULT], excludeHard: true };
+  if (!Array.isArray(S.lettersCfg.cats) || !S.lettersCfg.cats.length) S.lettersCfg.cats = [...LETTER_CATS_DEFAULT];
+  if (!Array.isArray(S.lettersUsed)) S.lettersUsed = [];
+  return S.lettersCfg;
+}
+function normLetters(s) {
+  return norm(s).replace(/ؤ/g, 'و').replace(/ئ/g, 'ي').replace(/ـ/g, '');
+}
+// مفتاح مقارنة: تطبيع عربي + تجاهل «ال» التعريف (للحرف الأول والتكرار معًا)
+function lettersKey(s) {
+  let n = normLetters(s).replace(/\s+/g, '');
+  if (n.startsWith('ال') && n.length > 3 && n !== 'الله') n = n.slice(2);
+  return n;
+}
+function lettersValid(text, letter) {
+  const k = lettersKey(text);
+  return !!k && k[0] === normLetters(letter)[0];
+}
+function lettersContext() {
+  const g = S && S.game;
+  return g && g.mech === 'letters' ? 'letters:' + g.round + ':' + g.letter + ':' + (g.cats || []).join('|') : '';
+}
+function syncLettersContext() {
+  const c = lettersContext();
+  if (c && lettersLocal.ctx !== c) { lettersLocal.ctx = c; lettersLocal.values = {}; lettersLocal.sentCtx = ''; }
+  return c;
+}
 function answerContext() {
   if (!S) return 'home';
   if (S.phase === 'board' && S.board && S.board.open)
@@ -247,7 +283,7 @@ document.addEventListener('input', e => {
   if (e.target && /INPUT|TEXTAREA/.test(e.target.tagName)) lastInputAt = Date.now();
 }, true);
 document.addEventListener('focusout', e => {
-  if (e.target && ANSWER_FIELDS.has(e.target.id) && deferredRenderTimer) {
+  if (e.target && (ANSWER_FIELDS.has(e.target.id) || String(e.target.id || '').startsWith('letter-in-')) && deferredRenderTimer) {
     clearTimeout(deferredRenderTimer); deferredRenderTimer = null;
     setTimeout(() => render(), 60); // طبّق التحديث المؤجل بعد مغادرة الحقل
   }
@@ -299,7 +335,7 @@ window.addEventListener('orientationchange', () => setTimeout(syncKeyboardInset,
 syncKeyboardInset();
 function focusedAnswerField() {
   const ae = document.activeElement;
-  return (ae && ANSWER_FIELDS.has(ae.id)) ? ae : null;
+  return (ae && (ANSWER_FIELDS.has(ae.id) || String(ae.id || '').startsWith('letter-in-'))) ? ae : null;
 }
 function typingAnswerNow() { return !!focusedAnswerField() && Date.now() - lastInputAt < 700; }
 // بصمة بنيوية: تغيّرها يعني شاشة/طورًا جديدًا يجب رسمه فورًا حتى أثناء الكتابة
@@ -431,6 +467,7 @@ function freshState(code) {
   return { v: 0, code, hostId: me.id, phase: 'lobby',
     players: [{ id: me.id, name: me.name, emoji: me.emoji, score: 0, host: true, online: true }],
     selected: 'majority', rounds: 3, generated: [], game: null, board: null, prevRanks: {}, activeRoundSnapshot: null,
+    lettersCfg: { dur: 60, stop: false, cats: [...LETTER_CATS_DEFAULT], excludeHard: true }, lettersUsed: [],
     excludedQuestionIds: excludedQuestionIds(),
     sessionId: uid(), lastFx: null, tournament: null, sentAt: Date.now(), displayCount: 0,
     buzzer: { enabled: false, open: false, winnerId: null, winnerName: '', winnerEmoji: '', roundId: 0, openedAt: null, winnerAt: null },
@@ -586,7 +623,11 @@ function diffView(prev, cur) {
 function isLightDiff(d, prev, cur) {
   if (d.del.length) return false;
   for (const k of Object.keys(d.set)) {
-    if (k === 'displayCount' || k === 'selected' || k === 'rounds') continue;
+    if (k === 'displayCount' || k === 'rounds') continue;
+    if (k === 'selected') {
+      if (prev.selected === 'letters' || cur.selected === 'letters') return false; // بطاقة إعداداتها تظهر/تختفي
+      continue;
+    }
     if (k === 'players') {
       const a = prev.players || [], b = cur.players || [];
       if (a.length !== b.length) return false;
@@ -612,8 +653,10 @@ function updateLightDom() {
   const q = s => document.querySelector(s), qa = s => document.querySelectorAll(s);
   if (S.game) {
     const note = q('[data-submitted-note]');
-    if (note) note.textContent = 'أجاب ' + S.game.submitted.length + ' من ' + eligibleIds().length +
-      ' — الإجابات مخفية حتى الكشف 🔒';
+    if (note) note.textContent = (S.game.mech === 'letters' ? 'خلّص ' : 'أجاب ') + S.game.submitted.length +
+      ' من ' + eligibleIds().length + ' — الإجابات مخفية حتى الكشف 🔒';
+    const lst = q('[data-letters-status]');
+    if (lst && S.game.mech === 'letters') lst.innerHTML = lettersStatusHtml();
     const gz = q('[data-guesses]');
     if (gz) {
       const list = (S.game.guesses || []).slice(-8);
@@ -1805,9 +1848,11 @@ function startGame(gameId) {
   }
   const need = g.min || 1;
   if (activePlayers().length < need) return toast(`هذه اللعبة تحتاج ${need} لاعبين على الأقل`);
+  if (gameId === 'letters' && lettersCfg().cats.length < 2)
+    return toast('اختر فئتين على الأقل في إعدادات «اسم حيوان جماد»');
   clearSnapshot();
   finalizePlayedRound();
-  beginPlayedRound(g.title, [g.cat], [gameId]);
+  beginPlayedRound(g.title, gameId === 'letters' ? [...lettersCfg().cats] : [g.cat], [gameId]);
   syncExcluded();
   statGame(gameId, g.title);
   if (S.tournament && S.tournament.active) {
@@ -1846,6 +1891,26 @@ function setupRound() {
     players.forEach(p => setPriv(p.id, 'card', p.id === outP.id ? { out: true, cat } : { out: false, word, cat }));
   } else if (mech === 'photo') {
     base.prompt = pickPrompt(S.game.id, bank); base.dur = 40;
+  } else if (mech === 'letters') {
+    const cfg = lettersCfg();
+    let pool = LETTER_POOL.filter(l => !S.lettersUsed.includes(l) && !(cfg.excludeHard && LETTER_HARD.includes(l)));
+    if (!pool.length) { S.lettersUsed = []; pool = LETTER_POOL.filter(l => !(cfg.excludeHard && LETTER_HARD.includes(l))); }
+    const letter = pool[Math.floor(Math.random() * pool.length)];
+    S.lettersUsed.push(letter);
+    base.sub = 'draw'; base.letter = letter; base.cats = [...cfg.cats];
+    base.cfg = { dur: cfg.dur, stop: !!cfg.stop, excludeHard: !!cfg.excludeHard };
+    base.prompt = 'حرف ' + letter; base.dur = cfg.stop ? 0 : cfg.dur;
+    base.startedAt = null; base.stopBy = null; base.collectReason = null; base.judge = null;
+    registerQuestion(hashId('letters|' + letter));
+    if (H.currentRound && !H.currentRound.categories.includes('حرف ' + letter)) {
+      H.currentRound.categories.push('حرف ' + letter); upsertPlayedRound();
+    }
+    try { // سجل الحروف المستخدمة محليًا (والجولة نفسها تُزامن سحابيًا بسجل الجولات)
+      const used = cachedParse('mg-letters-used', []);
+      const list = Array.isArray(used) ? used : [];
+      list.unshift({ letter, at: Date.now(), code: S.code });
+      localStorage.setItem('mg-letters-used', JSON.stringify(list.slice(0, 100)));
+    } catch (e) {}
   } else if (mech === 'draw' || mech === 'forbidden') {
     const actor = players[(round - 1) % players.length];
     base.actorId = actor.id; base.guesses = []; base.img = null; base.clues = [];
@@ -1854,7 +1919,7 @@ function setupRound() {
       H.drawSync = { key: base.drawKey, strokes: [], seq: 0, seen: {}, img: '' }; }
     else { const [w, forb] = pickPrompt(S.game.id, bank); H.secret = { word: w, forb }; base.prompt = 'خمّنوا الكلمة من تلميحات الشارح'; setPriv(actor.id, 'word', { word: w, forb }); }
   }
-  base.endsAt = Date.now() + base.dur * 1000;
+  base.endsAt = mech === 'letters' ? Date.now() + 1400 : Date.now() + base.dur * 1000; // قرعة حرف سريعة أولًا
   S.game = base;
   pushState();
 }
@@ -1868,6 +1933,12 @@ function eligibleIds() {
 function allSubmitted() { const ids = eligibleIds(); return ids.length > 0 && ids.every(id => S.game.submitted.includes(id)); }
 function gameAction(type, from, data) {
   const g = S.game; if (!g) return;
+  if (g.mech === 'letters' && type === 'letters-submit') return lettersSubmitAction(from, data || {});
+  if (g.mech === 'letters' && type === 'letters-toggle') return lettersToggleAction(from, data || {});
+  if (g.mech === 'letters' && type === 'letters-approve') {
+    if (from === S.hostId) approveLetters();
+    return;
+  }
   if (type === 'answer' && g.sub === 'play') {
     if (g.mech === 'draw' || g.mech === 'forbidden') return guessAction(from, data.text);
     H.answers[from] = data.value; H.answerAt = H.answerAt || {}; H.answerAt[from] = Date.now();
@@ -1929,6 +2000,108 @@ function applyScores(delta) {
   const mult = S.game && S.game.final ? 2 : 1;
   Object.entries(delta).forEach(([pid, pts]) => { const p = playerById(pid); if (p) p.score += pts * mult; });
   return mult;
+}
+// ---------- «اسم حيوان جماد»: جمع وتصحيح ----------
+function lettersSubmitAction(from, data) {
+  const g = S.game;
+  if (!['play','collect'].includes(g.sub)) return;
+  if (!data.keep) {
+    const arr = Array.isArray(data.answers) ? data.answers : [];
+    H.answers[from] = g.cats.map((_, i) => String(arr[i] || '').trim().slice(0, 40));
+  } else if (!H.answers[from]) H.answers[from] = g.cats.map(() => '');
+  H.answerAt = H.answerAt || {}; H.answerAt[from] = Date.now();
+  if (!g.submitted.includes(from)) g.submitted.push(from);
+  const filledAll = (H.answers[from] || []).every(t => String(t || '').trim());
+  if (g.sub === 'play' && data.stop && g.cfg && g.cfg.stop && filledAll)
+    return beginLettersCollect('stop', from);
+  if (g.sub === 'collect' && allSubmitted()) return judgeLetters();
+  if (g.sub === 'play' && allSubmitted()) return judgeLetters();
+  return pushState(); // patch نحيف: عدّاد/حالة فقط، نصوص الإجابات عند المضيف
+}
+function beginLettersCollect(reason, stopBy) {
+  const g = S.game;
+  if (!g || g.mech !== 'letters' || g.sub !== 'play') return;
+  g.sub = 'collect'; g.collectReason = reason; g.stopBy = stopBy || null;
+  g.dur = 2; g.endsAt = Date.now() + 1800; // مهلة جمع قصيرة: كل جهاز يرسل ما كتبه كما هو
+  fx('whistle'); pushState();
+}
+function recomputeLettersJudge(g) {
+  const entries = (g.judge && g.judge.entries) || [];
+  const groups = {};
+  entries.forEach(e => {
+    e.pts = 0;
+    if (e.accepted && e.valid && e.key) {
+      const k = e.catIdx + '|' + e.key;
+      (groups[k] = groups[k] || []).push(e);
+    }
+  });
+  Object.values(groups).forEach(gr => gr.forEach(e => {
+    e.duplicate = gr.length > 1;
+    e.pts = gr.length > 1 ? 5 : 10;
+  }));
+  entries.forEach(e => { if (!e.accepted || !e.valid) e.duplicate = false; });
+  const delta = {};
+  entries.forEach(e => { delta[e.pid] = (delta[e.pid] || 0) + e.pts; });
+  if (g.judge) g.judge.delta = delta;
+  return delta;
+}
+function judgeLetters() {
+  const g = S.game;
+  if (!g || g.mech !== 'letters' || ['judge','reveal'].includes(g.sub)) return;
+  const pids = S.players.filter(p => p.online !== false || H.answers[p.id]).map(p => p.id);
+  const entries = [];
+  g.cats.forEach((cat, catIdx) => {
+    pids.forEach(pid => {
+      const p = playerById(pid);
+      const text = String(((H.answers[pid] || [])[catIdx]) || '').trim();
+      const valid = lettersValid(text, g.letter);
+      entries.push({ pid, name: p ? p.name : 'لاعب', emoji: p ? p.emoji : '🙂',
+        cat, catIdx, text, key: lettersKey(text), valid, accepted: valid, duplicate: false, pts: 0 });
+    });
+  });
+  g.judge = { entries, delta: {}, mult: 1, approved: false };
+  const delta = recomputeLettersJudge(g);
+  const mult = applyScores(delta); // الجولة الأخيرة ×٢ كما بقية الألعاب
+  g.judge.mult = mult;
+  g.sub = 'judge'; g.endsAt = null;
+  g.revealNote = g.collectReason === 'stop' && g.stopBy
+    ? `🛑 ستوب! ${(() => { const p = playerById(g.stopBy); return p ? p.emoji + ' ' + p.name : ''; })()} خلّص أولًا`
+    : '';
+  sndWhistle(); pushState();
+}
+function lettersToggleAction(from, data) {
+  const g = S.game;
+  if (!g || g.mech !== 'letters' || g.sub !== 'judge' || !g.judge) return;
+  const e = g.judge.entries[Number(data.idx)];
+  if (!e || !e.valid) return; // الفارغة/حرف غلط تبقى صفرًا
+  const oldDelta = { ...(g.judge.delta || {}) };
+  e.accepted = !!data.accepted; e.decidedBy = from;
+  const delta = recomputeLettersJudge(g);
+  const mult = g.judge.mult || 1;
+  const pids = new Set([...Object.keys(oldDelta), ...Object.keys(delta)]);
+  pids.forEach(pid => {
+    const p = playerById(pid);
+    if (p) p.score += ((delta[pid] || 0) - (oldDelta[pid] || 0)) * mult;
+  });
+  pushState();
+}
+function approveLetters() {
+  const g = S.game;
+  if (!g || g.mech !== 'letters' || g.sub !== 'judge' || !g.judge) return;
+  const delta = g.judge.delta || {}, mult = g.judge.mult || 1;
+  recordRoundStats(delta);
+  const rows = S.players.filter(p => p.online !== false || delta[p.id] != null)
+    .map(p => ({ pid: p.id, pts: delta[p.id] || 0 }))
+    .sort((a, b) => b.pts - a.pts)
+    .map(({ pid, pts }) => {
+      const p = playerById(pid);
+      const detail = g.judge.entries.filter(e => e.pid === pid)
+        .map(e => `${e.cat}: ${e.text || '—'} (+${e.pts * mult})`).join('، ');
+      return { label: p ? `${p.emoji} ${p.name}` : 'لاعب', detail, pts };
+    });
+  g.judge.approved = true;
+  g.sub = 'reveal'; g.reveal = { rows, delta, mult };
+  sndWhistle(); pushState();
 }
 function revealRound() {
   const g = S.game, mech = g.mech, delta = {}, rows = [];
@@ -2067,7 +2240,14 @@ timers.host = setInterval(() => {
   const now = Date.now();
   if (S.phase === 'game' && S.game && S.game.endsAt && now >= S.game.endsAt) {
     const g = S.game;
-    if (g.sub === 'play') {
+    if (g.mech === 'letters') {
+      if (g.sub === 'draw') {
+        g.sub = 'play'; g.startedAt = now;
+        g.endsAt = g.cfg && g.cfg.stop ? null : now + (g.dur || 60) * 1000;
+        sndStart(); pushState();
+      } else if (g.sub === 'play') beginLettersCollect('timeout');
+      else if (g.sub === 'collect') judgeLetters();
+    } else if (g.sub === 'play') {
       if (g.mech === 'photo') {
         g.photoOrder = g.submitted.filter(id => H.answers[id]);
         if (g.photoOrder.length) { g.sub = 'vote'; g.submitted = []; g.dur = 25; g.endsAt = now + 25000;
@@ -2346,12 +2526,21 @@ function timerHtml(endsAt, dur, paused, remain) {
   lastTimerKnown = initial;
   return `<span class="timer num" id="timer-num" data-ends="${endsAt || 0}" data-paused="${paused ? 1 : 0}" data-remain="${remain || 0}">${initial}</span>`;
 }
+function countupTimerHtml(startedAt) {
+  const initial = startedAt ? Math.max(0, Math.floor((Date.now() + clockOffset - startedAt) / 1000)) : 0;
+  return `<span class="timer num" id="timer-num" data-countup="${startedAt || 0}">${initial}</span>`;
+}
 let lastTickKey = '';
 clearTimerRef('timer');
 timers.timer = setInterval(() => {
   if (document.visibilityState !== 'visible') return;
   const el = document.getElementById('timer-num'); if (!el) return;
   let remain;
+  if (Number(el.dataset.countup) > 0) {
+    remain = Math.max(0, Math.floor((Date.now() + clockOffset - Number(el.dataset.countup)) / 1000));
+    if (el.textContent !== String(remain)) el.textContent = String(remain);
+    return;
+  }
   if (el.dataset.paused === '1') remain = Number(el.dataset.remain);
   else if (Number(el.dataset.ends) > 0) remain = Math.max(0, Math.ceil((Number(el.dataset.ends) - (Date.now() + clockOffset)) / 1000));
   else remain = lastTimerKnown != null ? lastTimerKnown : 0; // مهلة مزامنة هادئة: آخر رقم معروف
@@ -2384,7 +2573,7 @@ function whatsappSummary(title, lines) {
 // إنشاء عقدة جديدة عند كل تحديث حالة يُغلق كيبورد iOS ويقفز بالصفحة للأعلى.
 function setHtmlKeepFocus(container, html) {
   const ae = document.activeElement;
-  const keepField = (ae && container.contains(ae) && ae.id && /INPUT|TEXTAREA|SELECT/.test(ae.tagName) && !ae.closest('.answer-bar')) ? ae : null;
+  const keepField = (ae && container.contains(ae) && ae.id && /INPUT|TEXTAREA|SELECT/.test(ae.tagName) && !ae.closest('.answer-bar') && !ae.closest('.letters-form')) ? ae : null; // نموذج الفئات يُحفظ كاملًا في setAppHtml
   const sel = keepField ? { start: keepField.selectionStart, end: keepField.selectionEnd } : null;
   container.innerHTML = html;
   if (!keepField) return;
@@ -2411,6 +2600,9 @@ function setAppHtml(html) {
   const oldBars = new Map();
   app.querySelectorAll('.answer-bar[data-answer-field]').forEach(b =>
     oldBars.set(b.dataset.answerField + '|' + b.dataset.answerCtx, b));
+  const oldLettersForm = app.querySelector('.letters-form[data-letters-ctx]');
+  const focusedLetterId = focusedAnswerField() && String(focusedAnswerField().id).startsWith('letter-in-')
+    ? focusedAnswerField().id : null;
   // إعادة استخدام عقد الصور المحمّلة نفسها بمفتاح ثابت (تصنيف/أيقونة) حتى لا تومض أو تُعاد عند الفلترة وتحديثات الحالة
   const keep = new Map();
   app.querySelectorAll('img[data-cat-id], img.app-icon').forEach(im => {
@@ -2436,6 +2628,15 @@ function setAppHtml(html) {
         oldIn.focus({ preventScroll: true });
     }
   });
+  const newLettersForm = app.querySelector('.letters-form[data-letters-ctx]');
+  if (oldLettersForm && newLettersForm && oldLettersForm !== newLettersForm &&
+      oldLettersForm.dataset.lettersCtx === newLettersForm.dataset.lettersCtx) {
+    newLettersForm.replaceWith(oldLettersForm); // عقد الحقول نفسها: نص وتركيز وكيبورد بلا اهتزاز
+    if (focusedLetterId) {
+      const inp = document.getElementById(focusedLetterId);
+      if (inp && document.activeElement !== inp) inp.focus({ preventScroll: true });
+    }
+  }
   if (keep.size) app.querySelectorAll('img[data-cat-id], img.app-icon').forEach(im => {
     const k = im.dataset.catId ? 'cat:' + im.dataset.catId : 'icon:' + im.getAttribute('src');
     const old = keep.get(k);
@@ -2556,7 +2757,7 @@ function homeHtml() {
     ${authBarHtml()}
     <div class="hero"><img class="app-icon lg" src="icons/icon-192.png" alt="أيقونة ألعاب المجلس الجماعية" decoding="async" fetchpriority="high">
       <h1>ألعاب المجلس الجماعية</h1>
-      <p class="muted">١٢ لعبة عربية للعائلة والأصدقاء — غرفة بكود، واللعب كضيف بدون حساب</p></div>
+      <p class="muted">١٣ لعبة عربية للعائلة والأصدقاء — غرفة بكود، واللعب كضيف بدون حساب</p></div>
     ${ui.waiting ? `<div class="card center"><div class="waiting"><span class="dot"></span> جارٍ الاتصال بالغرفة <span class="num">${esc(ui.code.toUpperCase())}</span>...</div></div>` : ''}
     ${ui.joinError ? `<div class="card center" style="border-color:var(--red)">${esc(ui.joinError)}</div>` : ''}
     <div class="card">
@@ -2647,6 +2848,7 @@ function lobbyHtml() {
   ${isHost ? `<div class="card"><label class="lbl" style="margin-top:0">عدد الجولات (الجولة الأخيرة ×٢)</label>
     <div class="seg" data-rounds>${[3,5,7].map(n => `<button class="${S.rounds === n ? 'sel' : ''}" data-rounds-val="${n}" onclick="MG.setRounds(${n})"><span class="num">${n}</span> جولات</button>`).join('')}</div></div>`
   : `<p class="muted center">المضيف يختار اللعبة ويبدأ — استعدوا 🎉</p>`}
+  ${S.selected === 'letters' ? lettersSettingsHtml('lobby') : ''}
   `}
   ${S.players.some(p => p.score > 0) ? `<h2>الترتيب الحالي</h2>${leaderboardHtml()}` : ''}`;
 }
@@ -2710,6 +2912,7 @@ function renderSheetInner() {
       <span class="chip">👥 ${esc(g.players)}</span>
     </div>
     <div class="example">${esc(g.example)}</div>
+    ${g.id === 'letters' ? lettersSettingsHtml('brief') : ''}
     ${g.generated && !g.saved ? `<div class="row" style="margin-top:14px;justify-content:center">
       <button class="btn sm ghost" onclick="MG.regen()">🔁 إعادة توليد</button>
       <button class="btn sm ghost" onclick="MG.saveGen()">💾 حفظ في قائمة الغرفة</button></div>` : ''}
@@ -2724,7 +2927,107 @@ function renderSheetInner() {
 }
 function submittedNote(g) {
   const total = eligibleIds().length;
-  return `<p class="muted center" data-submitted-note>أجاب ${g.submitted.length} من ${total} — الإجابات مخفية حتى الكشف 🔒</p>`;
+  return `<p class="muted center" data-submitted-note>${g.mech === 'letters' ? 'خلّص' : 'أجاب'} ${g.submitted.length} من ${total} — الإجابات مخفية حتى الكشف 🔒</p>`;
+}
+// ---------- «اسم حيوان جماد»: إعدادات ولعب وتصحيح ----------
+function lettersSettingsHtml(where) {
+  const cfg = lettersCfg();
+  const allCats = [...LETTER_CATS_DEFAULT, ...cfg.cats.filter(c => !LETTER_CATS_DEFAULT.includes(c))];
+  if (!isHost || ui.tv || isSpectator())
+    return `<div class="card letters-settings"><h3>🔤 إعدادات الجولة</h3>
+      <p class="muted">الجولات: <span class="num">${S.rounds}</span> · ${cfg.stop ? '🛑 ستوب! أول من يخلص يوقف الجولة' : `⏱️ <span class="num">${cfg.dur}</span> ثانية`} · الفئات: ${cfg.cats.map(esc).join('، ')}</p></div>`;
+  return `<div class="card letters-settings"><h3>🔤 إعدادات «اسم حيوان جماد»</h3>
+    <label class="lbl" style="margin-top:0">عدد الجولات (الأخيرة ×٢)</label>
+    <div class="seg" data-rounds>${[3,5,7].map(n => `<button class="${S.rounds === n ? 'sel' : ''}" data-rounds-val="${n}" onclick="MG.setRounds(${n})"><span class="num">${n}</span> جولات</button>`).join('')}</div>
+    <label class="lbl">مدة الجولة</label>
+    <div class="seg">${[45,60,90].map(n => `<button class="${!cfg.stop && cfg.dur === n ? 'sel' : ''}" onclick="MG.setLettersDur(${n})"><span class="num">${n}</span> ثانية</button>`).join('')}
+      <button class="${cfg.stop ? 'sel' : ''}" onclick="MG.setLettersDur('stop')">🛑 ستوب! (أول من يخلص)</button></div>
+    <label class="lbl">الفئات (اختر فئتين على الأقل)</label>
+    <div class="row letters-cat-chips">${allCats.map((c, i) =>
+      `<button class="filter-btn ${cfg.cats.includes(c) ? 'sel' : ''}" onclick="MG.toggleLettersCat(${i})">${esc(c)}</button>`).join('')}</div>
+    <div class="row" style="margin-top:10px">
+      <input class="field" id="letters-cat-in-${where}" maxlength="20" placeholder="فئة من عندك… مثال: أكلة"
+        value="${esc(ui.lettersCatDraft || '')}" oninput="MG.lettersCatDraft(this.value)"
+        onkeydown="if(event.key==='Enter'){event.preventDefault();MG.addLettersCat('${where}')}">
+      <button class="btn sm blue" onclick="MG.addLettersCat('${where}')">➕ أضف فئة</button>
+    </div>
+    <label class="checkline"><input type="checkbox" ${cfg.excludeHard ? 'checked' : ''}
+      onchange="MG.toggleLettersHard(this.checked)"> استبعد الحروف الصعبة (ظ، ذ، ث)</label>
+    <p class="muted small">الحرف بقرعة سريعة كل جولة، ولا يتكرر في نفس الجلسة. الفريدة ١٠ نقاط والمكررة ٥.</p>
+  </div>`;
+}
+function lettersStatusHtml() {
+  const g = S.game;
+  return activePlayers().map(p => {
+    const done = g.submitted.includes(p.id);
+    return `<span class="chip letters-status-chip">${p.emoji} ${esc(p.name)} ${done ? '✅ خلّص!' : '✍️ يكتب...'}</span>`;
+  }).join('');
+}
+function lettersPlayHtml(g) {
+  syncLettersContext();
+  const mine = g.submitted.includes(me.id);
+  const filled = g.cats.filter((_, i) => String(lettersLocal.values[i] || '').trim()).length;
+  if (g.sub === 'draw')
+    return `<div class="card center letters-draw"><div class="muted">🎲 قرعة الحرف…</div>
+      <div class="letter-big" id="letter-spin" aria-label="حرف الجولة">؟</div>
+      <p class="muted">استعدوا — الفئات: ${g.cats.map(esc).join('، ')}</p></div>`;
+  if (g.sub === 'collect') {
+    const stopper = g.stopBy ? playerById(g.stopBy) : null;
+    return `<div class="card center letters-collect">
+      <div class="letter-big sm">${esc(g.letter)}</div>
+      <h3>${g.collectReason === 'stop' && stopper ? `🛑 ستوب! ${stopper.emoji} ${esc(stopper.name)} خلّص أولًا` : '⏰ انتهى الوقت!'}</h3>
+      <p class="muted">جارٍ جمع إجابات الكل كما كتبوها…</p>
+      <div class="row letters-status" data-letters-status>${lettersStatusHtml()}</div></div>`;
+  }
+  return `<div class="letters-head center">
+      <div class="muted small">حرف الجولة</div>
+      <div class="letter-big">${esc(g.letter)}</div>
+      <div class="muted small">${g.cfg && g.cfg.stop ? '🛑 أول من يملأ كل الفئات ويضغط «ستوب!» يوقف الجولة' : 'املأ الفئات بكلمات تبدأ بالحرف'}</div>
+    </div>
+    <div class="letters-form" data-letters-ctx="${esc(lettersLocal.ctx)}">
+      ${g.cats.map((cat, i) => `<label class="letter-field">
+        <span class="letter-cat">${esc(cat)}</span>
+        <input class="field letters-input" id="letter-in-${i}" type="text" maxlength="40"
+          placeholder="كلمة بحرف ${esc(g.letter)}…" autocomplete="off" autocapitalize="off"
+          enterkeyhint="${i === g.cats.length - 1 ? 'done' : 'next'}"
+          value="${esc(lettersLocal.values[i] || '')}"
+          oninput="MG.letterInput(${i},this.value)" onkeydown="MG.letterKey(event,${i})">
+      </label>`).join('')}
+    </div>
+    <p class="muted center small">عبّيت <span class="num" data-letters-filled>${filled}</span> من <span class="num">${g.cats.length}</span></p>
+    <button type="button" class="btn big amber letters-stop" id="letters-stop-btn" onclick="MG.submitLetters(this)">
+      ${mine ? '✅ تم الإرسال — تحديث إجاباتي' : (g.cfg && g.cfg.stop ? '🛑 خلصت / ستوب!' : '✅ خلصت!')}</button>
+    <div class="sent-status center" data-letters-sent role="status" ${lettersLocal.sentCtx === lettersLocal.ctx ? '' : 'hidden'}>تم الإرسال ✅ إجاباتك سرية حتى التصحيح 🔒</div>
+    <div class="row letters-status" data-letters-status>${lettersStatusHtml()}</div>
+    ${submittedNote(g)}`;
+}
+function lettersJudgeHtml(g) {
+  const judge = g.judge || { entries: [], delta: {}, mult: 1 };
+  const canJudge = !ui.tv && !isSpectator();
+  const totals = S.players.filter(p => p.online !== false || judge.delta[p.id] != null)
+    .map(p => ({ p, pts: (judge.delta[p.id] || 0) * (judge.mult || 1) }))
+    .sort((a, b) => b.pts - a.pts);
+  return `<div class="prompt">🧾 التصحيح — حرف «${esc(g.letter)}»${judge.mult === 2 ? ' <span class="badge amber">مضاعفة ×٢</span>' : ''}</div>
+    ${g.revealNote ? `<p class="center" style="font-size:1.15rem">${esc(g.revealNote)}</p>` : ''}
+    <p class="muted center small">الفريدة الصحيحة ١٠ · المكررة ٥ · الفارغة أو حرف غلط ٠${canJudge ? ' — ✅/❌ قرار سريع يحدّث النقاط فورًا، والمضيف يحسم أي اختلاف بقلبها' : ''}</p>
+    ${g.cats.map((cat, catIdx) => `<div class="card judge-card"><h3>${esc(cat)}</h3>
+      <div class="judge-table">${judge.entries.map((e, idx) => ({ e, idx })).filter(x => x.e.catIdx === catIdx).map(({ e, idx }) => `
+        <div class="judge-row ${e.accepted && e.valid ? '' : 'rejected'}">
+          <span class="judge-player">${e.emoji} ${esc(e.name)}</span>
+          <span class="judge-answer">${e.text ? esc(e.text) : '<span class="muted">— فارغة</span>'}
+            <span class="muted small">${!e.text ? '' : !e.valid ? 'حرف غلط ❌' : !e.accepted ? 'مرفوضة ❌' : e.duplicate ? 'مكررة' : 'فريدة ✨'}</span></span>
+          <span class="badge judge-pts">+<span class="num">${e.pts * (judge.mult || 1)}</span></span>
+          ${canJudge && e.valid ? `<span class="judge-btns">
+            <button type="button" class="tool-btn ${e.accepted ? 'armed' : ''}" onclick="MG.toggleLettersEntry(${idx},true)" aria-label="قبول إجابة ${esc(e.name)}">✅ مقبولة</button>
+            <button type="button" class="tool-btn ${!e.accepted ? 'armed' : ''}" onclick="MG.toggleLettersEntry(${idx},false)" aria-label="رفض إجابة ${esc(e.name)}">❌ مرفوضة</button>
+          </span>` : ''}
+        </div>`).join('')}</div></div>`).join('')}
+    <h2>نقاط الجولة</h2>
+    <div class="lb">${totals.map(({ p, pts }, i) => `<div class="lb-row ${i === 0 ? 'first' : ''}">
+      <span class="rank num">${i + 1}</span><span style="font-size:1.4rem">${p.emoji}</span>
+      <span class="nm">${esc(p.name)}</span><b class="num">+${pts}</b></div>`).join('')}</div>
+    ${isHost && !ui.tv ? `<button class="btn big" style="margin-top:16px" onclick="MG.approveLetters()">✅ اعتماد النقاط والمتابعة</button>`
+      : '<p class="muted center">بانتظار المضيف يعتمد النقاط...</p>'}`;
 }
 function gameHtml() {
   const g = S.game; if (!g) return '';
@@ -2733,7 +3036,10 @@ function gameHtml() {
     <span class="row"><span class="chip">الجولة <span class="num">${g.round}</span> من <span class="num">${g.rounds}</span>${g.final ? ' <span class="badge amber">الأخيرة ×٢</span>' : ''}</span>
     ${FAST_MECHS.includes(g.mech) && g.sub !== 'reveal' ? buzzerToggleHtml() : ''}</span></div>`;
   if (g.sub === 'reveal') return head + revealHtml(g);
-  const timer = timerHtml(g.endsAt, g.dur);
+  if (g.mech === 'letters' && g.sub === 'judge') return head + lettersJudgeHtml(g);
+  const timer = g.mech === 'letters' && g.sub === 'draw' ? ''
+    : g.mech === 'letters' && g.cfg && g.cfg.stop && g.sub === 'play' ? countupTimerHtml(g.startedAt)
+    : timerHtml(g.endsAt, g.dur);
   if (ui.tv) {
     let stage = '';
     if (g.mech === 'out' && g.sub === 'secret')
@@ -2751,6 +3057,23 @@ function gameHtml() {
       stage = `<div class="prompt">📸 صوّتوا لأفضل صورة من جوالاتكم ⭐</div>
         <div class="photos">${(g.photos || []).map(ph => { const p = playerById(ph.pid);
           return `<div class="photo-card"><img src="${ph.img}" alt="" decoding="async" loading="lazy"><div class="cap">${p ? p.emoji + ' ' + esc(p.name) : ''}</div></div>`; }).join('')}</div>`;
+    else if (g.mech === 'letters') {
+      if (g.sub === 'draw')
+        stage = `<div class="card center letters-draw"><div class="muted">🎲 قرعة الحرف…</div>
+          <div class="letter-big" id="letter-spin">؟</div>
+          <p class="muted">الفئات: ${g.cats.map(esc).join('، ')}</p></div>`;
+      else if (g.sub === 'collect') {
+        const stopper = g.stopBy ? playerById(g.stopBy) : null;
+        stage = `<div class="card center"><div class="letter-big sm">${esc(g.letter)}</div>
+          <h3>${g.collectReason === 'stop' && stopper ? `🛑 ستوب! ${stopper.emoji} ${esc(stopper.name)} خلّص أولًا` : '⏰ انتهى الوقت!'}</h3>
+          <p class="muted">جارٍ جمع الإجابات… التصحيح بعد لحظات 🧾</p>
+          <div class="row letters-status" data-letters-status>${lettersStatusHtml()}</div></div>`;
+      } else
+        stage = `<div class="letters-head center"><div class="muted">حرف الجولة</div>
+          <div class="letter-big">${esc(g.letter)}</div>
+          <p class="muted">${g.cats.map(esc).join(' · ')}</p></div>
+          <div class="row letters-status tv-status" data-letters-status>${lettersStatusHtml()}</div>`;
+    }
     else if (g.mech === 'truthlie')
       stage = `<div class="prompt">🤥 أي عبارة هي الكذبة؟</div>${g.options.map(o => `<div class="card center" style="font-size:1.3rem;font-weight:700">${esc(o)}</div>`).join('')}`;
     else if (g.mech === 'who' || (g.mech === 'out' && g.sub === 'vote'))
@@ -2764,7 +3087,9 @@ function gameHtml() {
   const draftKey = g.id + ':' + g.round + ':' + g.sub;
   if (ui.draftKey !== draftKey) { ui.draftKey = draftKey; ui.draft = ''; }
   let body = '';
-  if (g.mech === 'majority' || g.mech === 'five' || g.mech === 'closest' || g.mech === 'auction' || g.mech === 'emoji') {
+  if (g.mech === 'letters') {
+    body = lettersPlayHtml(g);
+  } else if (g.mech === 'majority' || g.mech === 'five' || g.mech === 'closest' || g.mech === 'auction' || g.mech === 'emoji') {
     const ph = g.mech === 'majority' ? 'اكتب كلمة أو كلمتين' : g.mech === 'five' ? 'اكتب ٣ أشياء مفصولة بفاصلة' :
       g.mech === 'emoji' ? 'وش الكلمة؟' : 'اكتب الرقم';
     const type = (g.mech === 'closest' || g.mech === 'auction') ? 'number' : 'text';
@@ -3094,6 +3419,31 @@ function afterRender() {
   initDrawCanvas();
   paintDrawView();
   fitDrawCanvas();
+  lettersAfterRender();
+}
+let lettersSpinTimer = null;
+function lettersAfterRender() {
+  const spin = document.getElementById('letter-spin');
+  if (spin && !spin.dataset.spinning) {
+    spin.dataset.spinning = '1';
+    clearInterval(lettersSpinTimer);
+    lettersSpinTimer = setInterval(() => {
+      const el = document.getElementById('letter-spin');
+      if (!el) { clearInterval(lettersSpinTimer); lettersSpinTimer = null; return; }
+      el.textContent = LETTER_POOL[Math.floor(Math.random() * LETTER_POOL.length)];
+    }, 90);
+  }
+  // جمع الإجابات عند ستوب/انتهاء الوقت: كل جهاز يرسل ما كتبه محليًا كما هو، مرة واحدة
+  const g = S && S.game;
+  if (!g || g.mech !== 'letters' || g.sub !== 'collect' || isSpectator() || ui.tv) return;
+  syncLettersContext();
+  const ctx = lettersLocal.ctx;
+  if (!ctx || lettersLocal.autoSentCtx === ctx) return;
+  lettersLocal.autoSentCtx = ctx;
+  const answers = g.cats.map((_, i) => String(lettersLocal.values[i] || '').trim());
+  const keep = g.submitted.includes(me.id) && answers.every(t => !t); // تحديث صفحة بعد الإرسال: لا نمسح ما وصل المضيف
+  sendActReliable('letters-submit', { answers, keep, auto: true },
+    'letters-auto:' + ctx + ':' + answers.join('|'));
 }
 function queueDrawFlush(force) {
   const cur = drawState.cur; if (!cur) return;
@@ -3390,6 +3740,110 @@ window.MG = {
   drawClear() { drawState.strokes = []; drawState.version++; render();
     sendAct('draw-op', { key: drawState.key, op: 'clear' });
     const cv = document.getElementById('draw-canvas'); if (cv) sendDrawImg(cv, true); },
+  // «اسم حيوان جماد»
+  setLettersDur(v) {
+    if (!isHost || !S) return;
+    const cfg = lettersCfg();
+    if (v === 'stop') cfg.stop = true;
+    else { cfg.stop = false; cfg.dur = [45,60,90].includes(Number(v)) ? Number(v) : 60; }
+    pushState(); if (ui.briefFor === 'letters') renderSheet();
+  },
+  toggleLettersCat(i) {
+    if (!isHost || !S) return;
+    const cfg = lettersCfg();
+    const allCats = [...LETTER_CATS_DEFAULT, ...cfg.cats.filter(c => !LETTER_CATS_DEFAULT.includes(c))];
+    const cat = allCats[i]; if (!cat) return;
+    if (cfg.cats.includes(cat)) {
+      if (cfg.cats.length <= 2) return toast('لازم فئتين على الأقل');
+      cfg.cats = cfg.cats.filter(c => c !== cat);
+    } else cfg.cats = [...cfg.cats, cat];
+    pushState(); if (ui.briefFor === 'letters') renderSheet();
+  },
+  lettersCatDraft(v) { ui.lettersCatDraft = v; },
+  addLettersCat(where) {
+    if (!isHost || !S) return;
+    const el = document.getElementById('letters-cat-in-' + where);
+    const cat = String((el && el.value) || ui.lettersCatDraft || '').trim().slice(0, 20);
+    if (!cat) return toast('اكتب اسم الفئة أولًا');
+    const cfg = lettersCfg();
+    if (cfg.cats.some(c => norm(c) === norm(cat))) return toast('هذه الفئة موجودة أصلًا');
+    if (cfg.cats.length >= 8) return toast('الحد الأقصى ٨ فئات');
+    cfg.cats = [...cfg.cats, cat];
+    ui.lettersCatDraft = '';
+    pushState(); if (ui.briefFor === 'letters') renderSheet();
+    toast(`أُضيفت فئة «${cat}» ✅`);
+  },
+  toggleLettersHard(v) {
+    if (!isHost || !S) return;
+    lettersCfg().excludeHard = !!v;
+    pushState(); if (ui.briefFor === 'letters') renderSheet();
+  },
+  letterInput(i, v) {
+    syncLettersContext();
+    lettersLocal.values[i] = v; // حالة محلية فقط: صفر إعادة رسم أثناء الكتابة
+    const g = S && S.game;
+    const el = document.querySelector('[data-letters-filled]');
+    if (el && g) el.textContent = g.cats.filter((_, j) => String(lettersLocal.values[j] || '').trim()).length;
+  },
+  letterKey(event, i) {
+    if (!event || event.key !== 'Enter') return;
+    event.preventDefault();
+    const g = S && S.game; if (!g) return;
+    if (i < g.cats.length - 1) {
+      const next = document.getElementById('letter-in-' + (i + 1));
+      if (next) next.focus({ preventScroll: true });
+    } else this.submitLetters(document.getElementById('letters-stop-btn'));
+  },
+  submitLetters(btn) {
+    if (isSpectator() || ui.tv || !S || !S.game || S.game.mech !== 'letters' || S.game.sub !== 'play') return;
+    const g = S.game;
+    syncLettersContext();
+    const answers = g.cats.map((_, i) => {
+      const el = document.getElementById('letter-in-' + i);
+      return String((el && el.value) || lettersLocal.values[i] || '').trim();
+    });
+    const emptyIdx = answers.findIndex(t => !t);
+    if (g.cfg && g.cfg.stop && emptyIdx >= 0) {
+      toast(`عبّئ كل الفئات أولًا — باقي «${g.cats[emptyIdx]}»`);
+      const el = document.getElementById('letter-in-' + emptyIdx);
+      if (el) el.focus({ preventScroll: true });
+      return;
+    }
+    // إرسال متفائل فوري: حالة محلية وعدّاد قبل أي شبكة
+    lettersLocal.sentCtx = lettersLocal.ctx;
+    const sent = document.querySelector('[data-letters-sent]');
+    if (sent) sent.hidden = false;
+    if (btn) btn.textContent = g.cfg && g.cfg.stop ? '🛑 ستوب! تم الإرسال ✅' : '✅ تم الإرسال — تحديث إجاباتي';
+    if (!g.submitted.includes(me.id)) g.submitted.push(me.id);
+    updateLightDom();
+    const dedupe = 'letters:' + lettersLocal.ctx + ':' + answers.join('|') + ':' + (g.cfg && g.cfg.stop ? 'stop' : 'done');
+    sendActReliable('letters-submit', { answers, stop: !!(g.cfg && g.cfg.stop) }, dedupe).then(ok => {
+      if (ok) return;
+      const s2 = document.querySelector('[data-letters-sent]');
+      if (s2) { s2.hidden = false; s2.textContent = 'تعذر الإرسال — إجاباتك محفوظة في الحقول، تحقق من الاتصال واضغط مجددًا'; }
+    });
+  },
+  toggleLettersEntry(idx, accepted) {
+    if (isSpectator() || ui.tv || !S || !S.game || S.game.mech !== 'letters' || S.game.sub !== 'judge') return;
+    const g = S.game, e = g.judge && g.judge.entries[idx];
+    if (!e || !e.valid || e.accepted === !!accepted) return;
+    // متفائل محليًا: النقاط تتحدث فورًا، والمضيف يحسم ويبث الحالة النهائية
+    const oldDelta = { ...(g.judge.delta || {}) };
+    e.accepted = !!accepted;
+    const delta = recomputeLettersJudge(g);
+    const mult = g.judge.mult || 1;
+    new Set([...Object.keys(oldDelta), ...Object.keys(delta)]).forEach(pid => {
+      const p = playerById(pid);
+      if (p) p.score += ((delta[pid] || 0) - (oldDelta[pid] || 0)) * mult;
+    });
+    render();
+    sendActReliable('letters-toggle', { idx, accepted: !!accepted },
+      'letters-toggle:' + lettersContext() + ':' + idx + ':' + !!accepted);
+  },
+  approveLetters() {
+    if (!isHost || !S || !S.game || S.game.mech !== 'letters') return;
+    approveLetters();
+  },
   next() { if (isHost) hostNext(); },
   backToLobby() { goToLobby(); },
   goToLobby() { goToLobby(); },
@@ -3489,6 +3943,7 @@ window.__MG = { get S() { return S; }, get isHost() { return isHost; }, get role
   get channelState() { return channel ? channel.state : null; }, cloudStatusText,
   render, renderSheet, syncWakeLock, cleanupRoomRuntime, AnswerInputBar, answerLocal, sendActReliable,
   drawState, drawRemote, applyDrawEvent, requestDrawSnapshot, paintDrawView, queueDrawFlush,
+  lettersLocal, lettersKey, lettersValid, normLetters, lettersCfg, recomputeLettersJudge,
   get renderError() { return renderError; },
   get wakeLockHeld() { return !!wakeLock; },
   get wakeLockPending() { return wakeLockPending; },
