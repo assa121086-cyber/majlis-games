@@ -657,3 +657,24 @@ body[data-theme="derby"] .filter-btn.sel{background:linear-gradient(135deg,#35A7
 body[data-theme="derby"] .player .dot:not(.off){background:var(--blue)}
 body[data-theme="derby"] .lb-row.first{border-color:rgba(46,155,255,.7);background:linear-gradient(160deg,rgba(46,155,255,.14),#2A2110 130%)}
 body[data-theme="derby"] .featured-badge{border-color:rgba(46,155,255,.6);color:#CDEBFF}
+
+/* ممنوع الحرف + المعلومة الكاذبة */
+.trap-head{padding:14px}
+.trap-letter{color:var(--red);text-shadow:0 0 24px rgba(255,93,108,.35)}
+.trap-letter-inline{color:var(--red);font-size:1.35em}
+.trap-mark{background:rgba(255,93,108,.35);color:#fff;border-radius:4px;padding:0 2px;font-weight:900}
+.trap-slip-badge{background:#3A1520;color:#FF9AA6;border:1px solid rgba(255,93,108,.5)}
+.trap-row{align-items:flex-start}
+.trap-answer{margin-top:6px;font-size:1.12rem;line-height:1.8;overflow-wrap:anywhere}
+.spot-form{display:flex;flex-direction:column;gap:14px;max-width:640px;margin:0 auto}
+.spot-input{font-size:max(16px,1.1rem);padding:15px 16px;scroll-margin-bottom:calc(var(--kb) + 110px)}
+.spot-form .letter-field{gap:8px}
+.spot-options{display:flex;flex-direction:column;gap:12px;max-width:760px;margin:14px auto}
+.spot-option{display:flex;align-items:center;gap:12px;flex-wrap:wrap;text-align:right;background:var(--card2);border:2px solid var(--line);border-radius:1rem;padding:18px;color:var(--text);font-size:1.15rem;font-weight:700;line-height:1.7;width:100%}
+button.spot-option{min-height:76px}
+.spot-option.sel{border-color:var(--green);background:#123527}
+.spot-option.is-lie{border-color:var(--red);background:#2A1520}
+.spot-num{font-size:1.6rem;font-weight:900;color:var(--amber);min-width:1.4em;text-align:center}
+.spot-text{flex:1;min-width:min(220px,100%);overflow-wrap:anywhere}
+.tv .spot-option,.display-stage .spot-option{font-size:1.8rem;padding:24px}
+.tv .trap-letter,.display-stage .trap-letter{font-size:5rem}

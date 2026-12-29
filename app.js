@@ -331,6 +331,48 @@ function lettersValid(text, letter) {
   const k = lettersKey(text);
   return !!k && k[0] === normLetters(letter)[0];
 }
+// «ممنوع الحرف»: قرعة تلقائية تستبعد الحروف النادرة/الصعبة ظ ذ ث ض غ،
+// واليدوي يقدر يختار أي حرف. التطبيع يوحد الهمزات وة/ه وى/ي ويزيل التشكيل.
+const TRAP_RARE = ['ظ','ذ','ث','ض','غ'];
+const spotLocal = { ctx: '', values: ['', '', ''], lieIndex: null, sentCtx: '' };
+function letterTrapCfg() {
+  if (!S) return { mode: 'auto', letter: 'م', dur: 20 };
+  if (!S.letterTrapCfg) S.letterTrapCfg = { mode: 'auto', letter: 'م', dur: 20 };
+  if (!['auto','manual'].includes(S.letterTrapCfg.mode)) S.letterTrapCfg.mode = 'auto';
+  if (!LETTER_POOL.includes(S.letterTrapCfg.letter)) S.letterTrapCfg.letter = 'م';
+  if (![15,20,30].includes(Number(S.letterTrapCfg.dur))) S.letterTrapCfg.dur = 20;
+  return S.letterTrapCfg;
+}
+function spotLieCfg() {
+  if (!S) return { domain: 'self', writeDur: 60, voteDur: 30 };
+  if (!S.spotLieCfg) S.spotLieCfg = { domain: 'self', writeDur: 60, voteDur: 30 };
+  if (!(D.SPOTLIE_DOMAINS || []).some(d => d.id === S.spotLieCfg.domain)) S.spotLieCfg.domain = 'self';
+  if (![45,60,90].includes(Number(S.spotLieCfg.writeDur))) S.spotLieCfg.writeDur = 60;
+  if (![20,30,45].includes(Number(S.spotLieCfg.voteDur))) S.spotLieCfg.voteDur = 30;
+  return S.spotLieCfg;
+}
+const spotDomain = id => (D.SPOTLIE_DOMAINS || []).find(d => d.id === id) || (D.SPOTLIE_DOMAINS || [])[0] ||
+  { id: 'self', title: 'عن النفس', hint: 'اكتب حقيقتين وفبركة عن نفسك', example: '' };
+const trapNorm = text => normLetters(text).replace(/[^\u0600-\u06FFa-z0-9 ]/g, '').replace(/\s+/g, ' ').trim();
+function trapJudgeText(text, banned) {
+  const clean = String(text || '').trim().slice(0, 220);
+  const normalized = trapNorm(clean);
+  const words = normalized.split(' ').filter(Boolean);
+  const bannedNorm = trapNorm(banned).replace(/ /g, '')[0] || '';
+  const slip = !!bannedNorm && normalized.replace(/ /g, '').includes(bannedNorm);
+  const complete = words.length >= 3 && normalized.replace(/ /g, '').length >= 9;
+  return { text: clean, normalized, words: words.length, complete, slip,
+    status: !complete ? 'invalid' : (slip ? 'slip' : 'clean') };
+}
+function spotContext() {
+  const g = S && S.game;
+  return g && g.mech === 'spotlie' ? 'spotlie:' + g.round + ':' + (g.instanceId || '') : '';
+}
+function syncSpotContext() {
+  const c = spotContext();
+  if (c && spotLocal.ctx !== c) { spotLocal.ctx = c; spotLocal.values = ['', '', '']; spotLocal.lieIndex = null; spotLocal.sentCtx = ''; }
+  return c;
+}
 function lettersContext() {
   const g = S && S.game;
   return g && g.mech === 'letters' ? 'letters:' + g.round + ':' + (g.roundId || '') + ':' + g.letter + ':' + (g.cats || []).join('|') : '';
@@ -433,7 +475,7 @@ document.addEventListener('input', e => {
   if (e.target && /INPUT|TEXTAREA/.test(e.target.tagName)) lastInputAt = Date.now();
 }, true);
 document.addEventListener('focusout', e => {
-  if (e.target && (ANSWER_FIELDS.has(e.target.id) || String(e.target.id || '').startsWith('letter-in-')) && deferredRenderTimer) {
+  if (e.target && (ANSWER_FIELDS.has(e.target.id) || String(e.target.id || '').startsWith('letter-in-') || String(e.target.id || '').startsWith('spot-in-')) && deferredRenderTimer) {
     clearTimeout(deferredRenderTimer); deferredRenderTimer = null;
     setTimeout(() => render(), 60); // طبّق التحديث المؤجل بعد مغادرة الحقل
   }
@@ -486,7 +528,7 @@ window.addEventListener('orientationchange', () => setTimeout(syncKeyboardInset,
 syncKeyboardInset();
 function focusedAnswerField() {
   const ae = document.activeElement;
-  return (ae && (ANSWER_FIELDS.has(ae.id) || String(ae.id || '').startsWith('letter-in-'))) ? ae : null;
+  return (ae && (ANSWER_FIELDS.has(ae.id) || String(ae.id || '').startsWith('letter-in-') || String(ae.id || '').startsWith('spot-in-'))) ? ae : null;
 }
 function typingAnswerNow() { return !!focusedAnswerField() && Date.now() - lastInputAt < 700; }
 // بصمة بنيوية: تغيّرها يعني شاشة/طورًا جديدًا يجب رسمه فورًا حتى أثناء الكتابة
@@ -495,6 +537,7 @@ function renderSig() {
   const g = S.game, b = S.board;
   return [S.phase, g && g.id, g && g.round, g && g.sub,
     S.buzzer && S.buzzer.winner && S.buzzer.winner.id,
+    g && g.spot ? (g.spot.ownerId || '') + ':' + (g.spot.turnId || '') : '',
     b && b.open ? (b.open.catId || b.open.catTitle) + ':' + b.open.row + ':' + (b.open.revealed ? 1 : 0) : '',
   ].join('|');
 }
@@ -620,6 +663,7 @@ function freshState(code) {
     players: [{ id: me.id, name: me.name, emoji: me.emoji, score: 0, host: true, online: true }],
     selected: 'majority', rounds: 3, generated: [], game: null, board: null, prevRanks: {}, activeRoundSnapshot: null, scoreLedger: [], gameLedgers: {}, scoreBreakdown: [],
     lettersCfg: { dur: 60, stop: false, cats: [...LETTER_CATS_DEFAULT], excludeHard: true }, lettersUsed: [],
+    letterTrapCfg: { mode: 'auto', letter: 'م', dur: 20 }, spotLieCfg: { domain: 'self', writeDur: 60, voteDur: 30 },
     excludedQuestionIds: excludedQuestionIds(),
     sessionId: uid(), lastFx: null, tournament: null, sentAt: Date.now(), displayCount: 0,
     buzzer: { enabled: false, open: false, winnerId: null, winnerName: '', winnerEmoji: '', roundId: 0, openedAt: null, winnerAt: null },
@@ -1027,7 +1071,7 @@ function isLightDiff(d, prev, cur) {
   for (const k of Object.keys(d.set)) {
     if (k === 'displayCount' || k === 'rounds') continue;
     if (k === 'selected') {
-      if (prev.selected === 'letters' || cur.selected === 'letters') return false; // بطاقة إعداداتها تظهر/تختفي
+      if (['letters','lettertrap','spotlie'].includes(prev.selected) || ['letters','lettertrap','spotlie'].includes(cur.selected)) return false; // بطاقة إعداداتها تظهر/تختفي
       continue;
     }
     if (k === 'players') {
@@ -1055,10 +1099,12 @@ function updateLightDom() {
   const q = s => document.querySelector(s), qa = s => document.querySelectorAll(s);
   if (S.game) {
     const note = q('[data-submitted-note]');
-    if (note) note.textContent = (S.game.mech === 'letters' ? 'خلّص ' : 'أجاب ') + S.game.submitted.length +
+    if (note) note.textContent = (S.game.mech === 'letters' || S.game.mech === 'spotlie' && S.game.sub === 'write' ? 'خلّص ' : S.game.mech === 'spotlie' ? 'صوّت ' : 'أجاب ') + S.game.submitted.length +
       ' من ' + eligibleIds().length + ' — الإجابات مخفية حتى الكشف 🔒';
     const lst = q('[data-letters-status]');
     if (lst && S.game.mech === 'letters') lst.innerHTML = lettersStatusHtml();
+    const sst = q('[data-spot-status]');
+    if (sst && S.game.mech === 'spotlie') sst.innerHTML = spotStatusHtml();
     const gz = q('[data-guesses]');
     if (gz) { const tmp = document.createElement('div'); tmp.innerHTML = guessesHtml(S.game, gz.className.replace('card','').trim());
       if (tmp.firstElementChild) gz.replaceWith(tmp.firstElementChild); }
@@ -1131,7 +1177,7 @@ function requestFullSync() {
 function sendAct(type, data = {}) {
   // شاشة العرض مستمع فقط: لا إجابة ولا تصويت ولا جرس ولا أي فعل لعب
   if (isSpectator() && type !== 'sync' && type !== 'draw-sync') return; // العرض يطلب لقطة رسمة فقط، لا أفعال لعب
-  if (S && S.game && S.game.instanceId && data && data._inst == null && ['answer','vote','clue','rescue','letters-submit'].includes(type)) data = { ...data, _inst: S.game.instanceId };
+  if (S && S.game && S.game.instanceId && data && data._inst == null && ['answer','vote','clue','rescue','letters-submit','spot-submit','spot-vote'].includes(type)) data = { ...data, _inst: S.game.instanceId };
   const payload = { type, from: isSpectator() ? displayId : me.id,
     role: isSpectator() ? 'display' : (isHost ? 'host' : 'player'),
     isSpectator: isSpectator(), data };
@@ -1354,7 +1400,12 @@ function hostAction({ type, from, data }) {
     broadcastStopRound(S.game.stopRound); applyLettersStop(S.game.stopRound);
     return beginLettersCollect('host', from);
   }
-  if (type === 'host-end-round' && isAnyHostId(from) && S.game && S.game.sub === 'play') return revealRound();
+  if (type === 'host-end-round' && isAnyHostId(from) && S.game &&
+      (S.game.sub === 'play' || (S.game.mech === 'spotlie' && ['write','vote'].includes(S.game.sub)))) {
+    if (S.game.mech === 'spotlie' && S.game.sub === 'write') return beginSpotTurns();
+    if (S.game.mech === 'spotlie' && S.game.sub === 'vote') return revealSpotTurn();
+    return revealRound();
+  }
   if (S.phase === 'game') return gameAction(type, from, data);
   if (S.phase === 'board') return boardAction(type, from, data);
 }
@@ -1397,6 +1448,25 @@ function modAction(from, data) {
       if (H.secret && H.secret.priv) Object.entries(H.secret.priv).forEach(([pid, kinds]) =>
         Object.entries(kinds).forEach(([k, v]) => sendPriv(pid, k, v)));
       scheduleHostSync(true); return;
+    case 'set-lettertrap': {
+      if (S.phase !== 'lobby') return;
+      const cfg = letterTrapCfg();
+      if (['auto','manual'].includes(data.mode)) cfg.mode = data.mode;
+      if (LETTER_POOL.includes(data.letter)) { cfg.letter = data.letter; cfg.mode = 'manual'; }
+      if ([15,20,30].includes(Number(data.dur))) cfg.dur = Number(data.dur);
+      pushState(); return;
+    }
+    case 'set-spotlie': {
+      if (S.phase !== 'lobby') return;
+      const cfg = spotLieCfg();
+      if ((D.SPOTLIE_DOMAINS || []).some(d => d.id === data.domain)) cfg.domain = data.domain;
+      if ([45,60,90].includes(Number(data.writeDur))) cfg.writeDur = Number(data.writeDur);
+      if ([20,30,45].includes(Number(data.voteDur))) cfg.voteDur = Number(data.voteDur);
+      pushState(); return;
+    }
+    case 'trap-decision': return trapDecisionAction(from, data);
+    case 'spot-approve': return spotApproveAction(from, data);
+    case 'spot-next': return spotNextAction(from, data);
     case 'approve': {
       if (!g || g.sub !== 'reveal') return reject('لا توجد نتيجة للاعتماد الآن');
       if (g.approvedBy) return reject('اعتُمدت النتيجة أصلًا — التعديل اليدوي للمضيفين فقط');
@@ -1414,8 +1484,9 @@ function modAction(from, data) {
         g.sub = 'vote'; g.submitted = []; g.dur = 30; g.endsAt = Date.now() + 30000; pushState();
       } return;
     case 'skip': {
-      if (H.modLocks[lockKey]) return reject('تجاوز هذه الجولة نُفّذ أصلًا');
-      H.modLocks[lockKey] = { from, at: Date.now() };
+      const skipKey = lockKey + (g && g.mech === 'spotlie' ? ':' + g.sub + ':' + ((g.spot && g.spot.turnId) || '') : '');
+      if (H.modLocks[skipKey]) return reject('تجاوز هذه الجولة نُفّذ أصلًا');
+      H.modLocks[skipKey] = { from, at: Date.now() };
       if (S.phase === 'board' && S.board && S.board.open) { return boardAction('end-board', from, {}); }
       if (!g) return;
       if (g.sub === 'reveal') return hostNext();
@@ -1424,6 +1495,12 @@ function modAction(from, data) {
       if (g.mech === 'out' && g.sub === 'secret') return modAction(from, { action: 'out-vote' });
       if (g.mech === 'out' && g.sub === 'vote') return outVoteReveal();
       if (g.mech === 'out' && g.sub === 'rescue') return outFinal();
+      if (g.mech === 'spotlie' && g.sub === 'write') return beginSpotTurns();
+      if (g.mech === 'spotlie' && g.sub === 'vote') return revealSpotTurn();
+      if (g.mech === 'spotlie' && g.sub === 'turn-reveal') {
+        spotApproveAction(from, { turnId: g.spot && g.spot.turnId });
+        return spotNextAction(from, { turnId: g.spot && g.spot.turnId });
+      }
       return revealRound();
     }
     case 'accept-guess': {
@@ -2584,6 +2661,7 @@ function startGame(gameId) {
     H.tournSeenEntryIds = ensureScoreLedger().map(e => e.id);
   }
   resetBuzzer(true);
+  H.trapUsedLetters = [];
   S.phase = 'game';
   S.game = { id: gameId, mech: mechOf(g), title: g.title, round: 1, rounds: S.rounds };
   setupRound();
@@ -2641,6 +2719,29 @@ function setupRound() {
       list.unshift({ letter, at: Date.now(), code: S.code });
       localStorage.setItem('mg-letters-used', JSON.stringify(list.slice(0, 100)));
     } catch (e) {}
+  } else if (mech === 'lettertrap') {
+    const cfg = letterTrapCfg();
+    base.prompt = pickPrompt(S.game.id, bank);
+    base.roundId = base.instanceId;
+    base.cfg = { mode: cfg.mode, letter: cfg.letter, dur: cfg.dur };
+    base.dur = cfg.dur;
+    if (cfg.mode === 'manual') base.bannedLetter = cfg.letter;
+    else {
+      H.trapUsedLetters = Array.isArray(H.trapUsedLetters) ? H.trapUsedLetters : [];
+      let pool = LETTER_POOL.filter(l => !TRAP_RARE.includes(l) && !H.trapUsedLetters.includes(l));
+      if (!pool.length) { H.trapUsedLetters = []; pool = LETTER_POOL.filter(l => !TRAP_RARE.includes(l)); }
+      base.bannedLetter = pool[Math.floor(Math.random() * pool.length)];
+      H.trapUsedLetters.push(base.bannedLetter);
+    }
+  } else if (mech === 'spotlie') {
+    const cfg = spotLieCfg(), domain = spotDomain(cfg.domain);
+    base.sub = 'write'; base.roundId = base.instanceId;
+    base.cfg = { domain: domain.id, writeDur: cfg.writeDur, voteDur: cfg.voteDur };
+    base.domain = domain.id; base.domainTitle = domain.title; base.prompt = domain.hint;
+    base.dur = cfg.writeDur;
+    base.spot = { queue: [], completed: [], skipped: [], ownerId: null, turnId: '', options: null,
+      turnReveal: null, totalDelta: {}, stats: {} };
+    H.secret = { spotEntries: {}, spotDrafts: {} };
   } else if (mech === 'draw' || mech === 'forbidden') {
     const actor = players[(round - 1) % players.length];
     base.actorId = actor.id; base.guesses = []; base.img = null; base.clues = [];
@@ -2665,6 +2766,7 @@ function eligibleIds() {
   let ids = (g.participants && g.participants.length ? g.participants : activePlayers().map(p => p.id))
     .filter(id => { const p = playerById(id); return p && (p.online !== false || g.submitted.includes(id)); });
   if ((g.mech === 'draw' || g.mech === 'forbidden') && g.sub === 'play') ids = ids.filter(id => id !== g.actorId);
+  if (g.mech === 'spotlie' && g.sub === 'vote') ids = ids.filter(id => id !== (g.spot && g.spot.ownerId));
   if (g.mech === 'photo' && g.sub === 'vote' && (g.photos || []).length < 2) ids = [];
   return ids;
 }
@@ -2677,7 +2779,13 @@ function maybeCompleteRound() {
     if (g.mech === 'letters') { judgeLetters(); return true; }
     revealRound(); return true;
   }
-  if (g.sub === 'vote') { if (g.mech === 'out') outVoteReveal(); else revealRound(); return true; }
+  if (g.mech === 'spotlie' && g.sub === 'write') { beginSpotTurns(); return true; }
+  if (g.sub === 'vote') {
+    if (g.mech === 'out') outVoteReveal();
+    else if (g.mech === 'spotlie') revealSpotTurn();
+    else revealRound();
+    return true;
+  }
   if (g.sub === 'collect' && g.mech === 'letters') { judgeLetters(); return true; }
   return false;
 }
@@ -2690,6 +2798,15 @@ function gameAction(type, from, data) {
   const isParticipant = !g.participants || g.participants.includes(from);
   if (g.mech === 'letters' && type === 'letters-submit') return lettersSubmitAction(from, data || {});
   if (g.mech === 'letters' && type === 'letters-toggle') return lettersToggleAction(from, data || {});
+  if (g.mech === 'lettertrap' && type === 'answer' && data.draft) {
+    if (!isParticipant || g.sub !== 'play') return;
+    if (g.endsAt && Date.now() > g.endsAt + 1500) return;
+    const draftText = String(data.value || '').trim().slice(0, 220);
+    if (draftText || !g.submitted.includes(from)) H.answers[from] = draftText;
+    return; // مسودة صامتة عند المضيف؛ فراغ ما بعد الإرسال لا يمسح الجملة النهائية
+  }
+  if (g.mech === 'spotlie' && type === 'spot-submit') return spotSubmitAction(from, data);
+  if (g.mech === 'spotlie' && type === 'spot-vote') return spotVoteAction(from, data);
   if (type === 'answer' && g.sub === 'play') {
     if (!isParticipant) return;
     if (g.endsAt && Date.now() > g.endsAt + 1500) return; // بعد الوقت بمهلة شبكة قصيرة
@@ -2697,7 +2814,8 @@ function gameAction(type, from, data) {
     if (g.mech === 'draw' || g.mech === 'forbidden') return guessAction(from, data.text);
     if (g.mech === 'photo') { if (!/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(String(data.value || '')) || String(data.value).length > 400000) return; }
     else if (data.value == null || String(data.value).trim() === '') return; // إجابة فارغة لا تُحسب
-    H.answers[from] = data.value; H.answerAt = H.answerAt || {}; H.answerAt[from] = Date.now();
+    H.answers[from] = g.mech === 'lettertrap' ? String(data.value).trim().slice(0, 220) : data.value;
+    H.answerAt = H.answerAt || {}; H.answerAt[from] = Date.now();
     if (!g.submitted.includes(from)) g.submitted.push(from);
     if (allSubmitted()) {
       if (g.mech === 'photo') { g.endsAt = Date.now() - 1; return; }
@@ -2790,7 +2908,7 @@ function applyScores(delta, opts) {
   const base = cleanDelta(delta);
   const applied = {};
   Object.entries(base).forEach(([pid, pts]) => { applied[pid] = Math.round(pts * mult * 10000) / 10000; });
-  upsertLedgerEntry(ledger, { id: entryId, kind: 'round', gameId: g.id, title: g.title || '', mech: g.mech,
+  upsertLedgerEntry(ledger, { id: entryId, kind: opts.kind || 'round', gameId: g.id, title: g.title || '', mech: g.mech,
     roundId: g.roundId || g.instanceId || '', instanceId: g.instanceId || '', round: g.round, baseDelta: base, delta: applied, mult,
     statsDone: existing ? !!existing.statsDone : false, at: existing ? existing.at : Date.now() }, !!opts.replace);
   syncFlatScoreLedger();
@@ -2898,9 +3016,232 @@ function lettersToggleAction(from, data) {
     g.reveal.rows.sort((a, b) => b.pts - a.pts); }
   pushState();
 }
+
+// ---------- «ممنوع الحرف»: فحص واعتماد زلّة ----------
+function recomputeTrapJudge(g) {
+  const entries = (g.trapJudge && g.trapJudge.entries) || [];
+  const anySlip = entries.some(e => e.status === 'slip');
+  const delta = {};
+  entries.forEach(e => {
+    e.pts = e.status === 'clean' ? 3 + (anySlip ? 1 : 0) : 0;
+    delta[e.pid] = e.pts;
+  });
+  if (g.trapJudge) { g.trapJudge.delta = delta; g.trapJudge.anySlip = anySlip; }
+  return delta;
+}
+function trapRows(g) {
+  const mult = (g.trapJudge && g.trapJudge.mult) || 1;
+  return [...((g.trapJudge && g.trapJudge.entries) || [])]
+    .sort((a, b) => b.pts - a.pts)
+    .map(e => ({ label: `${e.emoji} ${e.name}`,
+      detail: e.status === 'clean' ? 'جملة سليمة ✅' : e.status === 'slip' ? `زلّة: فيها حرف «${g.bannedLetter}» ⛔` : 'جملة ناقصة/قصيرة — لا نقاط',
+      pts: e.pts }));
+}
+function revealLetterTrap() {
+  const g = S.game;
+  const pids = (g.participants && g.participants.length ? g.participants : S.players.map(p => p.id))
+    .filter(id => playerById(id));
+  const entries = pids.map(pid => {
+    const p = playerById(pid), judged = trapJudgeText(H.answers[pid] || '', g.bannedLetter);
+    return { pid, name: p ? p.name : 'لاعب', emoji: p ? p.emoji : '🙂', ...judged,
+      autoStatus: judged.status, decision: null, decidedBy: null, pts: 0 };
+  });
+  g.trapJudge = { entries, delta: {}, decisions: {}, mult: 1, anySlip: false };
+  const delta = recomputeTrapJudge(g);
+  const mult = applyScores(delta);
+  g.trapJudge.mult = mult;
+  recordRoundStats(delta);
+  g.sub = 'reveal'; g.endsAt = null;
+  g.reveal = { rows: trapRows(g), delta, mult };
+  g.revealNote = `الحرف الممنوع: «${g.bannedLetter}» — السليم ٣ نقاط${g.trapJudge.anySlip ? ' + نقطة إضافية لوجود زلّة' : ''}`;
+  sndWhistle(); pushState();
+}
+function trapDecisionAction(from, data) {
+  const g = S && S.game;
+  if (!isHost || !g || g.mech !== 'lettertrap' || g.sub !== 'reveal' || !g.trapJudge) return;
+  if (data.roundId && data.roundId !== (g.roundId || g.instanceId)) return;
+  const pid = data.pid, decision = data.decision;
+  if (!['approve','cancel'].includes(decision)) return;
+  g.trapJudge.decisions = g.trapJudge.decisions || {};
+  const reject = msg => { if (from !== me.id) sendPriv(from, 'card-msg', { msg }); else toast(msg); };
+  if (g.trapJudge.decisions[pid]) return reject('حُسمت هذه الزلّة أصلًا — أول قرار مضيف يقفلها');
+  const entry = g.trapJudge.entries.find(e => e.pid === pid);
+  if (!entry || entry.autoStatus !== 'slip') return reject('هذه ليست زلّة قابلة للاعتماد أو الإلغاء');
+  g.trapJudge.decisions[pid] = { decision, by: from, at: Date.now(), roundId: g.roundId || g.instanceId };
+  entry.decision = decision; entry.decidedBy = from;
+  entry.status = decision === 'cancel' ? 'clean' : 'slip';
+  const delta = recomputeTrapJudge(g);
+  const mult = applyScores(delta, { replace: true }); // قيد الجولة نفسه، لا تكرار
+  g.trapJudge.mult = mult;
+  g.reveal = { rows: trapRows(g), delta, mult };
+  g.revealNote = `الحرف الممنوع: «${g.bannedLetter}» — السليم ٣ نقاط${g.trapJudge.anySlip ? ' + نقطة إضافية لوجود زلّة' : ''}`;
+  pushState();
+}
+// ---------- «المعلومة الكاذبة»: كتابة سرية ثم دور لكل صاحب جمل ----------
+function cleanSpotEntry(data) {
+  const sentences = Array.isArray(data && data.sentences)
+    ? data.sentences.slice(0, 3).map(x => String(x || '').trim().slice(0, 140)) : [];
+  const lieIndex = Number(data && data.lieIndex);
+  if (sentences.length !== 3 || sentences.some(x => trapNorm(x).replace(/ /g, '').length < 3)) return null;
+  if (!Number.isInteger(lieIndex) || lieIndex < 0 || lieIndex > 2) return null;
+  return { sentences, lieIndex };
+}
+function spotSubmitAction(from, data) {
+  const g = S.game;
+  if (!g || g.mech !== 'spotlie' || g.sub !== 'write') return;
+  if (g.participants && !g.participants.includes(from)) return; // متأخر يتفرج
+  if (data.roundId && data.roundId !== (g.roundId || g.instanceId)) return;
+  if (g.endsAt && Date.now() > g.endsAt + 1500) return;
+  const entry = cleanSpotEntry(data);
+  H.secret = H.secret || {}; H.secret.spotEntries = H.secret.spotEntries || {}; H.secret.spotDrafts = H.secret.spotDrafts || {};
+  if (data.draft) {
+    if (entry && g.submitted.includes(from)) H.secret.spotEntries[from] = entry; // تحديث بعد إرسال
+    else if (entry) H.secret.spotDrafts[from] = entry;
+    return;
+  } // مسودة كاملة صامتة عند المضيف فقط
+  if (!entry) return;
+  H.secret.spotEntries[from] = entry; delete H.secret.spotDrafts[from];
+  H.answerAt = H.answerAt || {}; H.answerAt[from] = Date.now();
+  if (!g.submitted.includes(from)) g.submitted.push(from);
+  if (allSubmitted()) return beginSpotTurns();
+  return pushState(); // عدّاد فقط؛ الجمل والفبركة عند المضيف ولا تُبث
+}
+function beginSpotTurns() {
+  if (!isHost) return;
+  const g = S.game; if (!g || g.mech !== 'spotlie' || g.sub !== 'write') return;
+  H.secret = H.secret || {}; H.secret.spotEntries = H.secret.spotEntries || {}; H.secret.spotDrafts = H.secret.spotDrafts || {};
+  // مسودة كاملة لم تُرسل قبل انتهاء الوقت تُعتمد، والناقص يُتخطى دون تجميد
+  Object.entries(H.secret.spotDrafts).forEach(([pid, entry]) => {
+    if (!H.secret.spotEntries[pid] && cleanSpotEntry(entry)) H.secret.spotEntries[pid] = entry;
+  });
+  const participants = (g.participants || []).filter(id => playerById(id));
+  g.spot = g.spot || { completed: [], skipped: [], totalDelta: {}, stats: {} };
+  g.spot.queue = participants.filter(id => H.secret.spotEntries[id]);
+  g.spot.skipped = participants.filter(id => !H.secret.spotEntries[id]);
+  g.spot.completed = []; g.spot.totalDelta = {}; g.spot.stats = {};
+  startNextSpotTurn();
+}
+function startNextSpotTurn() {
+  const g = S.game; if (!g || g.mech !== 'spotlie') return;
+  H.secret = H.secret || {}; H.secret.spotEntries = H.secret.spotEntries || {};
+  while (g.spot.queue.length) {
+    const ownerId = g.spot.queue[0];
+    const entry = H.secret.spotEntries[ownerId];
+    if (!playerById(ownerId) || !entry) {
+      g.spot.queue.shift();
+      if (!g.spot.skipped.includes(ownerId)) g.spot.skipped.push(ownerId);
+      continue;
+    }
+    const order = shuffle([0, 1, 2]); // ترتيب معروض ثابت لهذا الدور عند كل الأجهزة والتلفزيون
+    H.secret.spotOrder = order;
+    H.secret.spotLieDisplay = order.indexOf(entry.lieIndex);
+    H.votes = {};
+    g.spot.ownerId = ownerId;
+    g.spot.turnId = (g.instanceId || '') + ':' + ownerId;
+    g.spot.options = order.map(i => entry.sentences[i]);
+    g.spot.turnReveal = null;
+    g.sub = 'vote'; g.submitted = [];
+    g.dur = (g.cfg && g.cfg.voteDur) || 30;
+    g.endsAt = Date.now() + g.dur * 1000;
+    g.prompt = 'أي جملة هي الفبركة؟';
+    pushState(); return;
+  }
+  finishSpotLie();
+}
+function spotVoteAction(from, data) {
+  const g = S.game;
+  if (!g || g.mech !== 'spotlie' || g.sub !== 'vote' || !g.spot) return;
+  if (g.participants && !g.participants.includes(from)) return;
+  if (from === g.spot.ownerId) return; // صاحب الجمل لا يصوت على نفسه
+  if (data.turnId && data.turnId !== g.spot.turnId) return;
+  if (g.endsAt && Date.now() > g.endsAt + 1500) return;
+  const value = Number(data.value);
+  if (!Number.isInteger(value) || value < 0 || value > 2 || H.votes[from] != null) return;
+  H.votes[from] = value; H.answerAt = H.answerAt || {}; H.answerAt[from] = Date.now();
+  if (!g.submitted.includes(from)) g.submitted.push(from);
+  if (allSubmitted()) return revealSpotTurn();
+  return pushState(); // عدّاد فقط؛ الأصوات عند المضيف حتى الكشف
+}
+function revealSpotTurn() {
+  if (!isHost) return;
+  const g = S.game;
+  if (!g || g.mech !== 'spotlie' || g.sub !== 'vote' || !g.spot || !g.spot.ownerId) return;
+  const ownerId = g.spot.ownerId, lieIndex = H.secret.spotLieDisplay;
+  const votes = { ...(H.votes || {}) };
+  const delta = {};
+  Object.entries(votes).forEach(([pid, value]) => {
+    if (value === lieIndex) delta[pid] = 2;
+    else delta[ownerId] = (delta[ownerId] || 0) + 1; // نقطة خداع عن كل مصوّت غلط
+  });
+  g.spot.turnReveal = { ownerId, turnId: g.spot.turnId, options: [...(g.spot.options || [])],
+    lieIndex, votes, delta, mult: g.final ? 2 : 1, approvedBy: null, approvedAt: null };
+  g.sub = 'turn-reveal'; g.endsAt = null;
+  sndWhistle(); pushState();
+}
+function spotApproveAction(from, data) {
+  const g = S && S.game;
+  if (!isHost || !g || g.mech !== 'spotlie' || g.sub !== 'turn-reveal' || !g.spot || !g.spot.turnReveal) return false;
+  if (data.turnId && data.turnId !== g.spot.turnId) return false;
+  const tr = g.spot.turnReveal;
+  if (tr.approvedBy) {
+    if (from !== me.id) sendPriv(from, 'card-msg', { msg: 'اعتُمدت نتيجة هذا الدور أصلًا' });
+    return true;
+  }
+  const entryId = 'round:' + (g.instanceId || '') + ':spot:' + tr.ownerId;
+  const mult = applyScores(tr.delta, { entryId, kind: 'subround' }); // قيد فرعي لكل صاحب دور
+  tr.mult = mult; tr.approvedBy = from; tr.approvedAt = Date.now();
+  if (!g.spot.completed.includes(tr.ownerId)) {
+    g.spot.completed.push(tr.ownerId);
+    Object.entries(tr.delta).forEach(([pid, pts]) => {
+      g.spot.totalDelta[pid] = (g.spot.totalDelta[pid] || 0) + pts;
+      const st = g.spot.stats[pid] || (g.spot.stats[pid] = { correct: 0, deceived: 0 });
+      if (pid === tr.ownerId) st.deceived += pts;
+      else if (pts === 2) st.correct++;
+    });
+    recordRoundStats(tr.delta);
+  }
+  pushState(); return true;
+}
+function spotNextAction(from, data) {
+  const g = S && S.game;
+  if (!isHost || !g || g.mech !== 'spotlie' || g.sub !== 'turn-reveal' || !g.spot) return;
+  if (data.turnId && data.turnId !== g.spot.turnId) return;
+  if (!g.spot.turnReveal || !g.spot.turnReveal.approvedBy) {
+    if (from !== me.id) sendPriv(from, 'card-msg', { msg: 'اعتمد نتيجة الدور أولًا ثم انتقل للتالي' });
+    else toast('اعتمد نتيجة الدور أولًا ثم انتقل للتالي');
+    return;
+  }
+  g.spot.queue = (g.spot.queue || []).filter(id => id !== g.spot.ownerId);
+  g.spot.ownerId = null; g.spot.options = null; g.spot.turnReveal = null; g.spot.turnId = '';
+  startNextSpotTurn();
+}
+function finishSpotLie() {
+  const g = S.game; if (!g || g.mech !== 'spotlie') return;
+  const participants = (g.participants || []).filter(id => playerById(id));
+  const total = (g.spot && g.spot.totalDelta) || {};
+  const rows = participants.map(pid => {
+    const p = playerById(pid), st = (g.spot.stats || {})[pid] || {};
+    const bits = [];
+    if (st.correct) bits.push(`كشف الفبركة ${st.correct} مرة`);
+    if (st.deceived) bits.push(`خدع ${st.deceived} مصوّت`);
+    if ((g.spot.skipped || []).includes(pid)) bits.push('تُخطي دوره لعدم اكتمال جُمَله');
+    return { label: p ? `${p.emoji} ${p.name}` : 'لاعب', detail: bits.join(' · '), pts: total[pid] || 0 };
+  }).sort((a, b) => b.pts - a.pts);
+  g.scored = true; g.sub = 'reveal'; g.endsAt = null; g.submitted = [];
+  g.reveal = { rows, delta: { ...total }, mult: g.final ? 2 : 1 };
+  g.revealNote = 'المصيب نقطتان، وصاحب الجمل نقطة خداع عن كل مصوّت غلط';
+  sndWhistle(); pushState();
+}
 function revealRound() {
   if (!isHost) return;
-  const g = S.game; if (!g || g.scored || g.sub === 'reveal') return; g.scored = true;
+  const g = S.game; if (!g || g.scored || g.sub === 'reveal') return;
+  if (g.mech === 'lettertrap') { g.scored = true; return revealLetterTrap(); }
+  if (g.mech === 'spotlie') {
+    if (g.sub === 'write') return beginSpotTurns();
+    if (g.sub === 'vote') return revealSpotTurn();
+    return;
+  }
+  g.scored = true;
   const mech = g.mech, delta = {}, rows = [];
   const name = pid => { const p = playerById(pid); return p ? `${p.emoji} ${p.name}` : 'لاعب'; };
   if (mech === 'majority') {
@@ -3071,8 +3412,13 @@ timers.host = setInterval(() => {
           g.photos = g.photoOrder.map(pid => ({ pid, img: H.answers[pid] })); pushState(); }
         else revealRound();
       } else revealRound();
-    } else if (g.sub === 'secret') { g.sub = 'vote'; g.submitted = []; g.dur = 30; g.endsAt = now + 30000; pushState(); }
-    else if (g.sub === 'vote') { if (g.mech === 'out') outVoteReveal(); else revealRound(); }
+    } else if (g.mech === 'spotlie' && g.sub === 'write') beginSpotTurns();
+    else if (g.sub === 'secret') { g.sub = 'vote'; g.submitted = []; g.dur = 30; g.endsAt = now + 30000; pushState(); }
+    else if (g.sub === 'vote') {
+      if (g.mech === 'out') outVoteReveal();
+      else if (g.mech === 'spotlie') revealSpotTurn();
+      else revealRound();
+    }
     else if (g.sub === 'rescue') outFinal();
   }
   if (S.phase === 'board' && S.board && S.board.open && !S.board.open.paused && !S.board.open.revealed &&
@@ -3452,7 +3798,7 @@ function whatsappSummary(title, lines) {
 // إنشاء عقدة جديدة عند كل تحديث حالة يُغلق كيبورد iOS ويقفز بالصفحة للأعلى.
 function setHtmlKeepFocus(container, html) {
   const ae = document.activeElement;
-  const keepField = (ae && container.contains(ae) && ae.id && /INPUT|TEXTAREA|SELECT/.test(ae.tagName) && !ae.closest('.answer-bar') && !ae.closest('.letters-form')) ? ae : null; // نموذج الفئات يُحفظ كاملًا في setAppHtml
+  const keepField = (ae && container.contains(ae) && ae.id && /INPUT|TEXTAREA|SELECT/.test(ae.tagName) && !ae.closest('.answer-bar') && !ae.closest('.letters-form') && !ae.closest('.spot-form')) ? ae : null; // نموذج الفئات يُحفظ كاملًا في setAppHtml
   const sel = keepField ? { start: keepField.selectionStart, end: keepField.selectionEnd } : null;
   container.innerHTML = html;
   if (!keepField) return;
@@ -3481,6 +3827,9 @@ function setAppHtml(html) {
     oldBars.set(b.dataset.answerField + '|' + b.dataset.answerCtx, b));
   const oldLettersForm = app.querySelector('.letters-form[data-letters-ctx]');
   const focusedLetterId = focusedAnswerField() && String(focusedAnswerField().id).startsWith('letter-in-')
+    ? focusedAnswerField().id : null;
+  const oldSpotForm = app.querySelector('.spot-form[data-spot-ctx]');
+  const focusedSpotId = focusedAnswerField() && String(focusedAnswerField().id).startsWith('spot-in-')
     ? focusedAnswerField().id : null;
   // إعادة استخدام عقد الصور المحمّلة نفسها بمفتاح ثابت (تصنيف/أيقونة) حتى لا تومض أو تُعاد عند الفلترة وتحديثات الحالة
   const keep = new Map();
@@ -3513,6 +3862,15 @@ function setAppHtml(html) {
     newLettersForm.replaceWith(oldLettersForm); // عقد الحقول نفسها: نص وتركيز وكيبورد بلا اهتزاز
     if (focusedLetterId) {
       const inp = document.getElementById(focusedLetterId);
+      if (inp && document.activeElement !== inp) inp.focus({ preventScroll: true });
+    }
+  }
+  const newSpotForm = app.querySelector('.spot-form[data-spot-ctx]');
+  if (oldSpotForm && newSpotForm && oldSpotForm !== newSpotForm &&
+      oldSpotForm.dataset.spotCtx === newSpotForm.dataset.spotCtx) {
+    newSpotForm.replaceWith(oldSpotForm); // حقول الجمل الثلاث نفسها: نص وتركيز واختيار فبركة بلا اهتزاز
+    if (focusedSpotId) {
+      const inp = document.getElementById(focusedSpotId);
       if (inp && document.activeElement !== inp) inp.focus({ preventScroll: true });
     }
   }
@@ -3655,7 +4013,7 @@ function homeHtml() {
     ${authBarHtml()}
     <div class="hero home-hero"><img class="app-icon lg" src="icons/icon-192.png" alt="أيقونة ألعاب المجلس الجماعية" decoding="async" fetchpriority="high">
       <h1>ألعاب المجلس الجماعية</h1>
-      <p class="hero-sub">13 لعبة جماعية · بدون تسجيل</p></div>
+      <p class="hero-sub">15 لعبة جماعية · بدون تسجيل</p></div>
     ${ui.waiting ? `<div class="card center"><div class="waiting"><span class="dot"></span> جارٍ الاتصال بالغرفة <span class="num">${esc(ui.code.toUpperCase())}</span>...</div></div>` : ''}
     ${ui.joinError ? `<div class="card center" style="border-color:var(--red)">${esc(ui.joinError)}</div>` : ''}
     <div class="card identity-card">
@@ -3778,6 +4136,8 @@ function lobbyHtml() {
     <div class="seg" data-rounds>${[3,5,7].map(n => `<button class="${S.rounds === n ? 'sel' : ''}" data-rounds-val="${n}" onclick="MG.setRounds(${n})"><span class="num">${n}</span> جولات</button>`).join('')}</div></div>`
   : `<p class="muted center">المضيف يختار اللعبة ويبدأ — استعدوا 🎉</p>`}
   ${S.selected === 'letters' ? lettersSettingsHtml('lobby') : ''}
+  ${S.selected === 'lettertrap' ? letterTrapSettingsHtml('lobby') : ''}
+  ${S.selected === 'spotlie' ? spotLieSettingsHtml('lobby') : ''}
   `}
   ${S.players.some(p => p.score > 0) ? `<h2>الترتيب الحالي</h2>${leaderboardHtml()}${scoreDetailHtml()}` : ''}`;
 }
@@ -3861,6 +4221,8 @@ function renderSheetInner() {
     </div>
     <div class="example">${esc(g.example)}</div>
     ${g.id === 'letters' ? lettersSettingsHtml('brief') : ''}
+    ${g.id === 'lettertrap' ? letterTrapSettingsHtml('brief') : ''}
+    ${g.id === 'spotlie' ? spotLieSettingsHtml('brief') : ''}
     ${g.generated && !g.saved ? `<div class="row" style="margin-top:14px;justify-content:center">
       <button class="btn sm ghost" onclick="MG.regen()">🔁 إعادة توليد</button>
       <button class="btn sm ghost" onclick="MG.saveGen()">💾 حفظ في قائمة الغرفة</button></div>` : ''}
@@ -3878,6 +4240,156 @@ function submittedNote(g) {
   return `<p class="muted center" data-submitted-note>${g.mech === 'letters' ? 'خلّص' : 'أجاب'} ${g.submitted.length} من ${total} — الإجابات مخفية حتى الكشف 🔒</p>`;
 }
 // ---------- «اسم حيوان جماد»: إعدادات ولعب وتصحيح ----------
+
+// ---------- إعدادات وشاشات «ممنوع الحرف» و«المعلومة الكاذبة» ----------
+function roundsSegHtml() {
+  return `<label class="lbl" style="margin-top:0">عدد الجولات (الأخيرة ×٢)</label>
+    <div class="seg" data-rounds>${[3,5,7].map(n => `<button class="${S.rounds === n ? 'sel' : ''}" data-rounds-val="${n}" onclick="MG.setRounds(${n})"><span class="num">${n}</span> جولات</button>`).join('')}</div>`;
+}
+function letterTrapSettingsHtml(where) {
+  const cfg = letterTrapCfg();
+  if (!amAnyHost() || ui.tv || isSpectator())
+    return `<div class="card letters-settings"><h3>⛔ إعدادات «ممنوع الحرف»</h3>
+      <p class="muted">الجولات: <span class="num">${S.rounds}</span> · المدة: <span class="num">${cfg.dur}</span> ثانية ·
+      الحرف: ${cfg.mode === 'manual' ? `يدوي «${esc(cfg.letter)}»` : 'قرعة تلقائية تستبعد ظ ذ ث ض غ'}</p>
+      <p class="muted small">جملة كاملة سليمة = ٣ نقاط، وإن زلّ لاعب أخذ كل سليم نقطة إضافية واحدة. الفارغة أو القصيرة جدًا بلا نقاط.</p></div>`;
+  return `<div class="card letters-settings"><h3>⛔ إعدادات «ممنوع الحرف»</h3>
+    ${roundsSegHtml()}
+    <label class="lbl">الحرف الممنوع</label>
+    <div class="seg">
+      <button class="${cfg.mode === 'auto' ? 'sel' : ''}" onclick="MG.setLetterTrap({mode:'auto'})">🎲 قرعة تلقائية</button>
+      <button class="${cfg.mode === 'manual' ? 'sel' : ''}" onclick="MG.setLetterTrap({mode:'manual'})">✋ اختيار يدوي</button>
+    </div>
+    <p class="muted small">القرعة تستبعد الحروف النادرة/الصعبة: ظ، ذ، ث، ض، غ. اليدوي يقدر يختار أي حرف:</p>
+    <div class="row letters-cat-chips">${LETTER_POOL.map(l =>
+      `<button class="filter-btn ${cfg.mode === 'manual' && cfg.letter === l ? 'sel' : ''}" onclick="MG.setLetterTrap({letter:'${l}'})">${l}</button>`).join('')}</div>
+    <label class="lbl">مدة الإجابة</label>
+    <div class="seg">${[15,20,30].map(n => `<button class="${cfg.dur === n ? 'sel' : ''}" onclick="MG.setLetterTrap({dur:${n}})"><span class="num">${n}</span> ثانية</button>`).join('')}</div>
+    <p class="muted small">جملة كاملة سليمة = ٣ نقاط، وإن زلّ لاعب أخذ كل سليم نقطة إضافية واحدة (لا تتضخم بعدد الزلّات). الفارغة أو القصيرة جدًا بلا نقاط، والمضيفون يقدرون اعتماد الزلّة أو إلغاءها عند الكشف.</p>
+  </div>`;
+}
+function spotLieSettingsHtml(where) {
+  const cfg = spotLieCfg(), domain = spotDomain(cfg.domain);
+  if (!amAnyHost() || ui.tv || isSpectator())
+    return `<div class="card letters-settings"><h3>🎭 إعدادات «المعلومة الكاذبة»</h3>
+      <p class="muted">المجال: ${esc(domain.title)} · الجولات: <span class="num">${S.rounds}</span> ·
+      الكتابة: <span class="num">${cfg.writeDur}</span> ثانية · التصويت: <span class="num">${cfg.voteDur}</span> ثانية</p>
+      <p class="muted small">${esc(domain.hint)}. المصيب نقطتان، وصاحب الجمل نقطة خداع عن كل مصوّت غلط.</p></div>`;
+  return `<div class="card letters-settings"><h3>🎭 إعدادات «المعلومة الكاذبة»</h3>
+    ${roundsSegHtml()}
+    <label class="lbl">مجال الجمل</label>
+    <div class="row letters-cat-chips">${(D.SPOTLIE_DOMAINS || []).map(d =>
+      `<button class="filter-btn ${cfg.domain === d.id ? 'sel' : ''}" onclick="MG.setSpotLie({domain:'${d.id}'})">${esc(d.title)}</button>`).join('')}</div>
+    <p class="muted small">${esc(domain.hint)}<br>${esc(domain.example)}</p>
+    <label class="lbl">مدة الكتابة السرية</label>
+    <div class="seg">${[45,60,90].map(n => `<button class="${cfg.writeDur === n ? 'sel' : ''}" onclick="MG.setSpotLie({writeDur:${n}})"><span class="num">${n}</span> ثانية</button>`).join('')}</div>
+    <label class="lbl">مدة التصويت لكل صاحب جمل</label>
+    <div class="seg">${[20,30,45].map(n => `<button class="${cfg.voteDur === n ? 'sel' : ''}" onclick="MG.setSpotLie({voteDur:${n}})"><span class="num">${n}</span> ثانية</button>`).join('')}</div>
+    <p class="muted small">كل مشارك يكتب حقيقتين وفبركة سرًا، ثم تُعرض جمل كل واحد دورًا بعد دور. المصيب نقطتان، وصاحب الجمل نقطة خداع عن كل مصوّت غلط، والجولة الأخيرة ×٢.</p>
+  </div>`;
+}
+function highlightTrapText(text, banned) {
+  const bannedNorm = trapNorm(banned).replace(/ /g, '')[0] || '';
+  return [...String(text || '')].map(ch => {
+    const n = trapNorm(ch).replace(/ /g, '');
+    return n && n === bannedNorm ? `<mark class="trap-mark">${esc(ch)}</mark>` : esc(ch);
+  }).join('');
+}
+function letterTrapRevealHtml(g) {
+  const judge = g.trapJudge || { entries: [], mult: 1 };
+  const canDecide = amAnyHost() && !ui.tv && !isSpectator();
+  return `<div class="prompt">النتيجة 🎉${judge.mult === 2 ? ' <span class="badge amber">مضاعفة ×٢</span>' : ''}</div>
+    <p class="center" style="font-size:1.15rem">الحرف الممنوع: <b class="trap-letter-inline">«${esc(g.bannedLetter)}»</b> —
+      السليم ٣ نقاط${judge.anySlip ? ' + نقطة إضافية لوجود زلّة' : ''}</p>
+    <div class="card">${judge.entries.map(e => `<div class="result-row trap-row">
+      <div style="flex:1"><b>${e.emoji} ${esc(e.name)}</b>
+        ${e.status === 'clean' ? '<span class="badge">✅ سليمة</span>' : e.status === 'slip' ? `<span class="badge trap-slip-badge">⛔ زلّة بالحرف «${esc(g.bannedLetter)}»</span>` : '<span class="badge amber">⚠️ ناقصة/قصيرة</span>'}
+        ${e.decision ? `<span class="badge blue">${e.decision === 'cancel' ? 'أُلغيت الزلّة بقرار مضيف' : 'اعتُمدت الزلّة بقرار مضيف'}</span>` : ''}
+        <div class="trap-answer">${e.text ? highlightTrapText(e.text, g.bannedLetter) : '<span class="muted">— ما وصلت إجابة</span>'}</div>
+        ${canDecide && e.autoStatus === 'slip' && !e.decision ? `<div class="row" style="margin-top:8px">
+          <button type="button" class="btn sm" onclick="MG.trapDecision('${e.pid}','approve')">✅ اعتماد الزلّة</button>
+          <button type="button" class="btn sm ghost" onclick="MG.trapDecision('${e.pid}','cancel')">↩️ إلغاء الزلّة</button></div>` : ''}
+      </div>
+      <span class="badge">+<span class="num">${fmtPts(e.pts * judge.mult)}</span></span>
+    </div>`).join('') || '<p class="muted center">ما وصلت إجابات هذه الجولة</p>'}</div>
+    <h2>لوحة الصدارة</h2>${leaderboardHtml()}
+    ${amAnyHost() && !ui.tv && !isSpectator() ? `<button class="btn big" style="margin-top:16px" onclick="MG.next()">${g.round >= g.rounds ? '🏆 شاشة التتويج' : 'الجولة التالية ⏭️'}</button>`
+      : '<p class="muted center">بانتظار المضيف للجولة التالية...</p>'}`;
+}
+function spotStatusHtml() {
+  const g = S.game;
+  const pool = g.participants ? S.players.filter(p => g.participants.includes(p.id)) : S.players;
+  return pool.filter(p => !(g.sub === 'vote' && g.spot && p.id === g.spot.ownerId)).map(p => {
+    const done = g.submitted.includes(p.id), inn = playerInSite(p);
+    const label = g.sub === 'write' ? (done ? '✅ خلّص!' : inn ? '✍️ يكتب...' : 'برا الموقع')
+      : (done ? 'صوّت ✅' : inn ? 'ينتظر ⏳' : 'برا الموقع');
+    return `<span class="chip letters-status-chip ${inn ? '' : 'out-player'}">${p.emoji} ${esc(p.name)} ${label}</span>`;
+  }).join('');
+}
+function spotWriteHtml(g) {
+  syncSpotContext();
+  const domain = spotDomain(g.domain), mine = g.submitted.includes(me.id);
+  const labels = ['الجملة الأولى', 'الجملة الثانية', 'الجملة الثالثة'];
+  return `<div class="prompt">🎭 اكتب حقيقتين وفبركة سرًا</div>
+    <div class="card"><b>المجال: ${esc(domain.title)}</b>
+      <p class="muted" style="margin-bottom:0">${esc(domain.hint)}<br>${esc(domain.example)}</p></div>
+    <div class="spot-form" data-spot-ctx="${esc(spotLocal.ctx)}">
+      ${labels.map((label, i) => `<label class="letter-field">
+        <span class="letter-cat">${label} ${spotLocal.lieIndex === i ? '<span class="badge trap-slip-badge">🤥 هذه فبركتي</span>' : ''}</span>
+        <input class="field spot-input" id="spot-in-${i}" type="text" maxlength="140" autocomplete="off"
+          placeholder="اكتب جملة كاملة…" enterkeyhint="${i === 2 ? 'done' : 'next'}"
+          value="${esc(spotLocal.values[i] || '')}" oninput="MG.spotInput(${i},this.value)"
+          onkeydown="MG.spotKey(event,${i})">
+        <button type="button" class="btn sm ${spotLocal.lieIndex === i ? 'amber' : 'ghost'}" data-spot-lie="${i}"
+          onclick="MG.spotLiePick(${i})">${spotLocal.lieIndex === i ? '🤥 هذه هي الفبركة' : 'اجعلها الفبركة'}</button>
+      </label>`).join('')}
+    </div>
+    <button type="button" class="btn big amber letters-stop" id="spot-submit-btn" onclick="MG.submitSpot(this)">
+      ${mine ? '✅ تم الإرسال سرًا — تحديث جُمَلي' : '🔒 إرسال الجمل سرًا'}</button>
+    <div class="sent-status center" data-spot-sent role="status" ${spotLocal.sentCtx === spotLocal.ctx ? '' : 'hidden'}>تم الإرسال ✅ جملك وفبركتك سرية حتى دورك 🔒</div>
+    <div class="row letters-status" data-spot-status>${spotStatusHtml()}</div>
+    ${submittedNote(g)}`;
+}
+function spotOptionsHtml(g, reveal) {
+  const options = reveal ? reveal.options : (g.spot && g.spot.options) || [];
+  const owner = playerById(reveal ? reveal.ownerId : g.spot && g.spot.ownerId);
+  const mine = g.submitted.includes(me.id);
+  const iAmOwner = !reveal && g.spot && g.spot.ownerId === me.id;
+  const nums = ['١', '٢', '٣'];
+  return `<div class="prompt">🎭 جمل ${owner ? owner.emoji + ' ' + esc(owner.name) : 'صاحب الدور'} — أي وحدة الفبركة؟</div>
+    <div class="spot-options">${options.map((text, i) => {
+      const voters = reveal ? Object.entries(reveal.votes || {}).filter(([, v]) => v === i).map(([pid]) => playerById(pid)).filter(Boolean) : [];
+      const isLie = reveal && reveal.lieIndex === i;
+      const inner = `<span class="spot-num num">${nums[i]}</span><span class="spot-text">${esc(text)}</span>
+        ${reveal ? `<span class="badge ${isLie ? 'trap-slip-badge' : ''}">${isLie ? '🤥 هذه الفبركة' : '✅ حقيقة'}</span>
+          <span class="muted small">${voters.length ? 'صوّت لها: ' + voters.map(p => p.emoji + ' ' + esc(p.name)).join('، ') : 'ما صوّت لها أحد'}</span>` : ''}`;
+      if (reveal || ui.tv || isSpectator() || iAmOwner || mine || (g.participants && !g.participants.includes(me.id)))
+        return `<div class="spot-option ${isLie ? 'is-lie' : ''}">${inner}</div>`;
+      return `<button type="button" class="spot-option vote-btn" onclick="MG.spotVote(${i},this)">${inner}</button>`;
+    }).join('')}</div>`;
+}
+function spotTurnRevealHtml(g) {
+  const tr = g.spot && g.spot.turnReveal;
+  if (!tr) return '<div class="card center">جارٍ تجهيز كشف الدور…</div>';
+  const owner = playerById(tr.ownerId);
+  const gains = Object.entries(tr.delta || {}).sort((a, b) => b[1] - a[1]);
+  return `${spotOptionsHtml(g, tr)}
+    <div class="card"><h3>نقاط هذا الدور${tr.mult === 2 ? ' <span class="badge amber">×٢</span>' : ''}</h3>
+      ${gains.length ? gains.map(([pid, pts]) => { const p = playerById(pid);
+        return `<div class="result-row"><b>${p ? p.emoji + ' ' + esc(p.name) : 'لاعب'}</b>
+          <span class="muted small">${pid === tr.ownerId ? 'نقاط خداع' : 'كشف الفبركة'}</span>
+          <span class="badge">+<span class="num">${fmtPts(pts * tr.mult)}</span></span></div>`; }).join('')
+        : '<p class="muted center">ما أحد صوّت في هذا الدور — لا نقاط</p>'}
+      <p class="muted small">المصيب نقطتان، و${owner ? esc(owner.name) : 'صاحب الجمل'} نقطة خداع عن كل مصوّت غلط.</p>
+      ${tr.approvedBy ? '<p class="center"><span class="badge">✅ اعتُمدت النتيجة في سجل الجولة</span></p>' : ''}
+    </div>
+    ${amAnyHost() && !ui.tv && !isSpectator() ? `<div class="grid2">
+      <button type="button" class="btn big" ${tr.approvedBy ? 'disabled' : ''} onclick="MG.spotApprove()">${tr.approvedBy ? '✅ معتمدة' : '✅ اعتماد النتيجة'}</button>
+      <button type="button" class="btn big amber" ${tr.approvedBy ? '' : 'disabled'} onclick="MG.spotNext()">الدور التالي ⏭️</button>
+    </div>` : '<p class="muted center">بانتظار اعتماد المضيف والانتقال للدور التالي...</p>'}
+    <h2>لوحة الصدارة</h2>${leaderboardHtml()}`;
+}
+
 function lettersSettingsHtml(where) {
   const cfg = lettersCfg();
   const allCats = [...LETTER_CATS_DEFAULT, ...cfg.cats.filter(c => !LETTER_CATS_DEFAULT.includes(c))];
@@ -4017,8 +4529,10 @@ function gameHtml() {
     <span class="row"><span class="chip">الجولة <span class="num">${g.round}</span> من <span class="num">${g.rounds}</span>${g.final ? ' <span class="badge amber">الأخيرة ×٢</span>' : ''}</span>
     ${FAST_MECHS.includes(g.mech) && g.sub !== 'reveal' ? buzzerToggleHtml() : ''}</span></div>`;
   if (g.mech === 'letters' && g.sub === 'reveal') return head + modBarHtml(g) + lettersReviewHtml(g);
+  if (g.mech === 'lettertrap' && g.sub === 'reveal') return head + modBarHtml(g) + letterTrapRevealHtml(g);
   if (g.sub === 'reveal') return head + modBarHtml(g) + revealHtml(g);
-  const timer = g.mech === 'letters' && g.sub === 'draw' ? ''
+  const timer = g.mech === 'spotlie' && g.sub === 'turn-reveal' ? ''
+    : g.mech === 'letters' && g.sub === 'draw' ? ''
     : g.mech === 'letters' && g.cfg && g.cfg.stop && g.sub === 'play' ? countupTimerHtml(g.startedAt)
     : timerHtml(g.endsAt, g.dur);
   if (ui.tv) {
@@ -4055,6 +4569,23 @@ function gameHtml() {
           <p class="muted">${g.cats.map(esc).join(' · ')}</p></div>
           <div class="row letters-status tv-status" data-letters-status>${lettersStatusHtml()}</div>`;
     }
+    else if (g.mech === 'lettertrap')
+      stage = `<div class="prompt">⛔ ${esc(g.prompt)}</div>
+        <div class="card center"><div class="muted">الحرف الممنوع</div><div class="letter-big trap-letter">«${esc(g.bannedLetter)}»</div>
+        <p class="muted">جملة كاملة دون هذا الحرف — الإجابات سرية على الجوالات حتى الكشف 🔒</p></div>`;
+    else if (g.mech === 'spotlie' && g.sub === 'write') {
+      const domain = spotDomain(g.domain);
+      stage = `<div class="prompt">🎭 المعلومة الكاذبة — ${esc(domain.title)}</div>
+        <div class="card center"><p style="font-size:1.4rem;font-weight:700">${esc(domain.hint)}</p>
+        <p class="muted">كل لاعب يكتب حقيقتين وفبركة سرًا من جواله — لا شيء يظهر هنا قبل دور صاحبه 🔒</p></div>
+        <div class="row letters-status tv-status" data-spot-status>${spotStatusHtml()}</div>`;
+    }
+    else if (g.mech === 'spotlie' && g.sub === 'vote')
+      stage = spotOptionsHtml(g, null) +
+        `<div class="row letters-status tv-status" data-spot-status>${spotStatusHtml()}</div>
+         <p class="muted center">التصويت سري من الجوالات — الأصوات والفبركة لا تظهر حتى الكشف 🔒</p>`;
+    else if (g.mech === 'spotlie' && g.sub === 'turn-reveal')
+      stage = spotTurnRevealHtml(g);
     else if (g.mech === 'truthlie')
       stage = `<div class="prompt">🤥 أي عبارة هي الكذبة؟</div>${g.options.map(o => `<div class="card center" style="font-size:1.3rem;font-weight:700">${esc(o)}</div>`).join('')}`;
     else if (g.mech === 'who' || (g.mech === 'out' && g.sub === 'vote'))
@@ -4062,14 +4593,45 @@ function gameHtml() {
     else
       stage = `<div class="prompt">${esc(g.prompt || '')}</div>`;
     return head + timer + (FAST_MECHS.includes(g.mech) ? buzzerWrapHtml() : '') + stage +
-      submittedNote(g) + `<p class="muted center">📱 التحكم من جوالات اللاعبين — هذه شاشة العرض</p>`;
+      (g.sub === 'turn-reveal' ? '' : submittedNote(g)) +
+      `<p class="muted center">📱 التحكم من جوالات اللاعبين — هذه شاشة العرض</p>`;
   }
   const mine = g.submitted.includes(me.id);
   const notParticipant = g.participants && !g.participants.includes(me.id) && !isSpectator();
   const draftKey = g.id + ':' + g.round + ':' + g.sub;
   if (ui.draftKey !== draftKey) { ui.draftKey = draftKey; ui.draft = ''; }
   let body = '';
-  if (g.mech === 'letters') {
+  if (notParticipant && ['lettertrap','spotlie'].includes(g.mech) && g.sub !== 'turn-reveal') {
+    body = g.mech === 'lettertrap'
+      ? `<div class="prompt">⛔ ${esc(g.prompt)}</div><div class="card center"><div class="muted">الحرف الممنوع</div>
+         <div class="letter-big trap-letter">«${esc(g.bannedLetter)}»</div><p class="muted">تتفرج هذه الجولة وتدخل من التالية 👀</p></div>${submittedNote(g)}`
+      : g.sub === 'write'
+        ? `<div class="card center"><div style="font-size:2.6rem">🎭</div><h3>اللاعبون يكتبون حقيقتين وفبركة سرًا</h3>
+           <p class="muted">تتفرج هذه الجولة وتدخل من التالية — الجمل لا تظهر قبل دور صاحبها 🔒</p></div>
+           <div class="row letters-status" data-spot-status>${spotStatusHtml()}</div>${submittedNote(g)}`
+        : spotOptionsHtml(g, null) + `<div class="row letters-status" data-spot-status>${spotStatusHtml()}</div>${submittedNote(g)}`;
+  } else if (g.mech === 'lettertrap') {
+    body = `<div class="prompt">⛔ ${esc(g.prompt)}</div>
+      <div class="card center trap-head"><div class="muted">الحرف الممنوع</div>
+        <div class="letter-big trap-letter">«${esc(g.bannedLetter)}»</div>
+        <p class="muted small">اكتب جملة كاملة (٣ كلمات على الأقل) دون هذا الحرف بأي صورة. السليم ٣ نقاط، وإن زلّ لاعب أخذ كل سليم نقطة إضافية.</p></div>
+      ${AnswerInputBar({ id: 'ans-in', big: true,
+          placeholder: mine ? 'وصلت جملتك — تقدر تحدّثها قبل الكشف' : 'اكتب جملة كاملة دون الحرف الممنوع…',
+          label: mine ? 'تحديث الجملة 🔒' : 'إرسال الجملة 🔒' })}
+      ${submittedNote(g)}`;
+  } else if (g.mech === 'spotlie' && g.sub === 'write') {
+    body = spotWriteHtml(g);
+  } else if (g.mech === 'spotlie' && g.sub === 'vote') {
+    const owner = playerById(g.spot && g.spot.ownerId);
+    body = spotOptionsHtml(g, null) +
+      (g.spot && g.spot.ownerId === me.id
+        ? '<p class="center muted">هذه جملك — البقية يصوتون سرًا، وأنت ما تصوت على نفسك 🎭</p>'
+        : mine ? '<p class="center" data-vote-done>✅ وصل تصويتك سرًا</p>'
+        : `<p class="muted center">صوّت على فبركة ${owner ? esc(owner.name) : 'صاحب الدور'} — صوتك مخفي حتى الكشف 🔒</p>`) +
+      `<div class="row letters-status" data-spot-status>${spotStatusHtml()}</div>` + submittedNote(g);
+  } else if (g.mech === 'spotlie' && g.sub === 'turn-reveal') {
+    body = spotTurnRevealHtml(g);
+  } else if (g.mech === 'letters') {
     body = lettersPlayHtml(g);
   } else if (g.mech === 'majority' || g.mech === 'five' || g.mech === 'closest' || g.mech === 'auction' || g.mech === 'emoji') {
     const ph = g.mech === 'majority' ? 'اكتب كلمة أو كلمتين' : g.mech === 'five' ? 'اكتب ٣ أشياء مفصولة بفاصلة' :
@@ -4172,7 +4734,7 @@ function gameHtml() {
   if (g.mech === 'draw')
     return `<div class="draw-layout"><div class="draw-top">${head}${timer}${modBarHtml(g)}${buzzerWrapHtml()}</div><div class="draw-body">${body}</div></div>`;
   return head + timer + modBarHtml(g) + (FAST_MECHS.includes(g.mech) ? buzzerWrapHtml() : '') +
-    (notParticipant ? '<div class="card center">👀 دخلت أثناء الجولة — تتفرج الحين وتدخل من الجولة التالية</div>' : '') + body;
+    (notParticipant && !['lettertrap','spotlie'].includes(g.mech) ? '<div class="card center">👀 دخلت أثناء الجولة — تتفرج الحين وتدخل من الجولة التالية</div>' : '') + body;
 }
 function revealHtml(g) {
   const r = g.reveal || { rows: [], mult: 1 };
@@ -4516,6 +5078,19 @@ function removePlayerData(pid) {
   }
   if (S.game) { S.game.submitted = (S.game.submitted||[]).filter(id => id !== pid);
     if (S.game.participants) S.game.participants = S.game.participants.filter(id => id !== pid); }
+  if (H && H.secret) {
+    if (H.secret.spotEntries) delete H.secret.spotEntries[pid];
+    if (H.secret.spotDrafts) delete H.secret.spotDrafts[pid];
+  }
+  if (isHost && S.game && S.game.mech === 'spotlie' && S.game.spot) {
+    const g = S.game;
+    g.spot.queue = (g.spot.queue || []).filter(id => id !== pid);
+    if (g.spot.ownerId === pid && ['vote','turn-reveal'].includes(g.sub)) {
+      if (!g.spot.skipped.includes(pid)) g.spot.skipped.push(pid);
+      g.spot.ownerId = null; g.spot.options = null; g.spot.turnReveal = null; g.spot.turnId = '';
+      startNextSpotTurn();
+    }
+  }
   // نقاط المزال تخرج من السجلين فلا ترجع له إن عاد بنفس الجهاز بعد تنظيف/طرد
   Object.values(ensureGameLedgers()).forEach(gl => (gl.entries || []).forEach(e => { if (e.delta) delete e.delta[pid]; })); syncFlatScoreLedger();
   if (S.tournament) { delete S.tournament.scores[pid]; delete S.tournament.cards[pid];
@@ -4802,7 +5377,20 @@ window.MG = {
   regen() { if (isHost) generateGame(); },
   saveGen() { if (!isHost) return; const g = S.generated.find(x => x.id === ui.briefFor); if (g) { g.saved = true; pushState(); renderSheet(); toast('حُفظت في قائمة الغرفة 💾'); } },
   draft(v, id) { ui.draft = v; if (id) answerLocal.values[id] = v; },
-  answerInput(id, v) { answerLocal.values[id] = v; ui.draft = v; },
+  answerInput(id, v) {
+    answerLocal.values[id] = v; ui.draft = v;
+    const g = S && S.game;
+    if (id === 'ans-in' && g && g.mech === 'lettertrap' && g.sub === 'play') {
+      clearTimeout(answerLocal._trapDraftTimer);
+      const scheduled = String(v || '').trim().slice(0, 220);
+      answerLocal._trapDraftTimer = setTimeout(() => {
+        const gg = S && S.game;
+        if (gg && gg.mech === 'lettertrap' && gg.sub === 'play' && scheduled &&
+            String(answerLocal.values[id] || '').trim() === scheduled)
+          sendAct('answer', { value: scheduled, draft: true });
+      }, 900); // مسودة صامتة: انتهاء الوقت لا يضيّع جملة مكتوبة لم تُرسل
+    }
+  },
   // إرسال متفائل موحّد: إفراغ فوري + «تم الإرسال» محليًا + بقاء التركيز،
   // والإرسال الفعلي بالخلفية بحارس تكرار وtimeout وretry دون فقدان النص عند الفشل
   submitAnswerBar(id) {
@@ -4998,6 +5586,118 @@ window.MG = {
       toast('تعذر إرسال ستوب — تحقق من الاتصال واضغط مجددًا');
     });
   },
+  setLetterTrap(patch) {
+    if (!amAnyHost() || !S || S.phase !== 'lobby') return;
+    this.modSend('set-lettertrap', patch || {});
+    if (ui.briefFor === 'lettertrap') setTimeout(() => renderSheet(), isHost ? 0 : 350);
+  },
+  setSpotLie(patch) {
+    if (!amAnyHost() || !S || S.phase !== 'lobby') return;
+    this.modSend('set-spotlie', patch || {});
+    if (ui.briefFor === 'spotlie') setTimeout(() => renderSheet(), isHost ? 0 : 350);
+  },
+  trapDecision(pid, decision) {
+    if (!amAnyHost() || isSpectator() || ui.tv || !S || !S.game || S.game.mech !== 'lettertrap') return;
+    this.modSend('trap-decision', { pid, decision, roundId: S.game.roundId || S.game.instanceId || '' });
+  },
+  spotInput(i, v) {
+    syncSpotContext();
+    spotLocal.values[i] = v; // حالة محلية فقط: صفر إعادة رسم أثناء الكتابة
+    clearTimeout(spotLocal._draftTimer);
+    spotLocal._draftTimer = setTimeout(() => {
+      const g = S && S.game;
+      if (!g || g.mech !== 'spotlie' || g.sub !== 'write' || spotLocal.lieIndex == null) return;
+      const sentences = [0,1,2].map(j => {
+        const el = document.getElementById('spot-in-' + j);
+        return String((el && el.value) || spotLocal.values[j] || '').trim();
+      });
+      if (sentences.every(x => x))
+        sendAct('spot-submit', { sentences, lieIndex: spotLocal.lieIndex, draft: true,
+          roundId: g.roundId || g.instanceId || '' });
+    }, 900);
+  },
+  spotKey(event, i) {
+    if (!event || event.key !== 'Enter') return;
+    event.preventDefault();
+    if (i < 2) {
+      const next = document.getElementById('spot-in-' + (i + 1));
+      if (next) next.focus({ preventScroll: true });
+    } else this.submitSpot(document.getElementById('spot-submit-btn'));
+  },
+  spotLiePick(i) {
+    syncSpotContext();
+    spotLocal.lieIndex = i;
+    document.querySelectorAll('[data-spot-lie]').forEach(btn => {
+      const selected = Number(btn.dataset.spotLie) === i;
+      btn.classList.toggle('amber', selected);
+      btn.classList.toggle('ghost', !selected);
+      btn.textContent = selected ? '🤥 هذه هي الفبركة' : 'اجعلها الفبركة';
+    });
+    this.spotInput(i, spotLocal.values[i] || '');
+  },
+  submitSpot(btn) {
+    if (isSpectator() || ui.tv || !S || !S.game || S.game.mech !== 'spotlie' || S.game.sub !== 'write') return;
+    const g = S.game;
+    if (g.participants && !g.participants.includes(me.id)) return toast('تتفرج هذه الجولة وتدخل من التالية 👀');
+    syncSpotContext();
+    const sentences = [0,1,2].map(i => {
+      const el = document.getElementById('spot-in-' + i);
+      return String((el && el.value) || spotLocal.values[i] || '').trim();
+    });
+    const emptyIdx = sentences.findIndex(x => trapNorm(x).replace(/ /g, '').length < 3);
+    if (emptyIdx >= 0) {
+      toast('اكتب الجمل الثلاث كاملة أولًا');
+      const el = document.getElementById('spot-in-' + emptyIdx);
+      if (el) el.focus({ preventScroll: true });
+      return;
+    }
+    if (spotLocal.lieIndex == null) return toast('اختر أي جملة هي الفبركة 🤥');
+    const wasMine = g.submitted.includes(me.id);
+    spotLocal.sentCtx = spotLocal.ctx;
+    const sent = document.querySelector('[data-spot-sent]');
+    if (sent) sent.hidden = false;
+    if (btn) btn.textContent = '✅ تم الإرسال سرًا — تحديث جُمَلي';
+    if (!wasMine) g.submitted.push(me.id);
+    updateLightDom();
+    const dedupe = 'spot:' + spotLocal.ctx + ':' + sentences.join('|') + ':' + spotLocal.lieIndex;
+    sendActReliable('spot-submit', { sentences, lieIndex: spotLocal.lieIndex,
+      roundId: g.roundId || g.instanceId || '' }, dedupe).then(ok => {
+      if (ok) return;
+      if (S.game && !wasMine) S.game.submitted = S.game.submitted.filter(id => id !== me.id);
+      spotLocal.sentCtx = '';
+      render();
+      const s2 = document.querySelector('[data-spot-sent]');
+      if (s2) { s2.hidden = false; s2.textContent = 'تعذر الإرسال — جملك محفوظة في الحقول، تحقق من الاتصال واضغط مجددًا'; }
+      toast('تعذر إرسال الجمل — تحقق من الاتصال واضغط مجددًا');
+    });
+  },
+  spotVote(value, btn) {
+    const g = S && S.game;
+    if (isSpectator() || ui.tv || !g || g.mech !== 'spotlie' || g.sub !== 'vote' || !g.spot) return;
+    if (g.spot.ownerId === me.id || g.submitted.includes(me.id)) return;
+    if (g.participants && !g.participants.includes(me.id)) return;
+    if (btn) btn.classList.add('sel');
+    document.querySelectorAll('button.spot-option').forEach(b => { b.disabled = true; });
+    if (!g.submitted.includes(me.id)) g.submitted.push(me.id);
+    updateLightDom();
+    sendActReliable('spot-vote', { value, turnId: g.spot.turnId },
+      'spot-vote:' + g.spot.turnId).then(ok => {
+        if (ok) return;
+        if (S.game) S.game.submitted = S.game.submitted.filter(id => id !== me.id);
+        toast('تعذر إرسال تصويتك — تحقق من الاتصال وحاول مجددًا');
+        render();
+      });
+  },
+  spotApprove() {
+    const g = S && S.game;
+    if (amAnyHost() && g && g.mech === 'spotlie' && g.spot)
+      this.modSend('spot-approve', { turnId: g.spot.turnId || '' });
+  },
+  spotNext() {
+    const g = S && S.game;
+    if (amAnyHost() && g && g.mech === 'spotlie' && g.spot)
+      this.modSend('spot-next', { turnId: g.spot.turnId || '' });
+  },
   refetchWord() {
     const g = S && S.game;
     if (!isActorRound(g) || isSpectator() || ui.tv) return;
@@ -5124,7 +5824,7 @@ if (location.hostname === 'localhost' || new URLSearchParams(location.search).ha
   get channelState() { return channel ? channel.state : null; }, cloudStatusText,
   render, renderSheet, syncWakeLock, cleanupRoomRuntime, AnswerInputBar, answerLocal, sendActReliable,
   drawState, drawRemote, applyDrawEvent, requestDrawSnapshot, paintDrawView, queueDrawFlush,
-  lettersLocal, rebuildScoresFromLedger, ensureScoreLedger, ensureGameLedgers, computeScoreBreakdown, applyScores, recordTournamentGame, requestRoundWord, ensureRoundWord, applyWordPriv, myWordReady, hostWordPayload, deliverRoundWord,
+  lettersLocal, spotLocal, letterTrapCfg, spotLieCfg, trapJudgeText, trapNorm, rebuildScoresFromLedger, ensureScoreLedger, ensureGameLedgers, computeScoreBreakdown, applyScores, recordTournamentGame, requestRoundWord, ensureRoundWord, applyWordPriv, myWordReady, hostWordPayload, deliverRoundWord,
   get priv() { return priv; }, playerInSite, presenceGroups, notePresence, featuredGame, absentSince, get shadowHost() { return shadowHost; }, coHostIds, hostIds, amAnyHost, promoteSelf, modAction, scheduleHostSync, get privPendingWord() { return privPendingWord; }, get wordReq() { return wordReq; }, lettersKey, lettersValid, normLetters, lettersCfg, recomputeLettersJudge, applyLettersStop, flushLettersSubmit, hostAction,
   get renderError() { return renderError; },
   get wakeLockHeld() { return !!wakeLock; },
