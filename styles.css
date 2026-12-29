@@ -760,3 +760,104 @@ body{overflow-x:clip}
   .lobby-games.view-grid{grid-template-columns:repeat(auto-fill,minmax(min(190px,100%),1fr))}
   .home-games-grid{grid-template-columns:repeat(auto-fill,minmax(min(190px,100%),1fr))}
 }
+
+/* ===== مراجعة بصرية شاملة v39: هيدر واحد/بداية/لوبي/شبكة/شريط سفلي ===== */
+.meta-icon{width:14px;height:14px;flex:none;vertical-align:-2px}
+.badge .meta-icon,.chip .meta-icon{margin-inline-end:2px}
+.excluded-note{display:flex;align-items:center;justify-content:center;gap:6px;flex-wrap:wrap}
+/* بداية: توست سفلي مستقل وحشوة أخيرة آمنة وزر إيموجي واضح */
+.notice{top:auto;bottom:calc(118px + var(--safe-b) + var(--kb));left:50%;right:auto;transform:translateX(-50%);width:max-content;max-width:min(92vw,480px);text-align:center}
+.home-wrap{padding-bottom:calc(52px + var(--safe-b))}
+.create-card{padding-bottom:calc(22px + var(--safe-b));overflow:visible}
+.emoji-picker-btn{width:100%;min-height:52px;display:flex;align-items:center;justify-content:space-between;gap:10px;background:var(--card2);border:1.5px solid var(--line);color:var(--text);border-radius:12px;padding:10px 14px;font-size:1rem;font-weight:800}
+.emoji-current{font-size:1.55rem;line-height:1;margin-inline-start:auto}
+.emoji-chev{color:var(--muted)}
+.identity-emoji .emoji-row{margin-top:10px}
+.identity-emoji .emoji-btn.sel{border-color:var(--green);box-shadow:inset 0 0 0 1px var(--green)}
+/* هيدر مثبت واحد معتم: شعار صغير + كود نسخ | متصل | ألعاب/تواجد/المزيد */
+.header{position:sticky;top:0;z-index:40;background:#0B0F19;border-bottom:1px solid rgba(255,255,255,.07);padding:calc(7px + var(--safe-t)) 12px 7px;overflow:visible}
+body[data-theme="oled"] .header{background:#05080F}
+.header-in{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:nowrap;min-width:0}
+.header-start,.header-mid,.header-end{display:inline-flex;align-items:center;gap:8px;flex:none;min-width:0}
+.header-mid{flex:0 1 auto}
+.header .app-icon.sm{width:34px;height:34px;border-radius:10px;flex:none}
+.header .chip,.header .tool-btn,.header .icon-btn,.header .presence-bar{height:36px;min-height:36px;max-height:36px;padding-top:0;padding-bottom:0;flex:none;white-space:nowrap}
+.header .code-chip{display:inline-flex;align-items:center;gap:6px;background:var(--card);border:1px solid rgba(255,255,255,.12);color:var(--text);border-radius:999px;padding-inline:11px;font-weight:800;letter-spacing:1.5px;cursor:pointer}
+.header .code-chip .meta-icon{color:var(--muted)}
+.header .conn-chip{padding-inline:11px}
+.header .games-btn{background:transparent;border:1px solid rgba(16,201,141,.55);color:#5EE8B5;border-radius:999px;padding-inline:13px;font-weight:800}
+.header .games-btn.on{background:rgba(16,201,141,.14)}
+.header .presence-bar{padding-inline:10px;gap:6px;font-size:.86rem}
+.header .more-btn{width:36px;border-radius:999px}
+.header .fullscreen-btn{border-radius:999px;padding-inline:13px}
+.presence-list{inset-inline:auto 0;width:min(88vw,480px);z-index:65}
+.more-menu{top:calc(100% + 6px);z-index:70}
+/* كرت كود: صفان متساويان */
+.room-card{overflow:clip;min-width:0}
+.room-info{min-width:0}
+.room-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;width:100%;margin:12px 0}
+.room-actions-single{grid-template-columns:minmax(0,1fr)}
+.room-actions .btn{width:100%;min-width:0;min-height:48px;padding:10px 8px;line-height:1.45;white-space:normal;overflow-wrap:anywhere}
+.lobby-tools{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:12px 0 6px;min-width:0}
+.lobby-tools .tool-btn{min-height:44px;white-space:normal;overflow-wrap:anywhere}
+/* كروت إعداد/بطولة/لوحة وجولات داخل حدودها */
+.card,.tourney-card,.letters-settings{min-width:0;max-width:100%;overflow-x:clip}
+.tourney-card .row,.letters-settings .row{min-width:0}
+.tourney-card select.field{min-width:0;flex:1 1 140px}
+.seg{display:flex;gap:8px;flex-wrap:wrap;min-width:0;max-width:100%}
+.seg button{min-width:0;white-space:normal;overflow-wrap:anywhere}
+.seg[data-rounds]{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));width:100%}
+.seg[data-rounds] button{width:100%;padding-inline:8px}
+.cat-grid{grid-template-columns:repeat(auto-fill,minmax(min(150px,100%),1fr));overflow-x:clip;min-width:0}
+/* شبكة ألعاب مرنة بلا قص وصف أخير كامل */
+.games,.lobby-games,.home-games-grid{overflow-x:clip;min-width:0;grid-auto-rows:1fr}
+.game-card{min-width:0;width:100%;height:100%;overflow:visible}
+.game-card .t,.game-card .d{max-width:100%;white-space:normal;overflow-wrap:break-word}
+.game-card .d{display:block;-webkit-line-clamp:unset;line-clamp:unset;overflow:visible}
+.game-meta{min-width:0;max-width:100%}
+.game-meta .badge{display:inline-flex;align-items:center;gap:4px;white-space:normal;overflow-wrap:anywhere}
+/* شريط بدء معتم وحشوة قائمة كاملة وملاحظة داخل حاويته */
+.bottom-bar{left:12px;right:12px;bottom:calc(var(--safe-b) + var(--kb) + 10px);z-index:45;background:linear-gradient(180deg,#101827 0%,#0B0F19 58%);border:1px solid rgba(255,255,255,.12);padding:12px 14px}
+.bottom-bar-in{display:flex;flex-direction:column;gap:8px;align-items:stretch;min-width:0}
+.bottom-bar .btn.big{width:100%;min-height:60px;white-space:normal;overflow-wrap:anywhere;line-height:1.45}
+.bottom-note{margin:0;padding:0 4px 2px;line-height:1.6;overflow-wrap:anywhere}
+.wrap.lobby-wrap{padding-bottom:calc(196px + var(--safe-b) + var(--kb-offset,0px))}
+html{scroll-padding-bottom:calc(196px + var(--safe-b))}
+@media(max-width:640px){
+  .games,.lobby-games.view-grid,.home-games-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+  .lobby-games.view-list{grid-template-columns:minmax(0,1fr)}
+  .header{padding-inline:10px}
+  .header-in{gap:6px}
+  .header-start,.header-mid,.header-end{gap:6px}
+  .header .app-icon.sm{width:32px;height:32px}
+  .header .chip,.header .tool-btn,.header .icon-btn,.header .presence-bar{height:34px;min-height:34px;max-height:34px;font-size:.84rem}
+  .header .code-chip{padding-inline:8px;gap:4px;letter-spacing:1px}
+  .header .conn-chip{padding-inline:8px;gap:5px}
+  .header .games-btn{padding-inline:9px}
+  .header .presence-bar{padding-inline:7px;gap:4px}
+  .header .more-btn{width:34px}
+  .presence-chev{display:none}
+  .room-actions{gap:8px}
+  .bottom-bar{left:10px;right:10px}
+}
+@media(max-width:430px){
+  /* التواجد يبقى ظاهرًا بعدّاداته؛ النص الكامل في القائمة المنسدلة وaria-label */
+  .presence-side{font-size:0}
+  .presence-bar .num{font-size:.84rem}
+  .header .display-chip{display:none}
+}
+@media(max-width:360px){
+  .header{padding-inline:8px}
+  .header-in,.header-start,.header-mid,.header-end{gap:5px}
+  .header .chip,.header .tool-btn,.header .presence-bar{font-size:.8rem}
+  .header .code-chip{padding-inline:7px}
+  .header .conn-chip{padding-inline:7px}
+  .header .games-btn{padding-inline:8px}
+  .room-card{padding-inline:12px}
+  .room-actions .btn{font-size:.9rem;padding-inline:6px}
+  .game-card{padding:14px 10px}
+}
+@media(min-width:641px){
+  .lobby-games.view-grid,.home-games-grid{grid-template-columns:repeat(auto-fill,minmax(min(190px,100%),1fr))}
+  .header.tv .app-icon.sm{width:36px;height:36px}
+}

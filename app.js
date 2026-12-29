@@ -13,6 +13,12 @@ const norm = s => String(s || '').trim().toLowerCase()
   .replace(/[^\u0600-\u06FFa-z0-9 ]/g, '').replace(/\s+/g, ' ').trim();
 const fmtPts = n => { const v = Math.round((Number(n) || 0) * 100) / 100; return Number.isInteger(v) ? String(v) : String(v).replace(/0+$/, '').replace(/\.$/, ''); };
 const EMOJIS = ['🦁','🦊','🐼','🦉','🐸','🦄','🐙','🦋','🌟','🔥','⚽','🎮','🍉','🚀','🎨','🦜','🐬','🍓','🏀','👑'];
+const metaIcon = kind => '<svg class="meta-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + ({
+  users:'<circle cx="9" cy="8" r="3.2"/><path d="M3.5 19c.7-3 2.7-4.5 5.5-4.5S13.8 16 14.5 19"/><path d="M16 5.4a3.2 3.2 0 0 1 0 5.9M17.5 14.8c1.7.6 2.7 2 3.1 4.2"/>',
+  clock:'<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',
+  ban:'<circle cx="12" cy="12" r="8.5"/><path d="M6 6l12 12"/>',
+  copy:'<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>'
+}[kind] || '') + '</svg>';
 const TEAM_SUGGEST = ['الصقور','التمور','الذيب','الأسود','النجوم','الفرسان'];
 const TEAM_EMOJI = ['🦅','🌴','🐺','🦁','⭐','🐎'];
 
@@ -60,9 +66,9 @@ function presenceBarHtml() {
         ${outside.map(p => `<div class="presence-name out-name">${p.emoji} ${esc(p.name)} <span class="badge out-badge">برا</span></div>`).join('') || '<div class="muted small">الكل داخل 🎉</div>'}</div>
     </div>` : '';
   return `<span class="presence-wrap"><button type="button" class="presence-bar" data-presence-bar onclick="MG.togglePresence()" aria-expanded="${!!ui.presenceOpen}" aria-label="مؤشر التواجد: داخل الموقع ${inside.length}، برا الموقع ${outside.length}">
-    <span><span class="dot"></span> داخل <b class="num" data-presence-in>${inside.length}</b></span>
+    <span class="presence-side"><span class="dot"></span> داخل <b class="num" data-presence-in>${inside.length}</b></span>
     <span class="presence-sep">·</span>
-    <span><span class="dot ${outside.length ? 'off' : 'grey'}"></span> برا <b class="num" data-presence-out>${outside.length}</b></span>
+    <span class="presence-side"><span class="dot ${outside.length ? 'off' : 'grey'}"></span> برا <b class="num" data-presence-out>${outside.length}</b></span>
     <span class="presence-chev">${ui.presenceOpen ? '▲' : '▼'}</span></button>${list}</span>`;
 }
 function updatePresenceDom() {
@@ -124,7 +130,7 @@ let ui = { screen: 'home', mode: 'create', code: new URLSearchParams(location.se
   filter: 'all', tv: displayRequested, muted: lsGet('mg-muted') === '1', draft: '', draftKey: '',
   briefFor: null, hideBrief: false, catFilter: 'all', catSearch: '', boardCfg: null, joinError: '', waiting: false,
   familyMode: lsGet('mg-family') === '1', showHistory: false, showPlayed: false, customOpen: false, lastFxId: 0,
-  moreOpen: false, season: 'all', homeFilter: 'all', showQr: null, presenceOpen: false,
+  moreOpen: false, emojiOpen: false, season: 'all', homeFilter: 'all', showQr: null, presenceOpen: false,
   gamesView: lsGet('mg-games-view') === 'list' ? 'list' : 'grid',
   theme: ['majlis','oled','derby'].includes(lsGet('mg-theme')) ? lsGet('mg-theme') : (displayRequested ? 'oled' : 'majlis'), tourneyGames: 3, cardTarget: '', showScoreDetail: false,
   lettersCatDraft: '',
@@ -1160,7 +1166,7 @@ function updateLightDom() {
   const startBtn = q('[data-start-btn]');
   if (startBtn) {
     const g = gameDef(S.selected);
-    startBtn.innerHTML = '▶️ ابدأ «' + esc(g ? g.title : '') + '» — <span class="num" data-ready-count>' +
+    startBtn.innerHTML = 'ابدأ «' + esc(g ? g.title : '') + '» — <span class="num" data-ready-count>' +
       activePlayers().length + '</span> جاهز';
     startBtn.disabled = !(g && activePlayers().length >= (g.min || 1));
   }
@@ -1769,7 +1775,7 @@ function playedRoundsHtml() {
     return '<div class="card center muted">لسا ما فيه جولات محفوظة — أول جولة تلعبونها بتتسجل هنا، وأسئلتها ما تتكرر بعدها 🚫🔁</div>';
   return `<div class="card">
     <div class="row" style="justify-content:space-between">
-      <h3 style="margin:0">🗂️ الجولات السابقة (<span class="num">${list.length}</span>)</h3>
+      <h3 style="margin:0">الجولات السابقة (<span class="num">${list.length}</span>)</h3>
       <button class="tool-btn" style="color:#FF8A94" onclick="MG.clearPlayedRounds()">🗑️ مسح سجل الجولات</button>
     </div>
     <p class="muted small">أسئلة هذه الجولات مستبعدة تلقائيًا من الجولات الجاية حتى تنفد فيُعاد تدوير الأقدم. ${authUser ? 'السجل محفوظ في حسابك ومتزامن عبر أجهزتك ☁️' : 'السجل على هذا الجهاز — سجّل دخولك لحفظه عبر أجهزتك ☁️'}</p>
@@ -2146,7 +2152,7 @@ async function handleAuthCallback() {
       authUser = session.user;
       if (isRecovery) { ui.authRecovery = true; ui.authOpen = true; ui.authMsg = 'اكتب كلمة مرور جديدة لحسابك 🔑'; renderSheet(); render(); return true; }
       ui.authOpen = false; ui.authMsg = ''; renderSheet();
-      if (changed) notice('أهلًا ' + authDisplayName() + ' ☁️ جارٍ مزامنة جولاتك وحزمك');
+      if (changed) notice('أهلًا ' + authDisplayName() + ' · جارٍ مزامنة جولاتك وحزمك');
       render(); syncCloud(); // إنشاء/تحديث profiles ودمج السجل والحزم تلقائيًا
     }
     return true;
@@ -2164,7 +2170,7 @@ function initAuth() {
       history.replaceState(null, '', location.pathname + location.search); // تنظيف رابط الدخول السحري
     if (changed || event === 'SIGNED_IN') {
       ui.authOpen = false; renderSheet();
-      notice('أهلًا ' + authDisplayName() + ' ☁️ جارٍ مزامنة جولاتك وحزمك');
+      notice('أهلًا ' + authDisplayName() + ' · جارٍ مزامنة جولاتك وحزمك');
       clearTimerRef('cloudKick');
       timers.cloudKick = setTimeout(() => { timers.cloudKick = null; syncCloud(); }, 0); // خارج رد النداء حتى لا يتعارض مع قفل الجلسة
     }
@@ -2188,7 +2194,7 @@ function initAuth() {
 }
 function authBarHtml() {
   if (!authUser)
-    return `<div class="auth-bar"><button class="btn ghost sm auth-login-btn" onclick="MG.openAuth()">☁️ تسجيل الدخول لحفظ جولاتك</button></div>`;
+    return `<div class="auth-bar"><button class="btn ghost sm auth-login-btn" onclick="MG.openAuth()">تسجيل الدخول لحفظ جولاتك</button></div>`;
   const av = authAvatar();
   return `<div class="auth-bar"><span class="auth-chip">
     ${av ? `<img class="auth-avatar" src="${esc(av)}" alt="" decoding="async" loading="lazy">` : `<span class="auth-emoji">${esc(me.emoji)}</span>`}
@@ -2239,7 +2245,7 @@ function authSheetHtml() {
     ${signup ? '' : `<div class="row" style="justify-content:center;margin-top:10px">
       <button class="tool-btn" onclick="MG.forgotPass()">نسيت كلمة المرور؟</button>
       <button class="tool-btn" onclick="MG.resendConfirm()">إعادة إرسال تأكيد البريد</button></div>`}
-    <button class="btn ghost big" style="margin-top:14px" onclick="MG.closeAuth()">العب كضيف 🎲</button>
+    <button class="btn ghost big" style="margin-top:14px" onclick="MG.closeAuth()">العب كضيف</button>
    </div></div>`;
 }
 
@@ -2579,11 +2585,11 @@ function tournamentHtml(compact) {
   if (!t) {
     if (!isHost || S.phase !== 'lobby') return '';
     return `<div class="card tourney-card">
-      <h3>🏆 بطولة المجلس</h3>
+      <h3>بطولة المجلس</h3>
       <p class="muted small">سلسلة ألعاب بنقاط تراكمية، ولكل لاعب ٣ بطاقات تكتيكية مرة واحدة بالبطولة: مضاعفة ×٢، سرقة ٥، تجميد خصم. لوحة الأسئلة لا تضيف نقاط بطولة.</p>
       <div class="row"><span class="muted">عدد الألعاب:</span>
         <span class="seg">${[3,5].map(n => `<button class="${ui.tourneyGames === n ? 'sel' : ''}" onclick="MG.setTourneyGames(${n})"><span class="num">${n}</span></button>`).join('')}</span>
-        <button class="btn amber" onclick="MG.startTournament()">🏆 ابدأ البطولة</button></div>
+        <button class="btn amber" onclick="MG.startTournament()">ابدأ البطولة</button></div>
     </div>`;
   }
   const rows = tournamentStandings();
@@ -2592,7 +2598,7 @@ function tournamentHtml(compact) {
   const target = others.some(p => p.id === ui.cardTarget) ? ui.cardTarget : (others[0] || {}).id;
   return `<div class="card tourney-card">
     <div class="row" style="justify-content:space-between">
-      <h3 style="margin:0">🏆 بطولة المجلس — لعبة <span class="num">${Math.min(t.played.length + 1, t.total)}</span> من <span class="num">${t.total}</span></h3>
+      <h3 style="margin:0">بطولة المجلس — لعبة <span class="num">${Math.min(t.played.length + 1, t.total)}</span> من <span class="num">${t.total}</span></h3>
       ${isHost ? '<button class="tool-btn" onclick="MG.endTournament()">إنهاء البطولة</button>' : ''}
     </div>
     <div class="lb" style="margin-top:10px">${rows.map((p, i) => `<div class="lb-row ${i === 0 ? 'first' : ''}">
@@ -2600,7 +2606,7 @@ function tournamentHtml(compact) {
       <span class="nm">${esc(p.name)}${p.id === me.id ? ' (أنت)' : ''}${t.armedDouble[p.id] ? ' <span class="badge amber">×٢ مفعّلة</span>' : ''}${t.frozen[p.id] ? ' <span class="badge blue">🧊 مجمّد</span>' : ''}</span>
       <b class="num">${fmtPts(p.tScore)}</b></div>`).join('')}</div>
     ${t.played.length ? `<p class="muted small">انلعبت: ${t.played.map(g => esc(g.title)).join(' ← ')}</p>` : ''}
-    ${!compact && t.active && !ui.tv && !isSpectator() ? `<h3>🃏 بطاقاتك التكتيكية (مرة واحدة بالبطولة)</h3>
+    ${!compact && t.active && !ui.tv && !isSpectator() ? `<h3>بطاقاتك التكتيكية (مرة واحدة بالبطولة)</h3>
     <div class="row">
       <button class="btn sm amber" ${myCards.double ? '' : 'disabled'} onclick="MG.useCard('double',null,this)">🃏 مضاعفة ×٢ ${myCards.double ? '' : '(مستخدمة)'}</button>
       ${others.length ? `<select class="field" style="width:auto;flex:1;min-width:140px" onchange="MG.setCardTarget(this.value)">
@@ -2620,14 +2626,14 @@ function tournamentPodiumHtml() {
   const lines = rows.map((p, i) => `${['🥇','🥈','🥉'][i] || '▫️'} ${p.emoji} ${p.name}: ${fmtPts(p.tScore)} نقطة بطولة`);
   lines.push(`🏆 الألعاب: ${t.played.map(g => g.title).join('، ')}`);
   ui._summary = { title: 'بطولة المجلس', lines };
-  return `<h1 class="center">🏆 بطل المجلس</h1>
+  return `<h1 class="center">بطل المجلس</h1>
     ${champ ? `<div class="podium"><div class="pod p1"><div class="medal">👑</div><div class="em">${champ.emoji}</div>
       <div><b>${esc(champ.name)}</b></div><div class="num" style="font-size:1.6rem;font-weight:800">${fmtPts(champ.tScore)}</div>
       <div class="small" style="color:var(--amber);font-weight:700">بطل بطولة المجلس</div></div></div>` : ''}
     ${tournamentHtml(true)}
     <div class="grid2" style="margin-top:18px">
-      ${isSpectator() ? '<div class="card center" style="margin:0">📺 شاشة عرض فقط — الملخص عند المضيف واللاعبين</div>' : `<button class="btn amber big" onclick="MG.copySummaryStored()" data-summary-title="بطولة المجلس">📲 نسخ ملخص الواتساب</button>`}
-      ${isHost ? '<button class="btn big" onclick="MG.finishTournament()">🎲 رجوع للألعاب</button>'
+      ${isSpectator() ? '<div class="card center" style="margin:0">📺 شاشة عرض فقط — الملخص عند المضيف واللاعبين</div>' : `<button class="btn amber big" onclick="MG.copySummaryStored()" data-summary-title="بطولة المجلس">نسخ ملخص الواتساب</button>`}
+      ${isHost ? '<button class="btn big" onclick="MG.finishTournament()">رجوع للألعاب</button>'
         : '<div class="card center" style="margin:0">المضيف يرجع بكم للألعاب — خلكم في الغرفة 🎉</div>'}
     </div>`;
 }
@@ -4033,56 +4039,49 @@ function generateGame() {
 function myPlayer() { return S ? playerById(me.id) : null; }
 function headerHtml() {
   if (!S) return '';
+  const conn = `<span class="chip conn-chip"><span class="dot ${connShown ? '' : 'off'}"></span>${connShown ? (ui.hostOnline === false && !isHost ? 'المضيف غير متصل' : 'متصل') : 'إعادة اتصال'}</span>`;
+  const codeBtn = `<button type="button" class="chip code-chip num" onclick="MG.copyCode()" title="نسخ كود الغرفة" aria-label="نسخ كود الغرفة ${esc(S.code)}">${esc(S.code)}${metaIcon('copy')}</button>`;
   if (isSpectator()) return `<div class="header tv display-header"><div class="header-in">
-    <span class="brand"><img class="app-icon sm" src="icons/icon-192.png" alt="" aria-hidden="true" decoding="async"> <span class="brand-text">ألعاب المجلس</span></span>
-    <span class="header-primary">
-      <span class="chip code-chip num" title="كود الغرفة">${esc(S.code)}</span>
-      <span class="chip conn-chip"><span class="dot ${connShown ? '' : 'off'}"></span>${connShown ? (ui.hostOnline === false && !isHost ? 'المضيف غير متصل ⏳' : 'متصل') : 'إعادة اتصال'}</span>
-      <span class="chip display-chip">📺 شاشة عرض فقط</span>
-    </span>
-    <span class="spacer"></span>
-    ${presenceBarHtml()}
-    <button class="tool-btn fullscreen-btn" onclick="MG.fullscreen()">⛶ ملء الشاشة</button>
+    <span class="header-start"><img class="app-icon sm" src="icons/icon-192.png" alt="" aria-hidden="true" decoding="async">${codeBtn}</span>
+    <span class="header-mid">${conn}<span class="chip display-chip">شاشة عرض فقط</span></span>
+    <span class="header-end">${presenceBarHtml()}<button class="tool-btn fullscreen-btn" onclick="MG.fullscreen()">ملء الشاشة</button></span>
   </div></div>`;
   return `<div class="header ${ui.tv ? 'tv' : ''}"><div class="header-in">
-    <span class="brand"><img class="app-icon sm" src="icons/icon-192.png" alt="" aria-hidden="true" decoding="async"> <span class="brand-text">ألعاب المجلس</span></span>
-    <span class="header-primary">
-      <span class="chip code-chip num" title="كود الغرفة">${esc(S.code)}</span>
-      <button class="icon-btn" onclick="MG.copyCode()" title="نسخ الكود" aria-label="نسخ كود الغرفة">📋</button>
-      <span class="chip conn-chip"><span class="dot ${connShown ? '' : 'off'}"></span>${connShown ? (ui.hostOnline === false && !isHost ? 'المضيف غير متصل ⏳' : 'متصل') : 'إعادة اتصال'}</span>
-      ${amAnyHost() ? `<button class="tool-btn games-btn ${S.phase === 'lobby' ? 'on' : ''}" onclick="MG.goToLobby()" title="العودة لاختيار الألعاب دون تفكيك الغرفة أو فقدان الجولة">🎲 الألعاب</button>` : ''}
+    <span class="header-start"><img class="app-icon sm" src="icons/icon-192.png" alt="" aria-hidden="true" decoding="async">${codeBtn}</span>
+    <span class="header-mid">${conn}</span>
+    <span class="header-end">
+      ${amAnyHost() ? `<button class="tool-btn games-btn ${S.phase === 'lobby' ? 'on' : ''}" onclick="MG.goToLobby()" title="العودة لاختيار الألعاب دون تفكيك الغرفة أو فقدان الجولة">الألعاب</button>` : ''}
+      ${presenceBarHtml()}
+      <button class="icon-btn more-btn ${ui.moreOpen ? 'on' : ''}" onclick="MG.toggleMore()" title="المزيد" aria-label="قائمة المزيد" aria-expanded="${ui.moreOpen}">⋯</button>
     </span>
-    <span class="spacer"></span>
-    ${S.tournament ? `<span class="chip tourney-chip" title="تقدم البطولة">🏆 <span class="num">${S.tournament.played.length}/${S.tournament.total}</span></span>` : ''}
-    ${presenceBarHtml()}
-    <button class="icon-btn more-btn ${ui.moreOpen ? 'on' : ''}" onclick="MG.toggleMore()" title="المزيد" aria-label="قائمة المزيد" aria-expanded="${ui.moreOpen}">⋯</button>
   </div>${ui.moreOpen ? moreMenuHtml() : ''}</div>`;
 }
 function moreMenuHtml() {
   const p = myPlayer();
   const item = (fn, label, cls) => `<button class="more-item ${cls || ''}" onclick="${fn}">${label}</button>`;
   return `<div class="more-menu" role="menu">
-    ${p ? `<div class="more-head">${p.emoji} ${esc(p.name)} — ⭐ <span class="num">${fmtPts(p.score)}</span> نقطة${isHost ? ' · 👑 مضيف أساسي' : (amAnyHost() ? ' · 🛡️ مضيف مساعد' : '')}</div>` : ''}
-    ${item('MG.toggleTv()', ui.tv ? '📱 إيقاف وضع التلفزيون (شاشة العرض)' : '📺 وضع التلفزيون / شاشة المجلس')}
-    ${item('MG.toggleMute()', ui.muted ? '🔇 الصوت: مكتوم' : '🔊 الصوت: شغال')}
-    ${S.phase === 'lobby' ? item('MG.toggleHistory()', '🏆 أفضل النتائج') : ''}
-    ${S.phase === 'lobby' ? item('MG.togglePlayed()', '🗂️ الجولات السابقة') : ''}
-    ${isHost && S.phase === 'lobby' ? item('MG.resetScores()', '🔄 إعادة ضبط النقاط') : ''}
-    ${amAnyHost() && S.phase === 'game' && S.game && S.game.sub === 'reveal' ? item('MG.next()', '⏭️ الجولة التالية') : ''}
-    ${amAnyHost() ? item('MG.resyncRoom()', '🔄 إعادة مزامنة الغرفة') : ''}
-    <div class="more-head">🎨 مظهر المجلس</div>
-    ${item("MG.setTheme('majlis')", (ui.theme === 'majlis' ? '✓ ' : '') + '🌙 ليلة المجلس')}
-    ${item("MG.setTheme('oled')", (ui.theme === 'oled' ? '✓ ' : '') + '📺 أسود التلفزيون')}
-    ${item("MG.setTheme('derby')", (ui.theme === 'derby' ? '✓ ' : '') + '🔵 ديربي ملكي / أزرق')}
-    ${amAnyHost() && S.phase === 'board' ? item("MG.boardAct('undo')", '↩️ تراجع عن آخر خانة') : ''}
-    ${amAnyHost() && S.phase === 'board' ? item("MG.boardAct('end-board')", '🏁 إنهاء اللوحة') : ''}
-    ${isHost && S.buzzer && S.buzzer.enabled ? item('MG.reopenBuzzer()', '🔁 إعادة فتح الجرس') : ''}
+    ${S.tournament ? `<div class="more-head">بطولة المجلس: لعبة <span class="num">${Math.min(S.tournament.played.length + 1, S.tournament.total)}</span> من <span class="num">${S.tournament.total}</span></div>` : ''}
+    ${p ? `<div class="more-head">${p.emoji} ${esc(p.name)} — <span class="num">${fmtPts(p.score)}</span> نقطة${isHost ? ' · مضيف أساسي' : (amAnyHost() ? ' · مضيف مساعد' : '')}</div>` : ''}
+    ${item('MG.toggleTv()', ui.tv ? 'إيقاف وضع التلفزيون (شاشة العرض)' : 'وضع التلفزيون / شاشة المجلس')}
+    ${item('MG.toggleMute()', ui.muted ? 'الصوت: مكتوم' : 'الصوت: شغال')}
+    ${S.phase === 'lobby' ? item('MG.toggleHistory()', 'أفضل النتائج') : ''}
+    ${S.phase === 'lobby' ? item('MG.togglePlayed()', 'الجولات السابقة') : ''}
+    ${isHost && S.phase === 'lobby' ? item('MG.resetScores()', 'إعادة ضبط النقاط') : ''}
+    ${amAnyHost() && S.phase === 'game' && S.game && S.game.sub === 'reveal' ? item('MG.next()', 'الجولة التالية') : ''}
+    ${amAnyHost() ? item('MG.resyncRoom()', 'إعادة مزامنة الغرفة') : ''}
+    <div class="more-head">مظهر المجلس</div>
+    ${item("MG.setTheme('majlis')", (ui.theme === 'majlis' ? '✓ ' : '') + 'ليلة المجلس')}
+    ${item("MG.setTheme('oled')", (ui.theme === 'oled' ? '✓ ' : '') + 'أسود التلفزيون')}
+    ${item("MG.setTheme('derby')", (ui.theme === 'derby' ? '✓ ' : '') + 'ديربي ملكي / أزرق')}
+    ${amAnyHost() && S.phase === 'board' ? item("MG.boardAct('undo')", 'تراجع عن آخر خانة') : ''}
+    ${amAnyHost() && S.phase === 'board' ? item("MG.boardAct('end-board')", 'إنهاء اللوحة') : ''}
+    ${isHost && S.buzzer && S.buzzer.enabled ? item('MG.reopenBuzzer()', 'إعادة فتح الجرس') : ''}
     ${authUser
       ? `<div class="more-head">${authAvatar() ? `<img class="auth-avatar" src="${esc(authAvatar())}" alt="" decoding="async" loading="lazy">` : esc(me.emoji)} ${esc(authDisplayName())}<div class="muted small">${cloudStatusText()}</div></div>`
-        + item('MG.syncNow()', '🔄 مزامنة حسابي الآن')
-        + item('MG.signOut()', '☁️ تسجيل الخروج (يبقى لعبك كضيف)')
-      : item('MG.openAuth()', '☁️ تسجيل الدخول لحفظ جولاتك')}
-    ${item('MG.leave()', '🚪 مغادرة الغرفة', 'danger')}
+        + item('MG.syncNow()', 'مزامنة حسابي الآن')
+        + item('MG.signOut()', 'تسجيل الخروج (يبقى لعبك كضيف)')
+      : item('MG.openAuth()', 'تسجيل الدخول لحفظ جولاتك')}
+    ${item('MG.leave()', 'مغادرة الغرفة', 'danger')}
   </div>`;
 }
 let lastTimerKnown = null; // آخر رقم معروف: تأخر tick/مزامنة لا يعرض --
@@ -4140,12 +4139,12 @@ function leaderboardHtml() {
 // تفصيل نقاط كل لعبة عند الطلب: أرقام المضيف المبثوثة كما هي، لا حساب عند الضيف.
 function scoreDetailHtml() {
   const rows = Array.isArray(S.scoreBreakdown) ? S.scoreBreakdown : [];
-  const btn = `<div class="center" style="margin-top:12px"><button class="btn ghost" onclick="MG.toggleScoreDetail()">🧾 تفصيل نقاط كل لعبة ${ui.showScoreDetail ? '▲' : '▼'}</button></div>`;
+  const btn = `<div class="center" style="margin-top:12px"><button class="btn ghost" onclick="MG.toggleScoreDetail()">تفصيل نقاط كل لعبة ${ui.showScoreDetail ? '▲' : '▼'}</button></div>`;
   if (!ui.showScoreDetail) return btn;
   if (!rows.length) return btn + '<p class="muted center small">لسا ما انحسبت نقاط أي لعبة في هذه الغرفة.</p>';
   const players = [...S.players].sort((a, b) => b.score - a.score);
   return btn + `<div class="card score-detail" data-score-detail>
-    <h3 style="margin-top:0">🧾 تفصيل النقاط حسب اللعبة</h3>
+    <h3 style="margin-top:0">تفصيل النقاط حسب اللعبة</h3>
     <div style="overflow-x:auto"><table class="score-detail-table">
       <thead><tr><th>اللعبة</th>${players.map(p => `<th>${p.emoji} ${esc(p.name)}</th>`).join('')}</tr></thead>
       <tbody>${rows.map(r => `<tr><th>${esc(r.title)}${r.rounds ? ` <span class="muted small">(<span class="num">${r.rounds}</span> جولة)</span>` : ''}</th>
@@ -4355,19 +4354,19 @@ function homeGamesHtml() {
     <span class="ic" aria-hidden="true">${g.icon}</span>
     <span class="t">${esc(g.title)}</span>
     <span class="d">${esc(g.desc)}</span>
-    <span class="game-meta"><span class="badge">👥 ${esc(g.players)}</span><span class="badge blue">⏱️ <span class="num">${g.time}</span> ثانية للجولة</span></span>
+    <span class="game-meta"><span class="badge">${metaIcon('users')} ${esc(g.players)}</span><span class="badge blue">${metaIcon('clock')} <span class="num">${g.time}</span> ثانية للجولة</span></span>
   </article>`).join('');
 }
 function homeHtml() {
   if (isSpectator()) return `<div class="wrap tv display-stage display-home">
     <div class="hero"><img class="app-icon lg" src="icons/icon-192.png" alt="أيقونة ألعاب المجلس الجماعية" decoding="async" fetchpriority="high">
-      <h1>📺 شاشة التلفزيون</h1>
+      <h1>شاشة التلفزيون</h1>
       <p class="muted">شاشة عرض فقط — ما تنحسب كلاعب ولا تحتاج اسمًا أو إيموجي</p></div>
     ${ui.joinError ? `<div class="card center" style="border-color:var(--red)">${esc(ui.joinError)}</div>` : ''}
     <div class="card center">
       <div class="waiting"><span class="dot"></span> ${ui.waiting ? 'جارٍ الاتصال بالغرفة' : 'بانتظار انضمام بقية المجلس...'} <span class="num">${esc(ui.code.toUpperCase())}</span></div>
       <div class="row" style="justify-content:center;margin-top:18px">
-        <button class="btn big blue" onclick="MG.fullscreen()">⛶ ملء الشاشة</button>
+        <button class="btn big blue" onclick="MG.fullscreen()">ملء الشاشة</button>
         <button class="btn big ghost" onclick="MG.leaveDisplay()">الخروج من شاشة العرض</button>
       </div>
     </div></div>`;
@@ -4386,19 +4385,19 @@ function homeHtml() {
         <input class="field" id="name-in" maxlength="16" placeholder="مثال: عبدالله" value="${esc(me.name)}" oninput="MG.setName(this.value)">
       </div>
       <div class="identity-emoji">
-        <label class="lbl">اختر إيموجي يميزك</label>
-        <div class="emoji-row">${EMOJIS.map(e => `<button class="emoji-btn ${me.emoji === e ? 'sel' : ''}" onclick="MG.setEmoji('${e}')" aria-label="اختيار إيموجي ${e}">${e}</button>`).join('')}</div>
+        <button type="button" class="emoji-picker-btn" onclick="MG.toggleEmojiPicker()" aria-expanded="${!!ui.emojiOpen}" aria-controls="emoji-grid">
+          <span>اختر الإيموجي</span><span class="emoji-current" aria-hidden="true">${me.emoji}</span><span class="emoji-chev" aria-hidden="true">${ui.emojiOpen ? '▴' : '▾'}</span>
+        </button>
+        ${ui.emojiOpen ? `<div class="emoji-row" id="emoji-grid">${EMOJIS.map(e => `<button type="button" class="emoji-btn ${me.emoji === e ? 'sel' : ''}" onclick="MG.setEmoji('${e}')" aria-label="اختيار إيموجي ${e}" aria-pressed="${me.emoji === e}">${e}</button>`).join('')}</div>` : ''}
       </div>
     </div>
     <div class="home-actions">
       <section class="card action-card create-card" aria-label="إنشاء غرفة">
-        <div class="action-icon" aria-hidden="true">🎲</div>
         <h2>أنشئ غرفة جديدة</h2>
         <p class="muted small">افتح مجلسك وشارك الكود أو رابط الدعوة مع العائلة.</p>
-        <button class="btn big create-btn" onclick="MG.create()">➕ أنشئ غرفة جديدة</button>
+        <button class="btn big create-btn" onclick="MG.create()">أنشئ غرفة جديدة</button>
       </section>
       <section class="card action-card join-card" aria-label="الانضمام لغرفة">
-        <div class="action-icon" aria-hidden="true">🚪</div>
         <h2>انضم لغرفة</h2>
         <label class="lbl" for="code-in">كود الغرفة (٤ خانات)</label>
         <div class="join-row">
@@ -4407,20 +4406,20 @@ function homeHtml() {
           <button class="btn blue join-btn" onclick="MG.join()">دخول</button>
         </div>
         <div class="row join-tools">
-          <button class="btn ghost sm" onclick="MG.pasteCode()">📋 لصق الكود</button>
-          ${canScanQr() ? '<button class="btn ghost sm" onclick="MG.scanQr()">📷 مسح QR بالكاميرا</button>' : ''}
+          <button class="btn ghost sm" onclick="MG.pasteCode()">لصق الكود</button>
+          ${canScanQr() ? '<button class="btn ghost sm" onclick="MG.scanQr()">مسح QR بالكاميرا</button>' : ''}
         </div>
       </section>
     </div>
-    <button class="btn ghost tv-entry" onclick="MG.joinDisplay()">📺 دخول كشاشة تلفزيون <span class="muted small">(بدون لاعب)</span></button>
+    <button class="btn ghost tv-entry" onclick="MG.joinDisplay()">دخول كشاشة تلفزيون <span class="muted small">(بدون لاعب)</span></button>
     ${(() => { const sv = savedRoom(), bak = hostBackup(); let h = '';
-      if (sv && !sv.host) h += `<button class="btn amber big" style="margin-top:14px" onclick="MG.rejoinSaved()">↩️ ارجع لغرفتك <span class="num">${esc(sv.code)}</span> بنفس اسمك ونقاطك</button>`;
-      if (bak && bak.code) h += `<button class="btn violet big" style="margin-top:14px" onclick="MG.restoreHost()">👑 استعد غرفتك كمضيف <span class="num">${esc(bak.code)}</span></button>`;
+      if (sv && !sv.host) h += `<button class="btn amber big" style="margin-top:14px" onclick="MG.rejoinSaved()">ارجع لغرفتك <span class="num">${esc(sv.code)}</span> بنفس اسمك ونقاطك</button>`;
+      if (bak && bak.code) h += `<button class="btn violet big" style="margin-top:14px" onclick="MG.restoreHost()">استعد غرفتك كمضيف <span class="num">${esc(bak.code)}</span></button>`;
       return h; })()}
     <p class="muted center small" style="margin-top:18px">المضيف ينشئ الغرفة ويشارك الكود أو رابط الدعوة، والكل يدخل من جواله</p>
     <div class="center row" style="margin-top:14px;justify-content:center">
-      <button class="btn ghost" onclick="MG.toggleHistory()">🏆 أفضل النتائج ${ui.showHistory ? '▲' : '▼'}</button>
-      <button class="btn ghost" onclick="MG.togglePlayed()">🗂️ الجولات السابقة ${ui.showPlayed ? '▲' : '▼'}</button>
+      <button class="btn ghost" onclick="MG.toggleHistory()">أفضل النتائج ${ui.showHistory ? '▲' : '▼'}</button>
+      <button class="btn ghost" onclick="MG.togglePlayed()">الجولات السابقة ${ui.showPlayed ? '▲' : '▼'}</button>
     </div>
     ${ui.showHistory ? historyHtml() : ''}
     ${ui.showPlayed ? playedRoundsHtml() : ''}
@@ -4444,20 +4443,18 @@ function lobbyHtml() {
     <div class="room-info">
       <div class="muted">كود الغرفة</div>
       <div class="bigcode" aria-label="كود الغرفة ${esc(S.code)}">${esc(S.code.split('').join(' '))}</div>
-      <div class="row room-actions">
-        <button class="btn sm blue" onclick="MG.copyInvite()">🔗 نسخ رابط الدعوة</button>
-        <button class="btn sm ghost" onclick="MG.toggleQr()" aria-expanded="${qrVisible()}">${qrVisible() ? '🙈 إخفاء QR' : '📷 إظهار QR'}</button>
-      </div>
-      ${isSpectator() ? '<div class="row room-actions"><button class="btn blue" onclick="MG.fullscreen()">⛶ ملء الشاشة</button></div>' : `<div class="row room-actions">
-        <button class="btn sm violet" onclick="MG.openTv()">📺 فتح شاشة التلفزيون (بدون دخول كلاعب)</button>
-        <button class="btn sm ghost" onclick="MG.copyTv()">🔗 نسخ رابط التلفزيون</button>
+      ${isSpectator() ? '<div class="room-actions room-actions-single"><button class="btn blue" onclick="MG.fullscreen()">ملء الشاشة</button></div>' : `<div class="room-actions">
+        <button class="btn sm blue" onclick="MG.copyInvite()">نسخ رابط الدعوة</button>
+        <button class="btn sm ghost" onclick="MG.toggleQr()" aria-expanded="${qrVisible()}">${qrVisible() ? 'إخفاء QR' : 'إظهار QR'}</button>
+        <button class="btn sm violet" onclick="MG.openTv()">فتح شاشة التلفزيون <span class="small">(بدون لاعب)</span></button>
+        <button class="btn sm ghost" onclick="MG.copyTv()">نسخ رابط التلفزيون</button>
       </div>`}
-      <p class="muted small" data-display-count ${(S.displayCount || 0) ? '' : 'hidden'}>📺 شاشات عرض متصلة: <span class="num">${S.displayCount || 0}</span> (لا تُحسب ضمن اللاعبين)</p>
+      <p class="muted small" data-display-count ${(S.displayCount || 0) ? '' : 'hidden'}>شاشات عرض متصلة: <span class="num">${S.displayCount || 0}</span> (لا تُحسب ضمن اللاعبين)</p>
       <div class="waiting"><span class="dot"></span> بانتظار انضمام بقية المجلس...</div>
     </div>
     ${qrVisible() ? `<div class="room-qr">
       <div class="qr" id="qr" aria-label="رمز QR للانضمام"></div>
-      <div class="muted small center">امسح الرمز للانضمام مباشرة 📷</div>
+      <div class="muted small center">امسح الرمز للانضمام مباشرة</div>
     </div>` : ''}
   </div>
   <h2>اللاعبون (<span class="num" data-player-count>${S.players.length}</span>)${ready !== S.players.length ? ` <span class="muted small">— الجاهزون الآن <span class="num" data-ready-count>${ready}</span></span>` : ''}</h2>
@@ -4471,20 +4468,20 @@ function lobbyHtml() {
     ${amAnyHost() && p.id !== S.hostId && p.id !== me.id ? `<button class="tool-btn" onclick="MG.kick('${p.id}')">طرد</button>` : ''}
   </div>`; }).join('')}</div>
   ${amAnyHost() && S.players.some(p => p.online === false && p.id !== S.hostId)
-    ? `<div class="row lobby-tools"><button class="tool-btn" onclick="MG.cleanupAbsent()">🧹 تنظيف الغائبين (<span class="num">${S.players.filter(p => p.online === false && p.id !== S.hostId).length}</span>)</button></div>` : ''}
-  ${amAnyHost() ? `<div class="row lobby-tools lobby-tools-center"><button class="tool-btn resync-btn" onclick="MG.resyncRoom()">🔄 إعادة مزامنة الغرفة</button>
+    ? `<div class="row lobby-tools"><button class="tool-btn" onclick="MG.cleanupAbsent()">تنظيف الغائبين (<span class="num">${S.players.filter(p => p.online === false && p.id !== S.hostId).length}</span>)</button></div>` : ''}
+  ${amAnyHost() ? `<div class="row lobby-tools lobby-tools-center"><button class="tool-btn resync-btn" onclick="MG.resyncRoom()">إعادة مزامنة الغرفة</button>
     <span class="muted small">المضيفون: <span class="num">${hostIds().length}</span> من ٥</span></div>` : ''}
-  ${((S.excludedCount != null ? S.excludedCount : (S.excludedQuestionIds || []).length)) ? `<p class="muted small center">🚫 <span class="num">${S.excludedCount != null ? S.excludedCount : S.excludedQuestionIds.length}</span> سؤال من جولات سابقة مستبعد حتى لا يتكرر</p>` : ''}
+  ${((S.excludedCount != null ? S.excludedCount : (S.excludedQuestionIds || []).length)) ? `<p class="muted small center excluded-note">${metaIcon('ban')} <span class="num">${S.excludedCount != null ? S.excludedCount : S.excludedQuestionIds.length}</span> سؤال من جولات سابقة مستبعد حتى لا يتكرر</p>` : ''}
   ${ui.showHistory ? historyHtml() : ''}
   ${ui.showPlayed ? playedRoundsHtml() : ''}
   ${tournamentHtml(false)}
   ${S.activeRoundSnapshot ? `<div class="card resume-card" role="region" aria-label="جولة غير مكتملة">
     <div class="resume-text">
-      <b>⏸️ فيه جولة غير مكتملة: ${esc(S.activeRoundSnapshot.title || '')}</b>
+      <b>فيه جولة غير مكتملة: ${esc(S.activeRoundSnapshot.title || '')}</b>
       <div class="muted small">النقاط والدور واللوحة والمؤقت محفوظة كما هي — الاستئناف لا يصفّر شيئًا</div>
     </div>
     ${isHost ? `<div class="resume-actions">
-      <button class="btn resume-main" onclick="MG.resumeRound()">▶️ استئناف الجولة الحالية</button>
+      <button class="btn resume-main" onclick="MG.resumeRound()">استئناف الجولة الحالية</button>
       <button class="btn ghost" onclick="MG.discardSnapshot()">بدء جولة جديدة</button>
     </div>` : '<p class="muted center resume-wait">المضيف يقدر يستأنف الجولة من هنا — خلكم جاهزين 🎉</p>'}
   </div>` : ''}
@@ -4494,7 +4491,7 @@ function lobbyHtml() {
   <h2 style="margin-top:24px">اختر لعبة</h2>
   <div class="filters no-scrollbar">${filters.map(([k, t]) => `<button class="filter-btn ${ui.filter === k ? 'sel' : ''}" onclick="MG.setFilter('${k}')">${t}</button>`).join('')}
     <button class="filter-btn view-toggle" data-view-toggle onclick="MG.toggleGamesView()" aria-label="تبديل عرض الألعاب">${ui.gamesView === 'list' ? '▦ شبكة 2×2' : '☰ قائمة أفقية'}</button>
-    ${isHost ? `<button class="filter-btn" style="border-color:var(--violet)" onclick="MG.generate()">✨ لعبة جديدة تلقائيًا</button>` : ''}</div>
+    ${isHost ? `<button class="filter-btn" style="border-color:var(--violet)" onclick="MG.generate()">لعبة جديدة تلقائيًا</button>` : ''}</div>
   <div class="games lobby-games view-${ui.gamesView}" data-games-grid>${gamesGridHtml(shown)}</div>
   ${isHost ? `<div class="card"><label class="lbl" style="margin-top:0">عدد الجولات (الجولة الأخيرة ×٢)</label>
     <div class="seg" data-rounds>${[3,5,7].map(n => `<button class="${S.rounds === n ? 'sel' : ''}" data-rounds-val="${n}" onclick="MG.setRounds(${n})"><span class="num">${n}</span> جولات</button>`).join('')}</div></div>`
@@ -4518,8 +4515,8 @@ function featuredGame() {
   });
   let best = null;
   Object.entries(counts).forEach(([id, n]) => { if (!best || n > best.n) best = { id, n }; });
-  return best ? { id: best.id, label: '⭐ الأكثر لعبًا في جلستك' }
-    : { id: 'majority', label: '✨ مقترح للمجلس' };
+  return best ? { id: best.id, label: 'الأكثر لعبًا في جلستك' }
+    : { id: 'majority', label: 'مقترح للمجلس' };
 }
 function gamesGridHtml(shown) {
   const feat = featuredGame();
@@ -4529,7 +4526,7 @@ function gamesGridHtml(shown) {
     <span class="t">${esc(g.title)} ${g.generated ? '<span class="badge violet">مُولّدة</span>' : ''}</span>
     ${g.id === feat.id ? `<span class="badge featured-badge">${feat.label}</span>` : ''}
     ${list ? `<span class="d">${esc(g.desc)}</span>` : ''}
-    <span class="game-meta"><span class="badge">👥 ${esc(g.players)}</span><span class="badge blue">⏱️ <span class="num">${g.time}</span> ثانية</span>${list ? `<span class="badge amber">${esc(g.cat)}</span>` : ''}</span></button>`).join('');
+    <span class="game-meta"><span class="badge">${metaIcon('users')} ${esc(g.players)}</span><span class="badge blue">${metaIcon('clock')} <span class="num">${g.time}</span> ثانية</span>${list ? `<span class="badge amber">${esc(g.cat)}</span>` : ''}</span></button>`).join('');
 }
 function bottomBarHtml() {
   if (!S || S.phase !== 'lobby' || !isHost) return '';
@@ -4538,14 +4535,15 @@ function bottomBarHtml() {
   const enough = g && ready >= (g.min || 1);
   return `<div class="bottom-bar"><div class="bottom-bar-in">
     <button class="btn big" data-start-btn ${enough ? '' : 'disabled'} onclick="MG.startSelected()">
-      ▶️ ابدأ «${esc(g ? g.title : '')}» — <span class="num" data-ready-count>${ready}</span> جاهز</button>
-  </div>${enough ? '' : `<div class="center small muted bottom-note">تحتاج هذه اللعبة ${g ? g.min : ''} لاعبين على الأقل</div>`}</div>`;
+      ابدأ «${esc(g ? g.title : '')}» — <span class="num" data-ready-count>${ready}</span> جاهز</button>
+    ${enough ? '' : `<div class="center small muted bottom-note">تحتاج هذه اللعبة ${g ? g.min : ''} لاعبين على الأقل</div>`}
+  </div></div>`;
 }
 function customSheetHtml() {
   const vals = [100,100,300,300,500,500];
   return `<div class="sheet-back" onclick="if(event.target===this)MG.closeCustom()">
    <div class="sheet">
-    <h2>✍️ أضف سؤالك الخاص</h2>
+    <h2>أضف سؤالك الخاص</h2>
     <p class="muted">حزمة من ٦ أسئلة (قيمتان لكل قيمة) تظهر كتصنيف في لوحة الأسئلة ${authUser ? 'وتُحفظ في حسابك ☁️' : 'وتُحفظ على جهازك (سجّل دخولك لحفظها عبر أجهزتك)'}</p>
     <label class="lbl">اسم التصنيف</label>
     <input class="field" id="custom-title" maxlength="24" placeholder="مثال: أسئلة العائلة">
@@ -4553,7 +4551,7 @@ function customSheetHtml() {
       <input class="field" id="custom-q${i}" placeholder="السؤال">
       <input class="field" id="custom-a${i}" placeholder="الجواب" style="margin-top:6px">`).join('')}
     <div class="grid2" style="margin-top:18px">
-      <button class="btn big" onclick="MG.saveCustom()">💾 حفظ الحزمة</button>
+      <button class="btn big" onclick="MG.saveCustom()">حفظ الحزمة</button>
       <button class="btn ghost big" onclick="MG.closeCustom()">إلغاء</button>
     </div>
    </div></div>`;
@@ -4581,9 +4579,9 @@ function renderSheetInner() {
     <span class="badge">${esc(g.cat)}</span></div>
     <p class="prompt" style="font-size:1.25rem">${esc(g.brief)}</p>
     <div class="badges3" style="justify-content:center">
-      <span class="chip">⏱️ <span class="num">${g.time}</span> ثانية</span>
-      <span class="chip">⭐ ${esc(g.points)}</span>
-      <span class="chip">👥 ${esc(g.players)}</span>
+      <span class="chip">${metaIcon('clock')} <span class="num">${g.time}</span> ثانية</span>
+      <span class="chip">النقاط: ${esc(g.points)}</span>
+      <span class="chip">${metaIcon('users')} ${esc(g.players)}</span>
     </div>
     <div class="example">${esc(g.example)}</div>
     ${g.id === 'letters' ? lettersSettingsHtml('brief') : ''}
@@ -4592,11 +4590,11 @@ function renderSheetInner() {
     ${g.id === 'hotpotato' ? hotPotatoSettingsHtml('brief') : ''}
     ${g.id === 'hivemind' ? hiveMindSettingsHtml('brief') : ''}
     ${g.generated && !g.saved ? `<div class="row" style="margin-top:14px;justify-content:center">
-      <button class="btn sm ghost" onclick="MG.regen()">🔁 إعادة توليد</button>
-      <button class="btn sm ghost" onclick="MG.saveGen()">💾 حفظ في قائمة الغرفة</button></div>` : ''}
+      <button class="btn sm ghost" onclick="MG.regen()">إعادة توليد</button>
+      <button class="btn sm ghost" onclick="MG.saveGen()">حفظ في قائمة الغرفة</button></div>` : ''}
     <div class="grid2" style="margin-top:18px">
-      <button class="btn big" ${enough ? '' : 'disabled'} onclick="MG.startFromBrief()">▶️ ابدأ اللعبة</button>
-      <button class="btn ghost big" onclick="MG.closeBrief()">🎲 تغيير اللعبة</button>
+      <button class="btn big" ${enough ? '' : 'disabled'} onclick="MG.startFromBrief()">ابدأ اللعبة</button>
+      <button class="btn ghost big" onclick="MG.closeBrief()">تغيير اللعبة</button>
     </div>
     ${enough ? '' : `<p class="muted center small">تحتاج ${g.min} لاعبين على الأقل — الجاهزون الآن ${ready}</p>`}
     <label class="checkline"><input type="checkbox" ${ui.hideBrief ? 'checked' : ''} onchange="MG.toggleHideBrief(this.checked)">
@@ -4773,7 +4771,7 @@ function hotRevealHtml(g) {
     </div>`).join('')}</div>
     ${hotAnswersHtml(g)}
     <h2>لوحة الصدارة</h2>${leaderboardHtml()}
-    ${amAnyHost() && !ui.tv && !isSpectator() ? `<button class="btn big" style="margin-top:16px" onclick="MG.next()">${g.round >= g.rounds ? '🏆 شاشة التتويج' : 'الجولة التالية ⏭️'}</button>`
+    ${amAnyHost() && !ui.tv && !isSpectator() ? `<button class="btn big" style="margin-top:16px" onclick="MG.next()">${g.round >= g.rounds ? 'شاشة التتويج' : 'الجولة التالية'}</button>`
       : '<p class="muted center">بانتظار المضيف للجولة التالية...</p>'}`;
 }
 function hiveStatusHtml(g) {
@@ -4810,7 +4808,7 @@ function hiveRevealHtml(g) {
     </div>`).join('') || '<p class="muted center">ما وصلت إجابات هذه الجولة</p>'}</div>
     ${canMerge ? '<p class="muted center small">🔀 دمج مرادف قريب (للمضيفين فقط): اختر مجموعتين فيُعاد حساب النقاط فورًا</p>' : ''}
     <h2>لوحة الصدارة</h2>${leaderboardHtml()}
-    ${amAnyHost() && !ui.tv && !isSpectator() ? `<button class="btn big" style="margin-top:16px" onclick="MG.next()">${g.round >= g.rounds ? '🏆 شاشة التتويج' : 'الجولة التالية ⏭️'}</button>`
+    ${amAnyHost() && !ui.tv && !isSpectator() ? `<button class="btn big" style="margin-top:16px" onclick="MG.next()">${g.round >= g.rounds ? 'شاشة التتويج' : 'الجولة التالية'}</button>`
       : '<p class="muted center">بانتظار المضيف للجولة التالية...</p>'}`;
 }
 function letterTrapRevealHtml(g) {
@@ -4831,7 +4829,7 @@ function letterTrapRevealHtml(g) {
       <span class="badge">+<span class="num">${fmtPts(e.pts * judge.mult)}</span></span>
     </div>`).join('') || '<p class="muted center">ما وصلت إجابات هذه الجولة</p>'}</div>
     <h2>لوحة الصدارة</h2>${leaderboardHtml()}
-    ${amAnyHost() && !ui.tv && !isSpectator() ? `<button class="btn big" style="margin-top:16px" onclick="MG.next()">${g.round >= g.rounds ? '🏆 شاشة التتويج' : 'الجولة التالية ⏭️'}</button>`
+    ${amAnyHost() && !ui.tv && !isSpectator() ? `<button class="btn big" style="margin-top:16px" onclick="MG.next()">${g.round >= g.rounds ? 'شاشة التتويج' : 'الجولة التالية'}</button>`
       : '<p class="muted center">بانتظار المضيف للجولة التالية...</p>'}`;
 }
 function spotStatusHtml() {
@@ -4913,7 +4911,7 @@ function lettersSettingsHtml(where) {
   const allCats = [...LETTER_CATS_DEFAULT, ...cfg.cats.filter(c => !LETTER_CATS_DEFAULT.includes(c))];
   if (!isHost || ui.tv || isSpectator())
     return `<div class="card letters-settings"><h3>🔤 إعدادات الجولة</h3>
-      <p class="muted">الجولات: <span class="num">${S.rounds}</span> · ${cfg.stop ? '🛑 ستوب! أول من يخلص يوقف الجولة' : `⏱️ <span class="num">${cfg.dur}</span> ثانية`} · الفئات: ${cfg.cats.map(esc).join('، ')}</p></div>`;
+      <p class="muted">الجولات: <span class="num">${S.rounds}</span> · ${cfg.stop ? '🛑 ستوب! أول من يخلص يوقف الجولة' : `${metaIcon('clock')} <span class="num">${cfg.dur}</span> ثانية`} · الفئات: ${cfg.cats.map(esc).join('، ')}</p></div>`;
   return `<div class="card letters-settings"><h3>🔤 إعدادات «اسم حيوان جماد»</h3>
     <label class="lbl" style="margin-top:0">عدد الجولات (الأخيرة ×٢)</label>
     <div class="seg" data-rounds>${[3,5,7].map(n => `<button class="${S.rounds === n ? 'sel' : ''}" data-rounds-val="${n}" onclick="MG.setRounds(${n})"><span class="num">${n}</span> جولات</button>`).join('')}</div>
@@ -5023,7 +5021,7 @@ function lettersReviewHtml(g) {
       <span class="rank num">${i + 1}</span><span style="font-size:1.4rem">${p.emoji}</span>
       <span class="nm">${esc(p.name)}</span><b class="num">+${fmtPts(pts)}</b></div>`).join('')}</div>
     <h2>لوحة الصدارة</h2>${leaderboardHtml()}
-    ${amAnyHost() && !ui.tv && !isSpectator() ? `<button class="btn big" style="margin-top:16px" onclick="MG.next()">${g.round >= g.rounds ? '🏆 شاشة التتويج' : 'الجولة التالية ⏭️'}</button>`
+    ${amAnyHost() && !ui.tv && !isSpectator() ? `<button class="btn big" style="margin-top:16px" onclick="MG.next()">${g.round >= g.rounds ? 'شاشة التتويج' : 'الجولة التالية'}</button>`
       : '<p class="muted center">بانتظار المضيف للجولة التالية...</p>'}`;
 }
 function guessesHtml(g, cls) {
@@ -5300,7 +5298,7 @@ function revealHtml(g) {
       ${row.pts ? `<span class="badge">+<span class="num">${fmtPts(row.pts * r.mult)}</span></span>` : ''}
     </div>`).join('') || '<p class="muted center">ما وصلت إجابات هذه الجولة</p>'}</div>
     <h2>لوحة الصدارة</h2>${leaderboardHtml()}
-    ${amAnyHost() ? `<button class="btn big" style="margin-top:16px" onclick="MG.next()">${g.round >= g.rounds ? '🏆 شاشة التتويج' : 'الجولة التالية ⏭️'}</button>`
+    ${amAnyHost() ? `<button class="btn big" style="margin-top:16px" onclick="MG.next()">${g.round >= g.rounds ? 'شاشة التتويج' : 'الجولة التالية'}</button>`
       : '<p class="muted center">بانتظار المضيف للجولة التالية...</p>'}`;
 }
 function podiumHtml(isBoard) {
@@ -5325,20 +5323,20 @@ function podiumHtml(isBoard) {
   const order = [top[1], top[0], top[2]].filter(Boolean);
   const cls = top.length > 1 ? ['p2','p1','p3'] : ['p1'];
   const medals = top.length > 1 ? ['🥈','🥇','🥉'] : ['🥇'];
-  return `<h1 class="center">🏆 التتويج</h1>
+  return `<h1 class="center">التتويج</h1>
     <div class="podium">${order.map((t, i) => `<div class="pod ${cls[i]}">
       <div class="medal">${medals[i]}</div><div class="em">${t.emoji}</div>
       <div><b>${esc(t.name)}</b></div><div class="num" style="font-size:1.4rem;font-weight:800">${fmtPts(t.score)}</div>
       ${t.titles ? `<div class="small" style="color:var(--amber);font-weight:700">${esc(t.titles)}</div>` : ''}</div>`).join('')}</div>
-    ${allTitles.length ? `<div class="card"><h3>🎖️ ألقاب الختام</h3>${allTitles.map(([key, v]) => {
+    ${allTitles.length ? `<div class="card"><h3>ألقاب الختام</h3>${allTitles.map(([key, v]) => {
       const who = isBoard ? key : ((playerById(key) || {}).emoji || '') + ' ' + ((playerById(key) || {}).name || 'لاعب');
       return `<div class="result-row"><b>${esc(who)}</b><span style="color:var(--amber);font-weight:700">${esc(v.join(' · '))}</span></div>`; }).join('')}</div>` : ''}
     ${most ? `<p class="muted center">🎲 أكثر لعبة انلعبت في الجلسة: <b>${esc(most.title)}</b> (<span class="num">${most.count}</span>)</p>` : ''}
     ${isBoard && S.board ? `<div class="lb">${[...S.board.teams].sort((a,b)=>b.score-a.score).map(t=>`<div class="lb-row"><span style="font-size:1.4rem">${t.emoji}</span><span class="nm">${esc(t.name)}</span><b class="num">${fmtPts(t.score)}</b></div>`).join('')}</div>` : leaderboardHtml() + scoreDetailHtml()}
     ${!isBoard && S.tournament && S.tournament.active ? tournamentHtml(false) : ''}
     <div class="grid2" style="margin-top:18px">
-      ${isSpectator() ? '<div class="card center" style="margin:0">📺 شاشة عرض فقط — الملخص عند المضيف واللاعبين</div>' : `<button class="btn amber big" onclick="MG.copySummaryStored()">📲 نسخ ملخص الواتساب</button>`}
-      ${amAnyHost() ? `<button class="btn big" onclick="MG.backToLobby()">${S.tournament && S.tournament.active ? '🏆 اللعبة التالية في البطولة' : '🎲 جولة جديدة / اختيار لعبة أخرى'}</button>`
+      ${isSpectator() ? '<div class="card center" style="margin:0">📺 شاشة عرض فقط — الملخص عند المضيف واللاعبين</div>' : `<button class="btn amber big" onclick="MG.copySummaryStored()">نسخ ملخص الواتساب</button>`}
+      ${amAnyHost() ? `<button class="btn big" onclick="MG.backToLobby()">${S.tournament && S.tournament.active ? 'اللعبة التالية في البطولة' : 'جولة جديدة / اختيار لعبة أخرى'}</button>`
         : '<div class="card center" style="margin:0">المضيف يختار اللعبة التالية — خلكم في الغرفة 🎉</div>'}
     </div>`;
 }
@@ -5388,7 +5386,7 @@ function boardSetupHtml() {
   const cfg = ui.boardCfg;
   const groups = [['all','الكل'],['sports','كورة'],['family','عائلي'],['culture','ثقافة'],['tech','ألعاب وتقنية'],['custom','حزمتي الخاصة']];
   const shown = shownCats();
-  return `<h1>🏆 إعداد سين جيم</h1>
+  return `<h1>إعداد سين جيم</h1>
   <div class="card"><h3>الفرق</h3>
     <div class="seg">${[2,3,4,5,6].map(n => `<button class="${cfg.teamCount === n ? 'sel' : ''}" onclick="MG.boardTeamCount(${n})"><span class="num">${n}</span> فرق</button>`).join('')}</div>
     ${cfg.names.slice(0, cfg.teamCount).map((n, i) => `<label class="lbl">${TEAM_EMOJI[i]} اسم الفريق ${i + 1}</label>
@@ -5401,7 +5399,7 @@ function boardSetupHtml() {
     <span class="badge amber">24+ تصنيفًا متاحًا</span></div>
   <div class="row">
     <button class="filter-btn ${ui.familyMode ? 'sel' : ''}" onclick="MG.toggleFamilyMode()">👨‍👩‍👧 عائلي / صغار ${ui.familyMode ? '✓' : ''}</button>
-    <button class="filter-btn" style="border-color:var(--violet)" onclick="MG.openCustom()">✍️ أضف سؤالك الخاص</button>
+    <button class="filter-btn" style="border-color:var(--violet)" onclick="MG.openCustom()">أضف سؤالك الخاص</button>
   </div>
   ${ui.familyMode ? '<p class="muted small">فلتر العائلة/الصغار مفعّل: تظهر فقط التصنيفات المناسبة لكل الأعمار وحزمك الخاصة</p>' : ''}
   <p class="muted" data-selected-cats>المختار: <span class="num">${cfg.cats.length}</span> من <span class="num">6</span>
@@ -5424,14 +5422,14 @@ function boardSetupHtml() {
   </div>
   <div class="bottom-bar"><div class="bottom-bar-in">
     <button class="btn ghost" onclick="MG.backToLobby()">رجوع</button>
-    <button class="btn big" data-board-start ${cfg.cats.length === 6 ? '' : 'disabled'} onclick="MG.startBoard()">✨ توليد الأسئلة تلقائيًا وبدء اللعب</button>
+    <button class="btn big" data-board-start ${cfg.cats.length === 6 ? '' : 'disabled'} onclick="MG.startBoard()">توليد الأسئلة تلقائيًا وبدء اللعب</button>
   </div></div>`;
 }
 function boardHtml() {
   const b = S.board; if (!b) return '';
   const turnTeam = b.teams[b.turn];
   let html = `<div class="row" style="justify-content:space-between">
-    <h2>🏆 لوحة الأسئلة</h2>
+    <h2>لوحة الأسئلة</h2>
     <span class="chip" style="font-size:1.05rem">دور ${turnTeam.emoji} <b>${esc(turnTeam.name)}</b></span>
     ${isHost && !ui.tv ? `<span class="row">
       ${buzzerToggleHtml()}
@@ -5647,7 +5645,8 @@ function removePlayerData(pid) {
 }
 window.MG = {
   setName(v) { me.name = v; },
-  setEmoji(e) { me.emoji = e; saveIdentity(); render(); },
+  toggleEmojiPicker() { ui.emojiOpen = !ui.emojiOpen; render(); },
+  setEmoji(e) { me.emoji = e; ui.emojiOpen = false; saveIdentity(); render(); },
   setCode(v) { ui.code = String(v || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 4); },
   setHomeFilter(f) {
     ui.homeFilter = f;
