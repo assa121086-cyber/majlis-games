@@ -688,3 +688,75 @@ button.spot-option{min-height:76px}
 .tv .hot-boom-icon,.display-stage .hot-boom-icon{font-size:5rem}
 .hive-group{align-items:flex-start}
 .hive-biggest{border-inline-start:4px solid var(--amber);padding-inline-start:10px}
+
+/* ===== إصلاحات بصرية: توست/هيدر موحّد/شبكة ألعاب/زر بدء ===== */
+html{overflow-x:clip;scroll-padding-bottom:calc(160px + var(--safe-b))}
+body{overflow-x:clip}
+.wrap,.home-wrap,.home-actions,.games,.lobby-games,.home-games-grid{overflow-x:clip;min-width:0}
+/* التوست شريط سفلي مستقل فوق زر البدء، لا يغطي عنوان الرئيسية ولا أزرارها العلوية */
+.notice{top:auto;bottom:calc(118px + var(--safe-b) + var(--kb));inset-inline-start:auto;left:50%;transform:translateX(-50%);
+  width:max-content;max-width:min(92vw,480px);text-align:center;background:#1E2A44;border:1px solid rgba(255,255,255,.14);
+  padding:10px 16px;border-radius:14px;z-index:95;line-height:1.6;overflow-wrap:anywhere}
+.toast{bottom:calc(176px + var(--safe-b) + var(--kb));z-index:96}
+/* كرت الإنشاء: حشوة سفلية كاملة وزر يلفّ نصه بدل أن يُقص */
+.home-actions>*{min-width:0}
+.action-card{overflow:visible;padding:20px 18px 22px}
+.create-card .create-btn{min-height:60px;padding:16px 12px;line-height:1.45;white-space:normal;overflow-wrap:anywhere}
+.join-card .join-row{min-width:0}
+.join-card .code-field{min-width:0}
+/* هيدر واحد: التواجد كبسولة داخل الشريط نفسه، والقائمتان منسدلتان فوق المحتوى لا كروت تحته */
+.header{overflow:visible}
+.header-in{min-width:0}
+.presence-wrap{display:inline-flex;position:relative;max-width:none;margin:0;flex:none}
+.presence-bar{width:auto;min-height:44px;padding:8px 12px;gap:7px;flex-wrap:nowrap;white-space:nowrap;border-radius:999px;background:var(--card)}
+.presence-list{top:calc(100% + 8px);inset-inline:auto 0;width:min(88vw,480px);z-index:65}
+.more-menu{position:absolute;top:calc(100% + 8px);left:50%;transform:translateX(-50%);
+  width:min(980px,calc(100vw - 24px));max-width:none;margin:0;z-index:70;
+  max-height:calc(100dvh - 110px - var(--safe-t) - var(--safe-b));overflow-y:auto;overscroll-behavior:contain}
+.header.tv .more-menu{width:min(1400px,calc(100vw - 24px))}
+.display-stage .presence-bar{font-size:.95rem;min-height:44px}
+/* أدوات اللوبي صف مستقل بهوامش واضحة فوق الكروت التالية */
+.lobby-tools{margin:12px 0 4px;gap:10px;align-items:center}
+.lobby-tools-center{justify-content:center}
+.lobby-tools .tool-btn{min-height:44px;padding:10px 16px}
+.resync-btn{border-radius:999px;background:var(--card)}
+/* شبكة الألعاب: أعمدة لا تتجاوز الحاوية وأسماء تلفّ كاملة بلا قص */
+.games,.lobby-games,.home-games-grid{min-width:0}
+.game-card{min-width:0;width:100%;overflow:visible}
+.game-card .t{display:block;max-width:100%;white-space:normal;overflow-wrap:break-word;line-height:1.5}
+.game-card .d,.game-card .game-meta,.game-card .badge{min-width:0;max-width:100%}
+.game-meta .badge{white-space:normal;overflow-wrap:anywhere;text-align:center}
+.lobby-games.view-grid .game-card{aspect-ratio:auto;min-height:168px;contain-intrinsic-size:auto 176px}
+.lobby-games.view-list .game-card{min-width:0}
+.lobby-games.view-list .game-card .d{flex:1 1 min(220px,100%);min-width:0}
+.lobby-games.view-list .game-card .t{flex:0 1 auto}
+/* زر البدء: خلفية معتمة ومسافة سفلية تكفي ارتفاعه مع المنطقة الآمنة */
+.bottom-bar{z-index:45;background:linear-gradient(180deg,#101827 0%,#0B0F19 55%);border:1px solid rgba(255,255,255,.12)}
+.bottom-bar .btn.big{min-height:60px;padding:16px 12px;line-height:1.45;white-space:normal;overflow-wrap:anywhere}
+.wrap.lobby-wrap{padding-bottom:calc(152px + var(--safe-b) + var(--kb-offset,0px))}
+@media(max-width:640px){
+  .games,.lobby-games.view-grid,.home-games-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+  .lobby-games.view-list{grid-template-columns:minmax(0,1fr)}
+  .game-card{padding:14px 11px}
+  .lobby-games.view-grid .game-card{min-height:158px;padding:14px 11px}
+  .lobby-games.view-grid .game-card .t{font-size:.98rem}
+  .action-card{padding:18px 16px 20px}
+  .header{padding:calc(8px + var(--safe-t)) 10px 8px}
+  .header-in{row-gap:6px}
+  .presence-bar{padding:8px 10px;font-size:.86rem}
+  .presence-list{width:min(92vw,480px)}
+  .bottom-bar{left:10px;right:10px}
+}
+@media(max-width:360px){
+  .home-wrap{padding-left:12px;padding-right:12px}
+  .action-card{padding:16px 14px 18px}
+  .create-card .create-btn{font-size:1.12rem}
+  .join-btn{flex-basis:84px}
+  .game-card .t{font-size:.94rem}
+  .game-meta{gap:5px}
+  .game-meta .badge{font-size:.7rem;padding:2px 6px}
+}
+@media(min-width:641px){
+  .lobby-games.view-grid{grid-template-columns:repeat(auto-fill,minmax(min(190px,100%),1fr))}
+  .home-games-grid{grid-template-columns:repeat(auto-fill,minmax(min(190px,100%),1fr))}
+}

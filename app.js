@@ -59,11 +59,11 @@ function presenceBarHtml() {
       <div class="presence-col"><h4><span class="dot off"></span> برا الموقع (<span class="num">${outside.length}</span>)</h4>
         ${outside.map(p => `<div class="presence-name out-name">${p.emoji} ${esc(p.name)} <span class="badge out-badge">برا</span></div>`).join('') || '<div class="muted small">الكل داخل 🎉</div>'}</div>
     </div>` : '';
-  return `<div class="presence-wrap"><button type="button" class="presence-bar" data-presence-bar onclick="MG.togglePresence()" aria-expanded="${!!ui.presenceOpen}" aria-label="مؤشر التواجد: داخل الموقع وبرا الموقع">
-    <span><span class="dot"></span> داخل الموقع <b class="num" data-presence-in>${inside.length}</b></span>
+  return `<span class="presence-wrap"><button type="button" class="presence-bar" data-presence-bar onclick="MG.togglePresence()" aria-expanded="${!!ui.presenceOpen}" aria-label="مؤشر التواجد: داخل الموقع ${inside.length}، برا الموقع ${outside.length}">
+    <span><span class="dot"></span> داخل <b class="num" data-presence-in>${inside.length}</b></span>
     <span class="presence-sep">·</span>
-    <span><span class="dot ${outside.length ? 'off' : 'grey'}"></span> برا الموقع <b class="num" data-presence-out>${outside.length}</b></span>
-    <span class="presence-chev">${ui.presenceOpen ? '▲' : '▼'}</span></button>${list}</div>`;
+    <span><span class="dot ${outside.length ? 'off' : 'grey'}"></span> برا <b class="num" data-presence-out>${outside.length}</b></span>
+    <span class="presence-chev">${ui.presenceOpen ? '▲' : '▼'}</span></button>${list}</span>`;
 }
 function updatePresenceDom() {
   if (!S) return;
@@ -4041,8 +4041,9 @@ function headerHtml() {
       <span class="chip display-chip">📺 شاشة عرض فقط</span>
     </span>
     <span class="spacer"></span>
+    ${presenceBarHtml()}
     <button class="tool-btn fullscreen-btn" onclick="MG.fullscreen()">⛶ ملء الشاشة</button>
-  </div>${presenceBarHtml()}</div>`;
+  </div></div>`;
   return `<div class="header ${ui.tv ? 'tv' : ''}"><div class="header-in">
     <span class="brand"><img class="app-icon sm" src="icons/icon-192.png" alt="" aria-hidden="true" decoding="async"> <span class="brand-text">ألعاب المجلس</span></span>
     <span class="header-primary">
@@ -4052,9 +4053,10 @@ function headerHtml() {
       ${amAnyHost() ? `<button class="tool-btn games-btn ${S.phase === 'lobby' ? 'on' : ''}" onclick="MG.goToLobby()" title="العودة لاختيار الألعاب دون تفكيك الغرفة أو فقدان الجولة">🎲 الألعاب</button>` : ''}
     </span>
     <span class="spacer"></span>
-    ${S.tournament ? `<span class="chip tourney-chip">🏆 <span class="num">${S.tournament.played.length}/${S.tournament.total}</span></span>` : ''}
+    ${S.tournament ? `<span class="chip tourney-chip" title="تقدم البطولة">🏆 <span class="num">${S.tournament.played.length}/${S.tournament.total}</span></span>` : ''}
+    ${presenceBarHtml()}
     <button class="icon-btn more-btn ${ui.moreOpen ? 'on' : ''}" onclick="MG.toggleMore()" title="المزيد" aria-label="قائمة المزيد" aria-expanded="${ui.moreOpen}">⋯</button>
-  </div>${presenceBarHtml()}${ui.moreOpen ? moreMenuHtml() : ''}</div>`;
+  </div>${ui.moreOpen ? moreMenuHtml() : ''}</div>`;
 }
 function moreMenuHtml() {
   const p = myPlayer();
@@ -4469,8 +4471,8 @@ function lobbyHtml() {
     ${amAnyHost() && p.id !== S.hostId && p.id !== me.id ? `<button class="tool-btn" onclick="MG.kick('${p.id}')">طرد</button>` : ''}
   </div>`; }).join('')}</div>
   ${amAnyHost() && S.players.some(p => p.online === false && p.id !== S.hostId)
-    ? `<div class="row" style="margin-top:10px"><button class="tool-btn" onclick="MG.cleanupAbsent()">🧹 تنظيف الغائبين (<span class="num">${S.players.filter(p => p.online === false && p.id !== S.hostId).length}</span>)</button></div>` : ''}
-  ${amAnyHost() ? `<div class="row" style="margin-top:10px;justify-content:center"><button class="tool-btn" onclick="MG.resyncRoom()">🔄 إعادة مزامنة الغرفة</button>
+    ? `<div class="row lobby-tools"><button class="tool-btn" onclick="MG.cleanupAbsent()">🧹 تنظيف الغائبين (<span class="num">${S.players.filter(p => p.online === false && p.id !== S.hostId).length}</span>)</button></div>` : ''}
+  ${amAnyHost() ? `<div class="row lobby-tools lobby-tools-center"><button class="tool-btn resync-btn" onclick="MG.resyncRoom()">🔄 إعادة مزامنة الغرفة</button>
     <span class="muted small">المضيفون: <span class="num">${hostIds().length}</span> من ٥</span></div>` : ''}
   ${((S.excludedCount != null ? S.excludedCount : (S.excludedQuestionIds || []).length)) ? `<p class="muted small center">🚫 <span class="num">${S.excludedCount != null ? S.excludedCount : S.excludedQuestionIds.length}</span> سؤال من جولات سابقة مستبعد حتى لا يتكرر</p>` : ''}
   ${ui.showHistory ? historyHtml() : ''}
