@@ -678,3 +678,13 @@ button.spot-option{min-height:76px}
 .spot-text{flex:1;min-width:min(220px,100%);overflow-wrap:anywhere}
 .tv .spot-option,.display-stage .spot-option{font-size:1.8rem;padding:24px}
 .tv .trap-letter,.display-stage .trap-letter{font-size:5rem}
+.hot-turn{padding:16px}
+.hot-current{font-size:1.9rem;font-weight:900;line-height:1.5}
+.hot-current-chip{border-color:var(--red);background:#3A1520;color:#FFD7DC;font-weight:800}
+.hot-boom{border-color:var(--red);background:linear-gradient(180deg,#3A1520,var(--card))}
+.hot-boom-icon{font-size:3.4rem;line-height:1.2}
+.hot-answers h3{margin-top:0}
+.tv .hot-current,.display-stage .hot-current{font-size:3rem}
+.tv .hot-boom-icon,.display-stage .hot-boom-icon{font-size:5rem}
+.hive-group{align-items:flex-start}
+.hive-biggest{border-inline-start:4px solid var(--amber);padding-inline-start:10px}

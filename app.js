@@ -354,6 +354,28 @@ function spotLieCfg() {
 const spotDomain = id => (D.SPOTLIE_DOMAINS || []).find(d => d.id === id) || (D.SPOTLIE_DOMAINS || [])[0] ||
   { id: 'self', title: 'عن النفس', hint: 'اكتب حقيقتين وفبركة عن نفسك', example: '' };
 const trapNorm = text => normLetters(text).replace(/[^\u0600-\u06FFa-z0-9 ]/g, '').replace(/\s+/g, ' ').trim();
+// «العدّاد العكسي»: مؤقت لكل صاحب دور، عقوبة انفجار خروج أو خصم يحدده المضيف.
+// «نفس التفكير»: فئة تختار بنك الأسئلة فعلًا، ومدة كتابة سرية.
+function hotPotatoCfg() {
+  if (!S) return { dur: 10, penalty: 'out', points: 3 };
+  if (!S.hotPotatoCfg) S.hotPotatoCfg = { dur: 10, penalty: 'out', points: 3 };
+  if (![10,15,20].includes(Number(S.hotPotatoCfg.dur))) S.hotPotatoCfg.dur = 10;
+  if (!['out','points'].includes(S.hotPotatoCfg.penalty)) S.hotPotatoCfg.penalty = 'out';
+  if (![2,3,5].includes(Number(S.hotPotatoCfg.points))) S.hotPotatoCfg.points = 3;
+  return S.hotPotatoCfg;
+}
+function hiveMindCfg() {
+  if (!S) return { cat: 'misc', dur: 30 };
+  if (!S.hiveMindCfg) S.hiveMindCfg = { cat: 'misc', dur: 30 };
+  if (!(D.HIVEMIND_CATS || []).some(c => c.id === S.hiveMindCfg.cat)) S.hiveMindCfg.cat = 'misc';
+  if (![20,30,45].includes(Number(S.hiveMindCfg.dur))) S.hiveMindCfg.dur = 30;
+  return S.hiveMindCfg;
+}
+const hiveCat = id => (D.HIVEMIND_CATS || []).find(c => c.id === id) || (D.HIVEMIND_CATS || [])[3] ||
+  { id: 'misc', title: 'منوع', prompts: [] };
+// مفتاح تطابق عربي: تطبيع كامل + إزالة «ال» من كل كلمة (القهوة = قهوة، الأسد = أسد)
+const hiveKey = text => trapNorm(text).split(' ').filter(Boolean).map(w =>
+  (w.startsWith('ال') && w.length > 3 && w !== 'الله') ? w.slice(2) : w).join(' ');
 function trapJudgeText(text, banned) {
   const clean = String(text || '').trim().slice(0, 220);
   const normalized = trapNorm(clean);
@@ -538,6 +560,8 @@ function renderSig() {
   return [S.phase, g && g.id, g && g.round, g && g.sub,
     S.buzzer && S.buzzer.winner && S.buzzer.winner.id,
     g && g.spot ? (g.spot.ownerId || '') + ':' + (g.spot.turnId || '') : '',
+    g && g.hot ? (g.hot.currentId || '') + ':' + (g.hot.turnId || '') : '',
+    g && g.hive ? Object.keys(g.hive.merges || {}).length : '',
     b && b.open ? (b.open.catId || b.open.catTitle) + ':' + b.open.row + ':' + (b.open.revealed ? 1 : 0) : '',
   ].join('|');
 }
@@ -598,12 +622,14 @@ const sndWhistle = () => { beep(1560, .16); beep(1560, .22, .2); };
 const sndBan = () => { beep(220, .18); beep(165, .28, .16); };
 const sndSteal = () => [880, 1174, 1568].forEach((f, i) => beep(f, .12, i * .09));
 const sndBuzz = () => { beep(740, .14); beep(740, .2, .16); };
+const sndBoom = () => { beep(140, .35); beep(90, .5, .08); beep(60, .6, .18); };
 function playFx(kind) {
   if (kind === 'ban') sndBan();
   else if (kind === 'steal') sndSteal();
   else if (kind === 'buzz') sndBuzz();
   else if (kind === 'big500') { confetti(); sndWin(); }
   else if (kind === 'whistle') sndWhistle();
+  else if (kind === 'boom') sndBoom();
 }
 // بث مؤثر صوتي/احتفالي لكل الأجهزة (المضيف يشغّله محليًا والبقية عند وصول الحالة)
 function fx(kind) { if (S) S.lastFx = { id: Date.now() + Math.random(), kind }; playFx(kind); }
@@ -664,6 +690,7 @@ function freshState(code) {
     selected: 'majority', rounds: 3, generated: [], game: null, board: null, prevRanks: {}, activeRoundSnapshot: null, scoreLedger: [], gameLedgers: {}, scoreBreakdown: [],
     lettersCfg: { dur: 60, stop: false, cats: [...LETTER_CATS_DEFAULT], excludeHard: true }, lettersUsed: [],
     letterTrapCfg: { mode: 'auto', letter: 'م', dur: 20 }, spotLieCfg: { domain: 'self', writeDur: 60, voteDur: 30 },
+    hotPotatoCfg: { dur: 10, penalty: 'out', points: 3 }, hiveMindCfg: { cat: 'misc', dur: 30 },
     excludedQuestionIds: excludedQuestionIds(),
     sessionId: uid(), lastFx: null, tournament: null, sentAt: Date.now(), displayCount: 0,
     buzzer: { enabled: false, open: false, winnerId: null, winnerName: '', winnerEmoji: '', roundId: 0, openedAt: null, winnerAt: null },
@@ -1071,7 +1098,7 @@ function isLightDiff(d, prev, cur) {
   for (const k of Object.keys(d.set)) {
     if (k === 'displayCount' || k === 'rounds') continue;
     if (k === 'selected') {
-      if (['letters','lettertrap','spotlie'].includes(prev.selected) || ['letters','lettertrap','spotlie'].includes(cur.selected)) return false; // بطاقة إعداداتها تظهر/تختفي
+      if (['letters','lettertrap','spotlie','hotpotato','hivemind'].includes(prev.selected) || ['letters','lettertrap','spotlie','hotpotato','hivemind'].includes(cur.selected)) return false; // بطاقة إعداداتها تظهر/تختفي
       continue;
     }
     if (k === 'players') {
@@ -1177,7 +1204,7 @@ function requestFullSync() {
 function sendAct(type, data = {}) {
   // شاشة العرض مستمع فقط: لا إجابة ولا تصويت ولا جرس ولا أي فعل لعب
   if (isSpectator() && type !== 'sync' && type !== 'draw-sync') return; // العرض يطلب لقطة رسمة فقط، لا أفعال لعب
-  if (S && S.game && S.game.instanceId && data && data._inst == null && ['answer','vote','clue','rescue','letters-submit','spot-submit','spot-vote'].includes(type)) data = { ...data, _inst: S.game.instanceId };
+  if (S && S.game && S.game.instanceId && data && data._inst == null && ['answer','vote','clue','rescue','letters-submit','spot-submit','spot-vote','hot-answer'].includes(type)) data = { ...data, _inst: S.game.instanceId };
   const payload = { type, from: isSpectator() ? displayId : me.id,
     role: isSpectator() ? 'display' : (isHost ? 'host' : 'player'),
     isSpectator: isSpectator(), data };
@@ -1401,9 +1428,10 @@ function hostAction({ type, from, data }) {
     return beginLettersCollect('host', from);
   }
   if (type === 'host-end-round' && isAnyHostId(from) && S.game &&
-      (S.game.sub === 'play' || (S.game.mech === 'spotlie' && ['write','vote'].includes(S.game.sub)))) {
+      (S.game.sub === 'play' || S.game.sub === 'boom' || (S.game.mech === 'spotlie' && ['write','vote'].includes(S.game.sub)))) {
     if (S.game.mech === 'spotlie' && S.game.sub === 'write') return beginSpotTurns();
     if (S.game.mech === 'spotlie' && S.game.sub === 'vote') return revealSpotTurn();
+    if (S.game.mech === 'hotpotato') return finishHotRound('host-end');
     return revealRound();
   }
   if (S.phase === 'game') return gameAction(type, from, data);
@@ -1464,6 +1492,23 @@ function modAction(from, data) {
       if ([20,30,45].includes(Number(data.voteDur))) cfg.voteDur = Number(data.voteDur);
       pushState(); return;
     }
+    case 'set-hotpotato': {
+      if (S.phase !== 'lobby') return;
+      const cfg = hotPotatoCfg();
+      if ([10,15,20].includes(Number(data.dur))) cfg.dur = Number(data.dur);
+      if (['out','points'].includes(data.penalty)) cfg.penalty = data.penalty;
+      if ([2,3,5].includes(Number(data.points))) cfg.points = Number(data.points);
+      pushState(); return;
+    }
+    case 'set-hivemind': {
+      if (S.phase !== 'lobby') return;
+      const cfg = hiveMindCfg();
+      if ((D.HIVEMIND_CATS || []).some(c => c.id === data.cat)) cfg.cat = data.cat;
+      if ([20,30,45].includes(Number(data.dur))) cfg.dur = Number(data.dur);
+      pushState(); return;
+    }
+    case 'hot-decision': return hotDecisionAction(from, data);
+    case 'hive-merge': return hiveMergeAction(from, data);
     case 'trap-decision': return trapDecisionAction(from, data);
     case 'spot-approve': return spotApproveAction(from, data);
     case 'spot-next': return spotNextAction(from, data);
@@ -1484,7 +1529,8 @@ function modAction(from, data) {
         g.sub = 'vote'; g.submitted = []; g.dur = 30; g.endsAt = Date.now() + 30000; pushState();
       } return;
     case 'skip': {
-      const skipKey = lockKey + (g && g.mech === 'spotlie' ? ':' + g.sub + ':' + ((g.spot && g.spot.turnId) || '') : '');
+      const skipKey = lockKey + (g && g.mech === 'spotlie' ? ':' + g.sub + ':' + ((g.spot && g.spot.turnId) || '')
+        : g && g.mech === 'hotpotato' ? ':' + g.sub + ':' + ((g.hot && (g.hot.turnId || g.hot.lastBoomTurnId)) || '') : '');
       if (H.modLocks[skipKey]) return reject('تجاوز هذه الجولة نُفّذ أصلًا');
       H.modLocks[skipKey] = { from, at: Date.now() };
       if (S.phase === 'board' && S.board && S.board.open) { return boardAction('end-board', from, {}); }
@@ -1495,6 +1541,8 @@ function modAction(from, data) {
       if (g.mech === 'out' && g.sub === 'secret') return modAction(from, { action: 'out-vote' });
       if (g.mech === 'out' && g.sub === 'vote') return outVoteReveal();
       if (g.mech === 'out' && g.sub === 'rescue') return outFinal();
+      if (g.mech === 'hotpotato' && g.sub === 'play') return hotSkipTurn(from, g.hot && g.hot.turnId);
+      if (g.mech === 'hotpotato' && g.sub === 'boom') return advanceAfterBoom();
       if (g.mech === 'spotlie' && g.sub === 'write') return beginSpotTurns();
       if (g.mech === 'spotlie' && g.sub === 'vote') return revealSpotTurn();
       if (g.mech === 'spotlie' && g.sub === 'turn-reveal') {
@@ -2651,7 +2699,8 @@ function startGame(gameId) {
     return toast('اختر فئتين على الأقل في إعدادات «اسم حيوان جماد»');
   clearSnapshot();
   finalizePlayedRound();
-  beginPlayedRound(g.title, gameId === 'letters' ? [...lettersCfg().cats] : [g.cat], [gameId]);
+  beginPlayedRound(g.title, gameId === 'letters' ? [...lettersCfg().cats]
+    : gameId === 'hivemind' ? [hiveCat(hiveMindCfg().cat).title] : [g.cat], [gameId]);
   syncExcluded();
   statGame(gameId, g.title);
   if (S.tournament && S.tournament.active) {
@@ -2742,6 +2791,25 @@ function setupRound() {
     base.spot = { queue: [], completed: [], skipped: [], ownerId: null, turnId: '', options: null,
       turnReveal: null, totalDelta: {}, stats: {} };
     H.secret = { spotEntries: {}, spotDrafts: {} };
+  } else if (mech === 'hotpotato') {
+    const cfg = hotPotatoCfg();
+    base.prompt = pickPrompt(S.game.id, bank);
+    base.roundId = base.instanceId;
+    base.cfg = { dur: cfg.dur, penalty: cfg.penalty, points: cfg.points };
+    base.dur = cfg.dur;
+    const order = players.map(p => p.id); // ترتيب ثابت: ترتيب اللاعبين في الغرفة
+    base.hot = { order, alive: [...order], dead: [], skipped: [], currentId: order[0] || null,
+      turnId: base.instanceId + ':t1', turnNo: 1, answers: [], exploded: null, decisions: {},
+      delta: {}, survivorId: null, finishedReason: null, lastBoomTurnId: '' };
+  } else if (mech === 'hivemind') {
+    const cfg = hiveMindCfg(), cat = hiveCat(cfg.cat);
+    // بنك كل فئة مستقل في منع التكرار وسجل الجولات (مفتاح/معرف خاص بالفئة)
+    base.prompt = pickPrompt('hivemind:' + cat.id, cat.prompts);
+    base.roundId = base.instanceId;
+    base.cfg = { cat: cat.id, dur: cfg.dur };
+    base.cat = cat.id; base.catTitle = cat.title;
+    base.dur = cfg.dur;
+    base.hive = null; // المجموعات تُبنى عند الكشف فقط؛ الإجابات عند المضيف سرًا
   } else if (mech === 'draw' || mech === 'forbidden') {
     const actor = players[(round - 1) % players.length];
     base.actorId = actor.id; base.guesses = []; base.img = null; base.clues = [];
@@ -2775,6 +2843,8 @@ function maybeCompleteRound() {
   const g = S.game;
   if (!allSubmitted()) return false;
   if (g.sub === 'play') {
+    if (g.mech === 'hotpotato') return false; // الدور يمرر بالإجابة/الانفجار، لا باكتمال إجابات
+    if (g.mech === 'hivemind') { revealHiveMind(); return true; }
     if (g.mech === 'photo') { g.endsAt = Date.now() - 1; return true; }
     if (g.mech === 'letters') { judgeLetters(); return true; }
     revealRound(); return true;
@@ -2805,6 +2875,8 @@ function gameAction(type, from, data) {
     if (draftText || !g.submitted.includes(from)) H.answers[from] = draftText;
     return; // مسودة صامتة عند المضيف؛ فراغ ما بعد الإرسال لا يمسح الجملة النهائية
   }
+  if (g.mech === 'hotpotato' && type === 'hot-answer') return hotAnswerAction(from, data);
+  if (g.mech === 'hivemind' && type === 'answer') return hiveAnswerAction(from, data);
   if (g.mech === 'spotlie' && type === 'spot-submit') return spotSubmitAction(from, data);
   if (g.mech === 'spotlie' && type === 'spot-vote') return spotVoteAction(from, data);
   if (type === 'answer' && g.sub === 'play') {
@@ -3232,10 +3304,297 @@ function finishSpotLie() {
   g.revealNote = 'المصيب نقطتان، وصاحب الجمل نقطة خداع عن كل مصوّت غلط';
   sndWhistle(); pushState();
 }
+// ---------- «العدّاد العكسي»: دور يلف بين داخل الموقع فقط ----------
+// نظام النقاط الموثق بالواجهة: إجابة مقبولة +١ وتمرير فوري، المكررة بعد التطبيع
+// تُرفض دون تمرير ولا عقوبة. عقوبة الخروج: المنفجر يخرج وتستمر الجولة حتى ناجٍ
+// أخير يأخذ +٣. عقوبة الخصم: أول انفجار ينهي الجولة، المنفجر يُخصم نقاط العقوبة
+// وبقية الأحياء +٢. صاحب الدور إن صار برا الموقع بعد مهلة الحضور يُتخطى دون
+// عقوبة، ولا يُسند الدور أبدًا للاعب برا أو متأخر أو شاشة تلفزيون.
+function hotInsideAlive(g) {
+  return (g.hot.alive || []).filter(id => { const p = playerById(id); return p && p.online !== false; });
+}
+function hotNextId(g, fromId) {
+  const order = g.hot.order || [];
+  const start = Math.max(0, order.indexOf(fromId));
+  for (let i = 1; i <= order.length; i++) {
+    const id = order[(start + i) % order.length];
+    const p = playerById(id);
+    if (id !== fromId && g.hot.alive.includes(id) && p && p.online !== false) return id;
+  }
+  return null;
+}
+function hotStartTurn(g, pid) {
+  g.hot.currentId = pid;
+  g.hot.turnNo = (g.hot.turnNo || 0) + 1;
+  g.hot.turnId = (g.instanceId || '') + ':t' + g.hot.turnNo;
+  g.sub = 'play'; g.dur = (g.cfg && g.cfg.dur) || 10;
+  g.endsAt = Date.now() + g.dur * 1000;
+}
+function hotPassTurn(g, fromId) {
+  const next = hotNextId(g, fromId);
+  if (!next) return finishHotRound('one-inside'); // بقي داخل واحد: نقاط الإجابات فقط
+  hotStartTurn(g, next);
+  pushState();
+}
+function hotAnswerAction(from, data) {
+  const g = S.game;
+  if (!g || g.mech !== 'hotpotato' || g.sub !== 'play' || !g.hot) return;
+  if (!g.participants || !g.participants.includes(from)) return; // متأخر يتفرج
+  if (from !== g.hot.currentId) return; // الدور لغيرك
+  if (data.turnId && data.turnId !== g.hot.turnId) return; // إجابة دور سابق/مكررة
+  const reject = msg => { if (from !== me.id) sendPriv(from, 'card-msg', { msg }); else toast(msg); };
+  if (g.endsAt && Date.now() > g.endsAt + 500) return explodeHot(from); // وصلت بعد الانفجار
+  const text = String(data.text || '').trim().slice(0, 60);
+  const key = hiveKey(text);
+  if (!key) return reject('اكتب إجابة أولًا — العدّاد ما يمرر بفراغ 💣');
+  if ((g.hot.answers || []).some(a => a.key === key))
+    return reject(`«${text}» انقالت قبل — جرّب غيرها بسرعة! العدّاد ما تحرك 💣`);
+  const p = playerById(from);
+  g.hot.answers.push({ pid: from, name: p ? p.name : 'لاعب', emoji: p ? p.emoji : '🙂', text, key });
+  g.hot.delta[from] = (g.hot.delta[from] || 0) + 1; // نقطة الإجابة المقبولة
+  fx('buzz');
+  hotPassTurn(g, from); // اعتماد المضيف يمرر فورًا بمؤقت جديد وturnId جديد
+}
+function explodeHot(pid) {
+  const g = S.game;
+  if (!isHost || !g || g.mech !== 'hotpotato' || g.sub !== 'play' || !g.hot) return;
+  if (pid !== g.hot.currentId || !g.hot.alive.includes(pid)) return;
+  const cfg = g.cfg || {};
+  g.hot.exploded = { pid, turnId: g.hot.turnId, at: Date.now(), cancelled: false, penalty: cfg.penalty || 'out' };
+  g.hot.lastBoomTurnId = g.hot.turnId;
+  if (cfg.penalty === 'points') {
+    g.hot.delta[pid] = (g.hot.delta[pid] || 0) - (cfg.points || 3);
+    g.hot.alive.filter(id => id !== pid).forEach(id => { g.hot.delta[id] = (g.hot.delta[id] || 0) + 2; });
+    g.hot.finishedReason = 'points-boom'; // أول انفجار ينهي جولة الخصم
+  } else {
+    g.hot.alive = g.hot.alive.filter(id => id !== pid);
+    if (!g.hot.dead.includes(pid)) g.hot.dead.push(pid);
+    if (g.hot.alive.length === 1) {
+      g.hot.survivorId = g.hot.alive[0];
+      g.hot.delta[g.hot.survivorId] = (g.hot.delta[g.hot.survivorId] || 0) + 3;
+      g.hot.finishedReason = 'survivor';
+    } else if (!g.hot.alive.length) g.hot.finishedReason = 'none-left';
+  }
+  g.sub = 'boom'; g.dur = 3; g.endsAt = Date.now() + 3000; // وقفة انفجار مرئية قبل التالي/الكشف
+  fx('boom'); pushState();
+}
+function advanceAfterBoom() {
+  const g = S.game;
+  if (!isHost || !g || g.mech !== 'hotpotato' || g.sub !== 'boom' || !g.hot) return;
+  if (g.hot.finishedReason) return finishHotRound(g.hot.finishedReason);
+  const fromId = g.hot.exploded ? g.hot.exploded.pid : g.hot.currentId;
+  const next = hotNextId(g, fromId) || hotInsideAlive(g)[0] || null;
+  if (!next) return finishHotRound('one-inside');
+  hotStartTurn(g, next);
+  pushState();
+}
+function hotRows(g) {
+  const mult = (g.hot && g.hot.mult) || 1;
+  return [...(g.participants || [])].filter(id => playerById(id)).map(pid => {
+    const p = playerById(pid);
+    const ans = (g.hot.answers || []).filter(a => a.pid === pid).length;
+    const bits = [`${ans} إجابة مقبولة`];
+    if (g.hot.survivorId === pid) bits.push('الناجي الأخير +٣ 🏆');
+    if (g.hot.exploded && g.hot.exploded.pid === pid && !g.hot.exploded.cancelled)
+      bits.push(g.cfg && g.cfg.penalty === 'points' ? `انفجر عليه العدّاد −${g.cfg.points} 💥` : 'انفجر عليه العدّاد وخرج 💥');
+    if (g.hot.exploded && g.hot.exploded.pid === pid && g.hot.exploded.cancelled)
+      bits.push('أُلغي الانفجار بقرار مضيف ↩️');
+    if ((g.hot.dead || []).includes(pid) && !(g.hot.exploded && g.hot.exploded.pid === pid)) bits.push('خرج بانفجار سابق');
+    return { label: p ? `${p.emoji} ${p.name}` : 'لاعب', detail: bits.join(' · '), pts: (g.hot.delta || {})[pid] || 0 };
+  }).sort((a, b) => b.pts - a.pts);
+}
+function finishHotRound(reason) {
+  const g = S.game;
+  if (!isHost || !g || g.mech !== 'hotpotato' || g.sub === 'reveal' || !g.hot) return;
+  g.hot.finishedReason = g.hot.finishedReason || reason || 'host-end';
+  const delta = { ...(g.hot.delta || {}) };
+  const mult = applyScores(delta); // قيد roundId واحد: إعادة البث/التحديث لا تكرره
+  g.hot.mult = mult;
+  recordRoundStats(delta);
+  g.scored = true; g.sub = 'reveal'; g.endsAt = null;
+  g.reveal = { rows: hotRows(g), delta, mult };
+  const ex = g.hot.exploded && playerById(g.hot.exploded.pid);
+  g.revealNote = g.hot.finishedReason === 'survivor'
+    ? `بقي ناجٍ واحد وأخذ +٣ — كل إجابة مقبولة بنقطة`
+    : g.hot.finishedReason === 'points-boom'
+      ? `انفجر العدّاد على ${ex ? ex.name : 'لاعب'} فخُصم ${g.cfg.points} وأخذ بقية الأحياء +٢`
+      : 'انتهت الجولة — كل إجابة مقبولة بنقطة';
+  sndWhistle(); pushState();
+}
+function hotUndoBoom(g) {
+  const ex = g.hot.exploded; if (!ex || ex.cancelled) return false;
+  const pid = ex.pid, cfg = g.cfg || {};
+  if (ex.penalty === 'points') {
+    g.hot.delta[pid] = (g.hot.delta[pid] || 0) + (cfg.points || 3);
+    g.hot.alive.filter(id => id !== pid).forEach(id => { g.hot.delta[id] = (g.hot.delta[id] || 0) - 2; });
+  } else {
+    if (!g.hot.alive.includes(pid)) {
+      g.hot.alive = (g.hot.order || []).filter(id => id === pid || g.hot.alive.includes(id));
+    }
+    g.hot.dead = (g.hot.dead || []).filter(id => id !== pid);
+    if (g.hot.survivorId) {
+      g.hot.delta[g.hot.survivorId] = (g.hot.delta[g.hot.survivorId] || 0) - 3;
+      g.hot.survivorId = null;
+    }
+  }
+  ex.cancelled = true;
+  g.hot.finishedReason = null;
+  return true;
+}
+function hotSkipTurn(from, turnId) {
+  const g = S && S.game;
+  if (!isHost || !g || g.mech !== 'hotpotato' || g.sub !== 'play' || !g.hot) return;
+  if (turnId && turnId !== g.hot.turnId) return;
+  g.hot.decisions = g.hot.decisions || {};
+  if (g.hot.decisions[g.hot.turnId]) return; // أول قرار مضيف يقفل هذا الدور
+  g.hot.decisions[g.hot.turnId] = { decision: 'skip', by: from, at: Date.now(), roundId: g.roundId || g.instanceId };
+  if (!g.hot.skipped.includes(g.hot.currentId)) g.hot.skipped.push(g.hot.currentId);
+  hotPassTurn(g, g.hot.currentId); // تجاوز عالق دون عقوبة
+}
+function hotDecisionAction(from, data) {
+  const g = S && S.game;
+  if (!isHost || !g || g.mech !== 'hotpotato' || !g.hot) return;
+  if (data.roundId && data.roundId !== (g.roundId || g.instanceId)) return;
+  const reject = msg => { if (from !== me.id) sendPriv(from, 'card-msg', { msg }); else toast(msg); };
+  if (data.decision === 'skip') return hotSkipTurn(from, data.turnId);
+  if (data.decision !== 'cancel-boom') return;
+  const turnId = data.turnId || g.hot.lastBoomTurnId;
+  if (!g.hot.exploded || g.hot.exploded.turnId !== turnId) return reject('لا يوجد انفجار بهذا الدور لإلغائه');
+  g.hot.decisions = g.hot.decisions || {};
+  if (g.hot.decisions[turnId]) return reject('حُسم هذا الانفجار أصلًا — أول قرار مضيف يقفله');
+  if (!['boom','reveal'].includes(g.sub)) return reject('إلغاء الانفجار يكون عند وقفة الانفجار أو الكشف');
+  g.hot.decisions[turnId] = { decision: 'cancel-boom', by: from, at: Date.now(), roundId: g.roundId || g.instanceId };
+  const pid = g.hot.exploded.pid;
+  if (!hotUndoBoom(g)) return;
+  if (g.sub === 'reveal') {
+    // إعادة كتابة قيد الجولة نفسه بالمجاميع المصححة، لا زيادة فوق القديم
+    const delta = { ...(g.hot.delta || {}) };
+    const mult = applyScores(delta, { replace: true });
+    g.hot.mult = mult;
+    g.reveal = { rows: hotRows(g), delta, mult };
+    g.revealNote = 'أُلغي الانفجار بقرار مضيف — بقيت نقاط الإجابات المقبولة فقط ↩️';
+    pushState(); return;
+  }
+  // وقفة الانفجار: الدور يرجع لصاحبه بمؤقت جديد إن كان داخلًا، وإلا للي بعده داخل
+  const p = playerById(pid);
+  if (p && p.online !== false && g.hot.alive.includes(pid)) hotStartTurn(g, pid);
+  else {
+    const next = hotNextId(g, pid) || hotInsideAlive(g)[0] || null;
+    if (!next) return finishHotRound('one-inside');
+    hotStartTurn(g, next);
+  }
+  pushState();
+}
+// صاحب الدور صار برا الموقع بعد مهلة الحضور: يُتخطى دون عقوبة ولا يجمد الجولة
+function hotCheckOutside() {
+  const g = S && S.game;
+  if (!isHost || !g || g.mech !== 'hotpotato' || g.sub !== 'play' || !g.hot) return false;
+  const cur = playerById(g.hot.currentId);
+  if (cur && cur.online !== false) return false;
+  if (!g.hot.skipped.includes(g.hot.currentId)) g.hot.skipped.push(g.hot.currentId);
+  const next = hotNextId(g, g.hot.currentId);
+  if (!next) { finishHotRound('one-inside'); return true; }
+  hotStartTurn(g, next);
+  pushState();
+  return true;
+}
+
+// ---------- «نفس التفكير»: إجابات سرية ومجموعات متطابقة ----------
+// نظام النقاط الموثق بالواجهة: مجموعة تطابق (٢+) = ٣ نقاط لكل عضو، وأكبر مجموعة
+// +١ إضافية لكل عضو (المتعادلة بالأكبر تأخذها كلها)، والفردية صفر. دمج مرادف
+// قريب للمضيفين الخمسة يعيد حساب قيد الجولة نفسه باستبدال لا زيادة.
+function hiveAnswerAction(from, data) {
+  const g = S.game;
+  if (!g || g.mech !== 'hivemind' || g.sub !== 'play') return;
+  if (!g.participants || !g.participants.includes(from)) return; // متأخر يتفرج
+  if (g.endsAt && Date.now() > g.endsAt + 1500) return;
+  const text = String(data.value || '').trim().slice(0, 60);
+  if (data.draft) {
+    if (text || !g.submitted.includes(from)) H.answers[from] = text;
+    return; // مسودة صامتة عند المضيف فقط؛ لا نص يُبث قبل الإغلاق
+  }
+  if (!hiveKey(text)) return;
+  H.answers[from] = text;
+  H.answerAt = H.answerAt || {}; H.answerAt[from] = Date.now();
+  if (!g.submitted.includes(from)) g.submitted.push(from);
+  if (allSubmitted()) return revealHiveMind();
+  return pushState(); // عدّاد فقط؛ الإجابات سرية حتى الإغلاق
+}
+function recomputeHive(g) {
+  const groups = (g.hive && g.hive.groups) || [];
+  const matched = groups.filter(gr => gr.pids.length >= 2);
+  const maxSize = matched.length ? Math.max(...matched.map(gr => gr.pids.length)) : 0;
+  const delta = {};
+  groups.forEach(gr => {
+    gr.ptsEach = gr.pids.length >= 2 ? 3 + (gr.pids.length === maxSize ? 1 : 0) : 0;
+    gr.biggest = gr.pids.length >= 2 && gr.pids.length === maxSize;
+    gr.pids.forEach(pid => { delta[pid] = gr.ptsEach; });
+  });
+  if (g.hive) { g.hive.delta = delta; g.hive.maxSize = maxSize; }
+  return delta;
+}
+function hiveRows(g) {
+  return [...((g.hive && g.hive.groups) || [])]
+    .sort((a, b) => b.pids.length - a.pids.length || b.ptsEach - a.ptsEach)
+    .map(gr => ({ label: gr.label,
+      detail: gr.pids.map(pid => { const p = playerById(pid); return p ? `${p.emoji} ${p.name}` : 'لاعب'; }).join('، ') +
+        (gr.pids.length >= 2 ? ` — تطابق ${gr.pids.length}${gr.biggest ? ' · أكبر مجموعة +١' : ''}` : ' — فردية'),
+      pts: gr.ptsEach, count: gr.pids.length }));
+}
+function revealHiveMind() {
+  const g = S.game;
+  if (!isHost || !g || g.mech !== 'hivemind' || g.sub === 'reveal' || g.scored) return;
+  g.scored = true;
+  const byKey = {};
+  (g.participants || []).filter(id => playerById(id)).forEach(pid => {
+    const text = String(H.answers[pid] || '').trim();
+    const key = hiveKey(text);
+    if (!key) return; // فارغ/برا: لا مجموعة ولا نقاط ولا تجميد
+    if (!byKey[key]) byKey[key] = { id: 'grp-' + Object.keys(byKey).length, key, label: text, pids: [], texts: {} };
+    byKey[key].pids.push(pid);
+    byKey[key].texts[pid] = text;
+  });
+  g.hive = { groups: Object.values(byKey), merges: {}, delta: {}, mult: 1, maxSize: 0 };
+  const delta = recomputeHive(g);
+  const mult = applyScores(delta);
+  g.hive.mult = mult;
+  recordRoundStats(delta);
+  g.sub = 'reveal'; g.endsAt = null;
+  g.reveal = { rows: hiveRows(g), delta, mult };
+  g.revealNote = `فئة ${g.catTitle || ''} — التطابق ٣ نقاط لكل عضو، وأكبر مجموعة +١، والفردية صفر`;
+  sndWhistle(); pushState();
+}
+function hiveMergeAction(from, data) {
+  const g = S && S.game;
+  if (!isHost || !g || g.mech !== 'hivemind' || g.sub !== 'reveal' || !g.hive) return;
+  if (data.roundId && data.roundId !== (g.roundId || g.instanceId)) return;
+  const reject = msg => { if (from !== me.id) sendPriv(from, 'card-msg', { msg }); else toast(msg); };
+  const aId = String(data.a || ''), bId = String(data.b || '');
+  if (!aId || !bId || aId === bId) return reject('اختر مجموعتين مختلفتين للدمج');
+  const mergeId = (g.roundId || g.instanceId) + ':merge:' + [aId, bId].sort().join('+');
+  g.hive.merges = g.hive.merges || {};
+  if (g.hive.merges[mergeId]) return reject('هذا الدمج نُفّذ أصلًا — أول اعتماد يقفله');
+  const a = g.hive.groups.find(gr => gr.id === aId);
+  const b = g.hive.groups.find(gr => gr.id === bId);
+  if (!a || !b) return reject('إحدى المجموعتين لم تعد موجودة');
+  g.hive.merges[mergeId] = { a: aId, b: bId, by: from, at: Date.now(), roundId: g.roundId || g.instanceId };
+  a.pids = [...new Set([...a.pids, ...b.pids])];
+  a.texts = { ...a.texts, ...b.texts };
+  a.label = a.label + ' / ' + b.label;
+  a.merged = true;
+  g.hive.groups = g.hive.groups.filter(gr => gr.id !== bId);
+  const delta = recomputeHive(g);
+  const mult = applyScores(delta, { replace: true }); // قيد الجولة نفسه، لا تكرار
+  g.hive.mult = mult;
+  g.reveal = { rows: hiveRows(g), delta, mult };
+  pushState();
+}
 function revealRound() {
   if (!isHost) return;
   const g = S.game; if (!g || g.scored || g.sub === 'reveal') return;
   if (g.mech === 'lettertrap') { g.scored = true; return revealLetterTrap(); }
+  if (g.mech === 'hotpotato') return finishHotRound('host-end');
+  if (g.mech === 'hivemind') return revealHiveMind();
   if (g.mech === 'spotlie') {
     if (g.sub === 'write') return beginSpotTurns();
     if (g.sub === 'vote') return revealSpotTurn();
@@ -3395,6 +3754,7 @@ clearTimerRef('host');
 timers.host = setInterval(() => {
   if (!isHost || !S) return;
   const now = Date.now();
+  if (S.phase === 'game' && S.game && S.game.mech === 'hotpotato') hotCheckOutside();
   if (S.phase === 'game' && S.game && S.game.endsAt && now >= S.game.endsAt) {
     const g = S.game;
     if (g.mech === 'letters') {
@@ -3404,7 +3764,9 @@ timers.host = setInterval(() => {
         sndStart(); pushState();
       } else if (g.sub === 'play') beginLettersCollect('timeout');
       else if (g.sub === 'collect') judgeLetters();
-    } else if (g.sub === 'play') {
+    } else if (g.mech === 'hotpotato' && g.sub === 'boom') advanceAfterBoom();
+    else if (g.mech === 'hotpotato' && g.sub === 'play') explodeHot(g.hot && g.hot.currentId);
+    else if (g.sub === 'play') {
       if (g.mech === 'photo') {
         g.photoOrder = g.submitted.filter(id => H.answers[id]);
         if (g.photoOrder.length === 1) { revealRound(); }
@@ -4013,7 +4375,7 @@ function homeHtml() {
     ${authBarHtml()}
     <div class="hero home-hero"><img class="app-icon lg" src="icons/icon-192.png" alt="أيقونة ألعاب المجلس الجماعية" decoding="async" fetchpriority="high">
       <h1>ألعاب المجلس الجماعية</h1>
-      <p class="hero-sub">15 لعبة جماعية · بدون تسجيل</p></div>
+      <p class="hero-sub">17 لعبة جماعية · بدون تسجيل</p></div>
     ${ui.waiting ? `<div class="card center"><div class="waiting"><span class="dot"></span> جارٍ الاتصال بالغرفة <span class="num">${esc(ui.code.toUpperCase())}</span>...</div></div>` : ''}
     ${ui.joinError ? `<div class="card center" style="border-color:var(--red)">${esc(ui.joinError)}</div>` : ''}
     <div class="card identity-card">
@@ -4138,6 +4500,8 @@ function lobbyHtml() {
   ${S.selected === 'letters' ? lettersSettingsHtml('lobby') : ''}
   ${S.selected === 'lettertrap' ? letterTrapSettingsHtml('lobby') : ''}
   ${S.selected === 'spotlie' ? spotLieSettingsHtml('lobby') : ''}
+  ${S.selected === 'hotpotato' ? hotPotatoSettingsHtml('lobby') : ''}
+  ${S.selected === 'hivemind' ? hiveMindSettingsHtml('lobby') : ''}
   `}
   ${S.players.some(p => p.score > 0) ? `<h2>الترتيب الحالي</h2>${leaderboardHtml()}${scoreDetailHtml()}` : ''}`;
 }
@@ -4223,6 +4587,8 @@ function renderSheetInner() {
     ${g.id === 'letters' ? lettersSettingsHtml('brief') : ''}
     ${g.id === 'lettertrap' ? letterTrapSettingsHtml('brief') : ''}
     ${g.id === 'spotlie' ? spotLieSettingsHtml('brief') : ''}
+    ${g.id === 'hotpotato' ? hotPotatoSettingsHtml('brief') : ''}
+    ${g.id === 'hivemind' ? hiveMindSettingsHtml('brief') : ''}
     ${g.generated && !g.saved ? `<div class="row" style="margin-top:14px;justify-content:center">
       <button class="btn sm ghost" onclick="MG.regen()">🔁 إعادة توليد</button>
       <button class="btn sm ghost" onclick="MG.saveGen()">💾 حفظ في قائمة الغرفة</button></div>` : ''}
@@ -4294,6 +4660,156 @@ function highlightTrapText(text, banned) {
     const n = trapNorm(ch).replace(/ /g, '');
     return n && n === bannedNorm ? `<mark class="trap-mark">${esc(ch)}</mark>` : esc(ch);
   }).join('');
+}
+// ---------- إعدادات وشاشات «العدّاد العكسي» و«نفس التفكير» ----------
+function hotPotatoSettingsHtml(where) {
+  const cfg = hotPotatoCfg();
+  const rule = cfg.penalty === 'points'
+    ? `أول انفجار ينهي الجولة: المنفجر يُخصم ${cfg.points} وبقية الأحياء +٢`
+    : 'المنفجر يخرج من الجولة وتستمر حتى يبقى ناجٍ أخير يأخذ +٣';
+  if (!amAnyHost() || ui.tv || isSpectator())
+    return `<div class="card letters-settings"><h3>💣 إعدادات «العدّاد العكسي»</h3>
+      <p class="muted">الجولات: <span class="num">${S.rounds}</span> · مؤقت كل دور: <span class="num">${cfg.dur}</span> ثانية ·
+      العقوبة: ${cfg.penalty === 'points' ? `خصم <span class="num">${cfg.points}</span> نقاط` : 'خروج من الجولة'}</p>
+      <p class="muted small">كل إجابة مقبولة +١ وتمرر العدّاد فورًا للي بعده داخل الموقع. الإجابة المكررة بعد التطبيع العربي تُرفض دون تمرير ولا عقوبة. ${rule}.</p></div>`;
+  return `<div class="card letters-settings"><h3>💣 إعدادات «العدّاد العكسي»</h3>
+    ${roundsSegHtml()}
+    <label class="lbl">مدة مؤقت كل دور</label>
+    <div class="seg">${[10,15,20].map(n => `<button class="${cfg.dur === n ? 'sel' : ''}" onclick="MG.setHotPotato({dur:${n}})"><span class="num">${n}</span> ثوانٍ</button>`).join('')}</div>
+    <label class="lbl">عقوبة الانفجار</label>
+    <div class="seg">
+      <button class="${cfg.penalty === 'out' ? 'sel' : ''}" onclick="MG.setHotPotato({penalty:'out'})">🚪 خروج من الجولة</button>
+      <button class="${cfg.penalty === 'points' ? 'sel' : ''}" onclick="MG.setHotPotato({penalty:'points'})">➖ خصم نقاط</button>
+    </div>
+    ${cfg.penalty === 'points' ? `<label class="lbl">نقاط الخصم عند الانفجار</label>
+    <div class="seg">${[2,3,5].map(n => `<button class="${cfg.points === n ? 'sel' : ''}" onclick="MG.setHotPotato({points:${n}})"><span class="num">${n}</span> نقاط</button>`).join('')}</div>` : ''}
+    <p class="muted small">كل إجابة مقبولة +١ وتمرر العدّاد فورًا للي بعده «داخل الموقع» فقط بترتيب ثابت. المكررة بعد التطبيع (القهوة = قهوة) تُرفض دون تمرير ولا عقوبة. ${rule}. صاحب الدور إن صار برا الموقع يُتخطى دون عقوبة.</p>
+  </div>`;
+}
+function hiveMindSettingsHtml(where) {
+  const cfg = hiveMindCfg(), cat = hiveCat(cfg.cat);
+  if (!amAnyHost() || ui.tv || isSpectator())
+    return `<div class="card letters-settings"><h3>🧠 إعدادات «نفس التفكير»</h3>
+      <p class="muted">الفئة: ${esc(cat.title)} · الجولات: <span class="num">${S.rounds}</span> ·
+      مدة الكتابة: <span class="num">${cfg.dur}</span> ثانية</p>
+      <p class="muted small">اكتب أول جواب يخطر ببال الكل سرًا. التطابق (٢+) = ٣ نقاط لكل عضو، وأكبر مجموعة +١، والفردية صفر.</p></div>`;
+  return `<div class="card letters-settings"><h3>🧠 إعدادات «نفس التفكير»</h3>
+    ${roundsSegHtml()}
+    <label class="lbl">فئة الأسئلة</label>
+    <div class="row letters-cat-chips">${(D.HIVEMIND_CATS || []).map(c =>
+      `<button class="filter-btn ${cfg.cat === c.id ? 'sel' : ''}" onclick="MG.setHiveMind({cat:'${c.id}'})">${esc(c.title)}</button>`).join('')}</div>
+    <label class="lbl">مدة الكتابة السرية</label>
+    <div class="seg">${[20,30,45].map(n => `<button class="${cfg.dur === n ? 'sel' : ''}" onclick="MG.setHiveMind({dur:${n}})"><span class="num">${n}</span> ثانية</button>`).join('')}</div>
+    <p class="muted small">سؤال مفتوح من فئة «${esc(cat.title)}»، وكل لاعب يكتب سرًا أول جواب يخطر ببال الكل. بعد الإغلاق تُطبّع النصوص عربيًا (إزالة «ال»، توحيد الهمزات وة/ه وى/ي) وتُجمع المتطابقة: التطابق ٣ نقاط لكل عضو، وأكبر مجموعة +١، والفردية صفر. المضيفون يقدرون دمج مرادف قريب عند الكشف.</p>
+  </div>`;
+}
+function hotStatusHtml(g) {
+  const hot = g.hot || {};
+  return (hot.order || []).map(pid => {
+    const p = playerById(pid); if (!p) return '';
+    const dead = (hot.dead || []).includes(pid), inn = playerInSite(p);
+    const cur = hot.currentId === pid && g.sub === 'play';
+    const label = dead ? '💥 خرج' : !inn ? 'برا الموقع' : cur ? '💣 عنده العدّاد!' : '⏳ ينتظر';
+    return `<span class="chip letters-status-chip ${inn && !dead ? '' : 'out-player'} ${cur ? 'hot-current-chip' : ''}">${p.emoji} ${esc(p.name)} ${label}</span>`;
+  }).join('');
+}
+function hotAnswersHtml(g) {
+  const list = (g.hot && g.hot.answers) || [];
+  if (!list.length) return '<p class="muted center small">لسا ما انقالت إجابة — أول إجابة مقبولة تمرر العدّاد</p>';
+  return `<div class="card hot-answers"><h3>الإجابات المقبولة (${list.length})</h3>
+    <div class="row" style="flex-wrap:wrap;gap:6px">${list.map(a =>
+      `<span class="chip">${a.emoji} ${esc(a.text)}</span>`).join('')}</div>
+    <p class="muted small">المكررة بعد التطبيع العربي تُرفض ولا تمرر العدّاد</p></div>`;
+}
+function hotBoomHtml(g) {
+  const ex = g.hot && g.hot.exploded;
+  const p = ex ? playerById(ex.pid) : null;
+  const canDecide = amAnyHost() && !ui.tv && !isSpectator() && ex && !ex.cancelled &&
+    !(g.hot.decisions || {})[ex.turnId];
+  return `<div class="card center hot-boom" role="alert">
+    <div class="hot-boom-icon">💥</div>
+    <h2>انفجر العدّاد على ${p ? p.emoji + ' ' + esc(p.name) : 'لاعب'}!</h2>
+    <p class="muted">${g.cfg && g.cfg.penalty === 'points'
+      ? `العقوبة: خصم ${g.cfg.points} نقاط، وبقية الأحياء +٢ — تنتهي الجولة`
+      : (g.hot.finishedReason === 'survivor' ? 'بقي ناجٍ أخير يأخذ +٣ 🏆' : 'خرج من الجولة — العدّاد يكمل عند البقية')}</p>
+    ${canDecide ? `<button type="button" class="btn amber" onclick="MG.hotDecision('cancel-boom')">↩️ إلغاء الانفجار (للمضيفين)</button>` : ''}
+  </div>`;
+}
+function hotPlayHtml(g) {
+  const hot = g.hot || {};
+  const cur = playerById(hot.currentId);
+  const mine = hot.currentId === me.id && !isSpectator() && !ui.tv;
+  const dead = (hot.dead || []).includes(me.id);
+  let body = `<div class="prompt">💣 ${esc(g.prompt)}</div>
+    <div class="card center hot-turn">
+      <div class="muted">العدّاد عند</div>
+      <div class="hot-current">${cur ? cur.emoji + ' ' + esc(cur.name) : '—'} ${mine ? '(أنت!)' : ''}</div>
+      <p class="muted small">${g.cfg && g.cfg.penalty === 'points'
+        ? `إجابة مقبولة +١ وتمرير فوري — الانفجار يخصم ${g.cfg.points} وينهي الجولة`
+        : 'إجابة مقبولة +١ وتمرير فوري — الانفجار يخرج صاحب الدور حتى ناجٍ أخير +٣'}</p>
+    </div>`;
+  if (g.sub === 'boom') body += hotBoomHtml(g);
+  else if (mine) body += AnswerInputBar({ id: 'ans-in', big: true,
+      placeholder: 'جاوب بسرعة قبل ما ينفجر العدّاد…', label: 'إرسال وتمرير 💣' });
+  else if (dead) body += '<div class="card center">💥 خرجت من هذه الجولة — تفرج على البقية وادخل الجولة التالية</div>';
+  else body += `<p class="muted center">بانتظار إجابة ${cur ? esc(cur.name) : 'صاحب الدور'} — جهّز إجابتك من الحين ⏳</p>`;
+  body += `<div class="row letters-status" data-hot-status>${hotStatusHtml(g)}</div>` + hotAnswersHtml(g);
+  return body;
+}
+function hotRevealHtml(g) {
+  const mult = (g.hot && g.hot.mult) || 1;
+  const ex = g.hot && g.hot.exploded;
+  const canCancel = amAnyHost() && !ui.tv && !isSpectator() && ex && !ex.cancelled &&
+    !(g.hot.decisions || {})[ex.turnId];
+  return `<div class="prompt">النتيجة 🎉${mult === 2 ? ' <span class="badge amber">مضاعفة ×٢</span>' : ''}</div>
+    ${g.revealNote ? `<p class="center" style="font-size:1.15rem">${esc(g.revealNote)}</p>` : ''}
+    ${ex && !ex.cancelled ? hotBoomHtml(g) : ''}
+    ${canCancel ? `<div class="center" style="margin:10px 0"><button type="button" class="btn amber" onclick="MG.hotDecision('cancel-boom')">↩️ إلغاء الانفجار وتعديل النقاط (للمضيفين)</button></div>` : ''}
+    <div class="card">${hotRows(g).map(row => `<div class="result-row">
+      <div style="flex:1"><b>${esc(row.label)}</b><div class="muted small">${esc(row.detail)}</div></div>
+      <span class="badge">${row.pts >= 0 ? '+' : ''}<span class="num">${fmtPts(row.pts * mult)}</span></span>
+    </div>`).join('')}</div>
+    ${hotAnswersHtml(g)}
+    <h2>لوحة الصدارة</h2>${leaderboardHtml()}
+    ${amAnyHost() && !ui.tv && !isSpectator() ? `<button class="btn big" style="margin-top:16px" onclick="MG.next()">${g.round >= g.rounds ? '🏆 شاشة التتويج' : 'الجولة التالية ⏭️'}</button>`
+      : '<p class="muted center">بانتظار المضيف للجولة التالية...</p>'}`;
+}
+function hiveStatusHtml(g) {
+  const pool = g.participants ? S.players.filter(p => g.participants.includes(p.id)) : S.players;
+  return pool.map(p => {
+    const done = g.submitted.includes(p.id), inn = playerInSite(p);
+    return `<span class="chip letters-status-chip ${inn ? '' : 'out-player'}">${p.emoji} ${esc(p.name)} ${done ? '✅ خلّص!' : inn ? '✍️ يكتب...' : 'برا الموقع'}</span>`;
+  }).join('');
+}
+function hiveRevealHtml(g) {
+  const mult = (g.hive && g.hive.mult) || 1;
+  const groups = [...((g.hive && g.hive.groups) || [])]
+    .sort((a, b) => b.pids.length - a.pids.length || b.ptsEach - a.ptsEach);
+  const canMerge = amAnyHost() && !ui.tv && !isSpectator() && groups.length >= 2;
+  const sel = ui.hiveMergeSel || '';
+  return `<div class="prompt">🧠 نفس التفكير — النتيجة 🎉${mult === 2 ? ' <span class="badge amber">مضاعفة ×٢</span>' : ''}</div>
+    ${g.revealNote ? `<p class="center" style="font-size:1.15rem">${esc(g.revealNote)}</p>` : ''}
+    <div class="card">${groups.map(gr => `<div class="result-row hive-group ${gr.biggest ? 'hive-biggest' : ''}">
+      <div style="flex:1"><b>${esc(gr.label)}</b>
+        ${gr.pids.length >= 2 ? `<span class="badge">تطابق <span class="num">${gr.pids.length}</span></span>` : '<span class="badge amber">فردية</span>'}
+        ${gr.biggest ? '<span class="badge amber">⭐ أكبر مجموعة +١</span>' : ''}
+        ${gr.merged ? '<span class="badge blue">مدموجة بقرار مضيف</span>' : ''}
+        <div class="muted small">${gr.pids.map(pid => { const p = playerById(pid);
+          return p ? `${p.emoji} ${esc(p.name)}${gr.texts && gr.texts[pid] && gr.texts[pid] !== gr.label ? ' («' + esc(gr.texts[pid]) + '»)' : ''}` : 'لاعب'; }).join('، ')}</div>
+        ${canMerge ? `<div class="row" style="margin-top:8px">
+          ${sel === gr.id
+            ? '<span class="chip">مختارة للدمج — اختر المجموعة الثانية</span><button type="button" class="btn sm ghost" onclick="MG.hiveMergePick(\'\')">إلغاء الاختيار</button>'
+            : sel
+              ? `<button type="button" class="btn sm amber" onclick="MG.hiveMergePick('${gr.id}')">🔀 ادمج المختارة مع هذه</button>`
+              : `<button type="button" class="btn sm ghost" onclick="MG.hiveMergePick('${gr.id}')">🔀 اختيار للدمج</button>`}
+        </div>` : ''}
+      </div>
+      <span class="badge">+<span class="num">${fmtPts(gr.ptsEach * mult)}</span> لكل عضو</span>
+    </div>`).join('') || '<p class="muted center">ما وصلت إجابات هذه الجولة</p>'}</div>
+    ${canMerge ? '<p class="muted center small">🔀 دمج مرادف قريب (للمضيفين فقط): اختر مجموعتين فيُعاد حساب النقاط فورًا</p>' : ''}
+    <h2>لوحة الصدارة</h2>${leaderboardHtml()}
+    ${amAnyHost() && !ui.tv && !isSpectator() ? `<button class="btn big" style="margin-top:16px" onclick="MG.next()">${g.round >= g.rounds ? '🏆 شاشة التتويج' : 'الجولة التالية ⏭️'}</button>`
+      : '<p class="muted center">بانتظار المضيف للجولة التالية...</p>'}`;
 }
 function letterTrapRevealHtml(g) {
   const judge = g.trapJudge || { entries: [], mult: 1 };
@@ -4530,6 +5046,8 @@ function gameHtml() {
     ${FAST_MECHS.includes(g.mech) && g.sub !== 'reveal' ? buzzerToggleHtml() : ''}</span></div>`;
   if (g.mech === 'letters' && g.sub === 'reveal') return head + modBarHtml(g) + lettersReviewHtml(g);
   if (g.mech === 'lettertrap' && g.sub === 'reveal') return head + modBarHtml(g) + letterTrapRevealHtml(g);
+  if (g.mech === 'hotpotato' && g.sub === 'reveal') return head + modBarHtml(g) + hotRevealHtml(g);
+  if (g.mech === 'hivemind' && g.sub === 'reveal') return head + modBarHtml(g) + hiveRevealHtml(g);
   if (g.sub === 'reveal') return head + modBarHtml(g) + revealHtml(g);
   const timer = g.mech === 'spotlie' && g.sub === 'turn-reveal' ? ''
     : g.mech === 'letters' && g.sub === 'draw' ? ''
@@ -4586,6 +5104,19 @@ function gameHtml() {
          <p class="muted center">التصويت سري من الجوالات — الأصوات والفبركة لا تظهر حتى الكشف 🔒</p>`;
     else if (g.mech === 'spotlie' && g.sub === 'turn-reveal')
       stage = spotTurnRevealHtml(g);
+    else if (g.mech === 'hotpotato') {
+      const cur = playerById(g.hot && g.hot.currentId);
+      stage = `<div class="prompt">💣 ${esc(g.prompt)}</div>
+        ${g.sub === 'boom' ? hotBoomHtml(g) : `<div class="card center hot-turn"><div class="muted">العدّاد عند</div>
+          <div class="hot-current">${cur ? cur.emoji + ' ' + esc(cur.name) : '—'}</div>
+          <p class="muted">جاوب من جوالك ومرر العدّاد قبل ما ينفجر 💣</p></div>`}
+        <div class="row letters-status tv-status" data-hot-status>${hotStatusHtml(g)}</div>` + hotAnswersHtml(g);
+    }
+    else if (g.mech === 'hivemind')
+      stage = `<div class="prompt">🧠 ${esc(g.prompt)}</div>
+        <div class="card center"><p style="font-size:1.4rem;font-weight:700">فئة ${esc(g.catTitle || '')} — اكتب أول جواب يخطر ببال الكل</p>
+        <p class="muted">الإجابات سرية على الجوالات ولا تظهر هنا قبل إغلاق الجولة 🔒</p></div>
+        <div class="row letters-status tv-status" data-hive-status>${hiveStatusHtml(g)}</div>`;
     else if (g.mech === 'truthlie')
       stage = `<div class="prompt">🤥 أي عبارة هي الكذبة؟</div>${g.options.map(o => `<div class="card center" style="font-size:1.3rem;font-weight:700">${esc(o)}</div>`).join('')}`;
     else if (g.mech === 'who' || (g.mech === 'out' && g.sub === 'vote'))
@@ -4601,8 +5132,13 @@ function gameHtml() {
   const draftKey = g.id + ':' + g.round + ':' + g.sub;
   if (ui.draftKey !== draftKey) { ui.draftKey = draftKey; ui.draft = ''; }
   let body = '';
-  if (notParticipant && ['lettertrap','spotlie'].includes(g.mech) && g.sub !== 'turn-reveal') {
-    body = g.mech === 'lettertrap'
+  if (notParticipant && ['lettertrap','spotlie','hotpotato','hivemind'].includes(g.mech) && g.sub !== 'turn-reveal') {
+    body = g.mech === 'hotpotato'
+      ? hotPlayHtml(g) + '<p class="muted center">تتفرج هذه الجولة وتدخل من التالية 👀</p>'
+      : g.mech === 'hivemind'
+      ? `<div class="prompt">🧠 ${esc(g.prompt)}</div><div class="card center"><p class="muted">اللاعبون يكتبون سرًا — تتفرج هذه الجولة وتدخل من التالية، والإجابات لا تظهر قبل الإغلاق 🔒</p></div>
+         <div class="row letters-status" data-hive-status>${hiveStatusHtml(g)}</div>${submittedNote(g)}`
+      : g.mech === 'lettertrap'
       ? `<div class="prompt">⛔ ${esc(g.prompt)}</div><div class="card center"><div class="muted">الحرف الممنوع</div>
          <div class="letter-big trap-letter">«${esc(g.bannedLetter)}»</div><p class="muted">تتفرج هذه الجولة وتدخل من التالية 👀</p></div>${submittedNote(g)}`
       : g.sub === 'write'
@@ -4610,6 +5146,17 @@ function gameHtml() {
            <p class="muted">تتفرج هذه الجولة وتدخل من التالية — الجمل لا تظهر قبل دور صاحبها 🔒</p></div>
            <div class="row letters-status" data-spot-status>${spotStatusHtml()}</div>${submittedNote(g)}`
         : spotOptionsHtml(g, null) + `<div class="row letters-status" data-spot-status>${spotStatusHtml()}</div>${submittedNote(g)}`;
+  } else if (g.mech === 'hotpotato') {
+    body = hotPlayHtml(g);
+  } else if (g.mech === 'hivemind') {
+    body = `<div class="prompt">🧠 ${esc(g.prompt)}</div>
+      <div class="card center"><b>فئة ${esc(g.catTitle || '')}</b>
+        <p class="muted small">اكتب أول جواب يخطر ببال أغلب المجلس، سرًا. التطابق ٣ نقاط لكل عضو وأكبر مجموعة +١، والفردية صفر.</p></div>
+      ${AnswerInputBar({ id: 'ans-in', big: true,
+          placeholder: mine ? 'وصلت إجابتك سرًا — تقدر تحدّثها قبل الإغلاق' : 'أول جواب يخطر ببال الكل…',
+          label: mine ? 'تحديث الإجابة 🔒' : 'إرسال الإجابة سرًا 🔒' })}
+      <div class="row letters-status" data-hive-status>${hiveStatusHtml(g)}</div>
+      ${submittedNote(g)}`;
   } else if (g.mech === 'lettertrap') {
     body = `<div class="prompt">⛔ ${esc(g.prompt)}</div>
       <div class="card center trap-head"><div class="muted">الحرف الممنوع</div>
@@ -4734,7 +5281,7 @@ function gameHtml() {
   if (g.mech === 'draw')
     return `<div class="draw-layout"><div class="draw-top">${head}${timer}${modBarHtml(g)}${buzzerWrapHtml()}</div><div class="draw-body">${body}</div></div>`;
   return head + timer + modBarHtml(g) + (FAST_MECHS.includes(g.mech) ? buzzerWrapHtml() : '') +
-    (notParticipant && !['lettertrap','spotlie'].includes(g.mech) ? '<div class="card center">👀 دخلت أثناء الجولة — تتفرج الحين وتدخل من الجولة التالية</div>' : '') + body;
+    (notParticipant && !['lettertrap','spotlie','hotpotato','hivemind'].includes(g.mech) ? '<div class="card center">👀 دخلت أثناء الجولة — تتفرج الحين وتدخل من الجولة التالية</div>' : '') + body;
 }
 function revealHtml(g) {
   const r = g.reveal || { rows: [], mult: 1 };
@@ -5380,12 +5927,12 @@ window.MG = {
   answerInput(id, v) {
     answerLocal.values[id] = v; ui.draft = v;
     const g = S && S.game;
-    if (id === 'ans-in' && g && g.mech === 'lettertrap' && g.sub === 'play') {
+    if (id === 'ans-in' && g && ['lettertrap','hivemind'].includes(g.mech) && g.sub === 'play') {
       clearTimeout(answerLocal._trapDraftTimer);
       const scheduled = String(v || '').trim().slice(0, 220);
       answerLocal._trapDraftTimer = setTimeout(() => {
         const gg = S && S.game;
-        if (gg && gg.mech === 'lettertrap' && gg.sub === 'play' && scheduled &&
+        if (gg && ['lettertrap','hivemind'].includes(gg.mech) && gg.sub === 'play' && scheduled &&
             String(answerLocal.values[id] || '').trim() === scheduled)
           sendAct('answer', { value: scheduled, draft: true });
       }, 900); // مسودة صامتة: انتهاء الوقت لا يضيّع جملة مكتوبة لم تُرسل
@@ -5414,8 +5961,9 @@ window.MG = {
     if (id === 'ans-in') {
       const g = S.game; if (!g) return;
       const rawNum = raw.replace(/[٠-٩]/g, d => '٠١٢٣٤٥٦٧٨٩'.indexOf(d)).replace(/[۰-۹]/g, d => '۰۱۲۳۴۵۶۷۸۹'.indexOf(d));
-      type = 'answer'; data = { value: g.mech === 'emoji' ? { text: raw } : (['closest','auction'].includes(g.mech) ? rawNum : raw) };
-      if (!isHost && !g.submitted.includes(me.id)) g.submitted.push(me.id); // عدّاد متفائل بلا إعادة رسم
+      if (g.mech === 'hotpotato') { type = 'hot-answer'; data = { text: raw, turnId: g.hot ? g.hot.turnId : '' }; }
+      else { type = 'answer'; data = { value: g.mech === 'emoji' ? { text: raw } : (['closest','auction'].includes(g.mech) ? rawNum : raw) }; }
+      if (!isHost && g.mech !== 'hotpotato' && !g.submitted.includes(me.id)) g.submitted.push(me.id); // عدّاد متفائل بلا إعادة رسم
     } else if (id === 'guess-in') { type = 'answer'; data = { text: raw }; }
     else if (id === 'clue-in') { priv['clue-error'] = null; type = 'clue'; data = { text: raw }; }
     else if (id === 'board-ans') { type = 'board-answer'; data = { text: raw }; }
@@ -5595,6 +6143,32 @@ window.MG = {
     if (!amAnyHost() || !S || S.phase !== 'lobby') return;
     this.modSend('set-spotlie', patch || {});
     if (ui.briefFor === 'spotlie') setTimeout(() => renderSheet(), isHost ? 0 : 350);
+  },
+  setHotPotato(patch) {
+    if (!amAnyHost() || !S || S.phase !== 'lobby') return;
+    this.modSend('set-hotpotato', patch || {});
+    if (ui.briefFor === 'hotpotato') setTimeout(() => renderSheet(), isHost ? 0 : 350);
+  },
+  setHiveMind(patch) {
+    if (!amAnyHost() || !S || S.phase !== 'lobby') return;
+    this.modSend('set-hivemind', patch || {});
+    if (ui.briefFor === 'hivemind') setTimeout(() => renderSheet(), isHost ? 0 : 350);
+  },
+  hotDecision(decision) {
+    const g = S && S.game;
+    if (!amAnyHost() || isSpectator() || ui.tv || !g || g.mech !== 'hotpotato' || !g.hot) return;
+    this.modSend('hot-decision', { decision,
+      turnId: decision === 'cancel-boom' ? (g.hot.lastBoomTurnId || '') : (g.hot.turnId || ''),
+      roundId: g.roundId || g.instanceId || '' });
+  },
+  hiveMergePick(id) {
+    const g = S && S.game;
+    if (!amAnyHost() || isSpectator() || ui.tv || !g || g.mech !== 'hivemind' || g.sub !== 'reveal') return;
+    if (!id) { ui.hiveMergeSel = ''; render(); return; }
+    if (!ui.hiveMergeSel) { ui.hiveMergeSel = id; render(); return; }
+    if (ui.hiveMergeSel === id) { ui.hiveMergeSel = ''; render(); return; }
+    const a = ui.hiveMergeSel; ui.hiveMergeSel = '';
+    this.modSend('hive-merge', { a, b: id, roundId: g.roundId || g.instanceId || '' });
   },
   trapDecision(pid, decision) {
     if (!amAnyHost() || isSpectator() || ui.tv || !S || !S.game || S.game.mech !== 'lettertrap') return;
@@ -5824,7 +6398,7 @@ if (location.hostname === 'localhost' || new URLSearchParams(location.search).ha
   get channelState() { return channel ? channel.state : null; }, cloudStatusText,
   render, renderSheet, syncWakeLock, cleanupRoomRuntime, AnswerInputBar, answerLocal, sendActReliable,
   drawState, drawRemote, applyDrawEvent, requestDrawSnapshot, paintDrawView, queueDrawFlush,
-  lettersLocal, spotLocal, letterTrapCfg, spotLieCfg, trapJudgeText, trapNorm, rebuildScoresFromLedger, ensureScoreLedger, ensureGameLedgers, computeScoreBreakdown, applyScores, recordTournamentGame, requestRoundWord, ensureRoundWord, applyWordPriv, myWordReady, hostWordPayload, deliverRoundWord,
+  lettersLocal, spotLocal, letterTrapCfg, spotLieCfg, hotPotatoCfg, hiveMindCfg, hiveKey, trapJudgeText, trapNorm, rebuildScoresFromLedger, ensureScoreLedger, ensureGameLedgers, computeScoreBreakdown, applyScores, recordTournamentGame, requestRoundWord, ensureRoundWord, applyWordPriv, myWordReady, hostWordPayload, deliverRoundWord,
   get priv() { return priv; }, playerInSite, presenceGroups, notePresence, featuredGame, absentSince, get shadowHost() { return shadowHost; }, coHostIds, hostIds, amAnyHost, promoteSelf, modAction, scheduleHostSync, get privPendingWord() { return privPendingWord; }, get wordReq() { return wordReq; }, lettersKey, lettersValid, normLetters, lettersCfg, recomputeLettersJudge, applyLettersStop, flushLettersSubmit, hostAction,
   get renderError() { return renderError; },
   get wakeLockHeld() { return !!wakeLock; },
