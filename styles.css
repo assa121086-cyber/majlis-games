@@ -119,7 +119,7 @@ canvas.draw{width:100%;background:#fff;border-radius:1rem;touch-action:none;disp
 .photo-card .cap{padding:8px;font-weight:700}
 /* سين جيم */
 .cat-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:12px}
-.cat-card{position:relative;background:var(--card);border:2px solid var(--line);border-radius:1rem;overflow:hidden;padding:0;color:var(--text);text-align:right;height:150px}
+.cat-card{position:relative;background:var(--card);border:2px solid var(--line);border-radius:1rem;overflow:hidden;padding:0;color:var(--text);text-align:right;min-height:150px}
 .cat-card img{width:100%;height:96px;object-fit:cover;display:block}
 .cat-card .fallback{height:96px;display:flex;align-items:center;justify-content:center;font-size:2.6rem}
 .cat-card .ct{padding:8px 12px;font-weight:800}
@@ -265,7 +265,7 @@ html{scroll-padding-top:calc(84px + var(--safe-t))}
 .bhead img{object-fit:cover}
 /* بطاقة الفرق: أزرار متساوية العرض في شبكة ٢×٢ */
 .team .tools{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:10px}
-.team .tools .tool-btn{width:100%;min-height:42px;padding:8px 6px;text-align:center;white-space:nowrap}
+.team .tools .tool-btn{width:100%;min-height:44px;padding:8px 4px;text-align:center;white-space:normal;font-size:.8rem;line-height:1.3}
 .pb28{padding-bottom:calc(7rem + var(--safe-b))}
 /* شبكة متماسكة على الجوال: ٦ أعمدة كاملة دون تمرير أفقي وخانات مضغوطة */
 @media(max-width:640px){

@@ -1,4 +1,4 @@
-const CACHE = 'majlis-games-v34';
+const CACHE = 'majlis-games-v35';
 // الأساسيات فقط عند التثبيت — صور التصنيفات (أكثر من 1MB) تُخزّن عند أول عرض،
 // لا تُحمّل كلها عند أول فتح فتثقل البداية على الجوال.
 const ASSETS = ["./", "index.html", "styles.css", "app.js", "data.js", "config.js",
@@ -33,7 +33,7 @@ self.addEventListener('fetch', e => {
         return res;
       }).catch(() => cached);
       // fallback فوري: صورة تصنيف مفقودة/شبكة مقطوعة لا تترك فراغًا مكسورًا
-      return cached || network.catch(() => caches.match('images/category-fallback.svg'));
+      return cached || network.then(r => (r && r.ok) ? r : caches.match('images/category-fallback.svg')).catch(() => caches.match('images/category-fallback.svg'));
     })));
     return;
   }

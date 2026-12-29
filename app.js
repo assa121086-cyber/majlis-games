@@ -21,10 +21,12 @@ const displayRequested = ['tv','display','spectator'].includes((urlParams.get('m
 // جهاز العرض المستقل له هوية اتصال منفصلة تمامًا عن هوية اللاعب المحفوظة،
 // حتى لو فُتح رابط التلفزيون من متصفح المضيف نفسه في تبويب آخر.
 let myRole = displayRequested ? 'display' : 'player';
-let displayId = sessionStorage.getItem('mg-display-id') || ('display-' + uid());
+const ssGet=k=>{try{return sessionStorage.getItem(k)}catch(e){return null}};
+const lsGet=k=>{try{return localStorage.getItem(k)}catch(e){return null}};
+let displayId = ssGet('mg-display-id') || ('display-' + uid());
 try { sessionStorage.setItem('mg-display-id', displayId); } catch (e) {}
 const isSpectator = () => myRole === 'display';
-let me = { id: localStorage.getItem('mg-id') || uid(), name: localStorage.getItem('mg-name') || '', emoji: localStorage.getItem('mg-emoji') || '🦁', role: myRole, isSpectator: isSpectator() };
+let me = { id: lsGet('mg-id') || uid(), name: lsGet('mg-name') || '', emoji: lsGet('mg-emoji') || '🦁', role: myRole, isSpectator: isSpectator() };
 try { localStorage.setItem('mg-id', me.id); } catch (e) {}
 let isHost = false, channel = null, sb = null, connected = false;
 let shadowHost = null, hostSyncTimer = null, promoteTimer = null; // نسخة حالة كاملة عند المساعدين للترقية
@@ -119,12 +121,12 @@ const seenRoundIds = new Set(); // جولات عرفناها: حزمها الم�
 let wordReq = { roundId: '', attempts: 0, timer: null };
 let hostOfflineTimer = null;
 let ui = { screen: 'home', mode: 'create', code: new URLSearchParams(location.search).get('room') || '',
-  filter: 'all', tv: displayRequested, muted: localStorage.getItem('mg-muted') === '1', draft: '', draftKey: '',
+  filter: 'all', tv: displayRequested, muted: lsGet('mg-muted') === '1', draft: '', draftKey: '',
   briefFor: null, hideBrief: false, catFilter: 'all', catSearch: '', boardCfg: null, joinError: '', waiting: false,
-  familyMode: localStorage.getItem('mg-family') === '1', showHistory: false, showPlayed: false, customOpen: false, lastFxId: 0,
+  familyMode: lsGet('mg-family') === '1', showHistory: false, showPlayed: false, customOpen: false, lastFxId: 0,
   moreOpen: false, season: 'all', homeFilter: 'all', showQr: null, presenceOpen: false,
-  gamesView: localStorage.getItem('mg-games-view') === 'list' ? 'list' : 'grid',
-  theme: ['majlis','oled','derby'].includes(localStorage.getItem('mg-theme')) ? localStorage.getItem('mg-theme') : (displayRequested ? 'oled' : 'majlis'), tourneyGames: 3, cardTarget: '', showScoreDetail: false,
+  gamesView: lsGet('mg-games-view') === 'list' ? 'list' : 'grid',
+  theme: ['majlis','oled','derby'].includes(lsGet('mg-theme')) ? lsGet('mg-theme') : (displayRequested ? 'oled' : 'majlis'), tourneyGames: 3, cardTarget: '', showScoreDetail: false,
   lettersCatDraft: '',
   authOpen: false, authTab: 'login', authEmail: '', authPassword: '', authName: '', authShowPass: false, authMsg: '', authBusy: false };
 // كاش تحليل localStorage: قراءة النص رخيصة، والتحليل المتكرر (سجل/حزم/نسخة مضيف)
@@ -1279,6 +1281,7 @@ function hostAction({ type, from, data }) {
   if (!S) return;
   if (type === 'join') {
     if (data && (data.role === 'display' || data.isSpectator)) { scheduleFullPush(); hostDrawSnapshot(from); return; }
+    if (!/^[A-Za-z0-9_-]{1,64}$/.test(String(from || ''))) return; // معرّف مصطنع قد يحقن كودًا في onclick
     if ((S.banned || []).includes(from)) return; // مطرود لا يرجع بنفس الجهاز
     let p = playerById(from);
     const safeEmoji = EMOJIS.includes(data.emoji) ? data.emoji : '🙂';
@@ -1402,6 +1405,10 @@ function modAction(from, data) {
       g.approvedBy = from; g.approvedAt = Date.now(); pushState(); return;
     }
     case 'next': hostNext(); return;
+    case 'select-game': if (S.phase === 'lobby' && gameDef(data.gameId)) { S.selected = data.gameId; pushState(); } return;
+    case 'start-game': if (S.phase === 'lobby' && gameDef(data.gameId || S.selected)) startGame(data.gameId || S.selected); return;
+    case 'set-rounds': if ([3,5,7].includes(data.n)) { S.rounds = data.n; pushState(); } return;
+    case 'go-lobby': goToLobby(); return;
     case 'out-vote':
       if (g && g.mech === 'out' && g.sub === 'secret') {
         g.sub = 'vote'; g.submitted = []; g.dur = 30; g.endsAt = Date.now() + 30000; pushState();
@@ -2143,6 +2150,9 @@ function saveActiveSnapshot() {
 }
 function goToLobby() {
   if (!isHost || !S) return;
+  // هجر لعبة منتهية للوبي لا يبتلع مكسب بطولتها: سجّله قبل مغادرة الشاشة
+  if (S.tournament && S.tournament.active && S.phase === 'game' && S.game && S.game.sub === 'reveal' && S.game.round >= S.game.rounds)
+    recordTournamentGame(S.game.title);
   if (['game','board'].includes(S.phase)) finalizePlayedRound();
   // جولة منتهية (كشف) لا لقطة استئناف لها، وإلا حُجبت بطاقات البطولة بين الألعاب
   if (S.phase === 'game' && S.game && S.game.sub === 'reveal') clearSnapshot();
@@ -2685,6 +2695,8 @@ function gameAction(type, from, data) {
     if (g.endsAt && Date.now() > g.endsAt + 1500) return; // بعد الوقت بمهلة شبكة قصيرة
     if (['who','truthlie','out'].includes(g.mech)) return; // ألعاب تصويت لا إجابة نصية
     if (g.mech === 'draw' || g.mech === 'forbidden') return guessAction(from, data.text);
+    if (g.mech === 'photo') { if (!/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(String(data.value || '')) || String(data.value).length > 400000) return; }
+    else if (data.value == null || String(data.value).trim() === '') return; // إجابة فارغة لا تُحسب
     H.answers[from] = data.value; H.answerAt = H.answerAt || {}; H.answerAt[from] = Date.now();
     if (!g.submitted.includes(from)) g.submitted.push(from);
     if (allSubmitted()) {
@@ -2729,7 +2741,8 @@ function gameAction(type, from, data) {
   }
   if (type === 'clue' && from === g.actorId) {
     const t = String(data.text || '').trim(); if (!t) return;
-    const bad = [H.secret.word, ...(H.secret.forb || [])].filter(Boolean).find(f => norm(t).replace(/ال/g,'').includes(norm(f).replace(/^ال/,'')));
+    const toks = norm(t).split(' ').map(w => w.replace(/^ال/,''));
+    const bad = [H.secret.word, ...(H.secret.forb || [])].filter(Boolean).find(f => toks.includes(norm(f).replace(/^ال/,'')) || norm(t).replace(/ /g,'') === norm(f).replace(/^ال/,''));
     if (bad) { sendPriv(from, 'clue-error', { msg: `فيه كلمة ممنوعة: ${bad}` }); return; }
     g.clues.push(t); return pushState();
   }
@@ -2788,6 +2801,7 @@ function applyScores(delta, opts) {
 // ---------- «اسم حيوان جماد»: جمع وتصحيح ----------
 function lettersSubmitAction(from, data) {
   const g = S.game;
+  if (g.participants && !g.participants.includes(from)) return; // المتأخر يتفرج حتى الجولة التالية
   if (!['play','collect'].includes(g.sub)) return;
   if (data.roundId && g.roundId && data.roundId !== g.roundId) return; // إجابة جولة سابقة
   if (!data.keep) {
@@ -2797,7 +2811,7 @@ function lettersSubmitAction(from, data) {
   if (data.draft) return; // حفظ تلقائي صامت: لا عدّاد ولا بث، حتى لا تضيع الإجابات إن ضاع الـflush
   H.answerAt = H.answerAt || {}; H.answerAt[from] = Date.now();
   if (!g.submitted.includes(from)) g.submitted.push(from);
-  const filledAll = (H.answers[from] || []).every(t => String(t || '').trim());
+  const filledAll = (H.answers[from] || []).every(t => lettersValid(t, g.letter)); // ستوب يشترط كلمات تبدأ بالحرف فعلًا
   if (g.sub === 'play' && data.stop && g.cfg && g.cfg.stop && filledAll)
     return beginLettersCollect('stop', from);
   if (g.sub === 'collect' && allSubmitted()) return judgeLetters();
@@ -2842,7 +2856,7 @@ function judgeLetters() {
   if (!isHost) return;
   const g = S.game;
   if (!g || g.mech !== 'letters' || g.sub === 'reveal' || g.scored) return; g.scored = true;
-  const pids = S.players.filter(p => p.online !== false || H.answers[p.id]).map(p => p.id);
+  const pids = (g.participants && g.participants.length ? g.participants : S.players.map(p=>p.id)).filter(id => playerById(id));
   const entries = [];
   g.cats.forEach((cat, catIdx) => {
     pids.forEach(pid => {
@@ -2858,7 +2872,7 @@ function judgeLetters() {
   const mult = applyScores(delta); // نقاط تلقائية للصدارة فورًا، بلا اعتماد يدوي
   g.judge.mult = mult;
   recordRoundStats(delta);
-  const rows = S.players.filter(p => p.online !== false || delta[p.id] != null)
+  const rows = S.players.filter(p => pids.includes(p.id))
     .map(p => ({ pid: p.id, pts: delta[p.id] || 0 })).sort((a, b) => b.pts - a.pts)
     .map(({ pid, pts }) => { const p = playerById(pid);
       return { label: p ? `${p.emoji} ${p.name}` : 'لاعب', detail: '', pts }; });
@@ -2900,7 +2914,8 @@ function revealRound() {
     const counts = {};
     Object.values(H.votes).forEach(v => counts[v] = (counts[v] || 0) + 1);
     const max = Math.max(0, ...Object.values(counts));
-    Object.entries(H.votes).forEach(([pid, v]) => { if (counts[v] === max && max > 0) delta[pid] = 3; });
+    const topCount = Object.values(counts).filter(c => c === max).length;
+    if (topCount === 1) Object.entries(H.votes).forEach(([pid, v]) => { if (counts[v] === max && max > 0) delta[pid] = 3; });
     Object.entries(counts).sort((a, b) => b[1] - a[1]).forEach(([pid, c]) =>
       rows.push({ label: name(pid), detail: '', pts: 0, count: c, pct: Math.round(c / Math.max(1, Object.keys(H.votes).length) * 100) }));
     g.revealNote = 'اللي اختاروا الأغلبية أخذوا ٣ نقاط';
@@ -2942,7 +2957,7 @@ function revealRound() {
     const sorted = Object.entries(H.answers).sort((a, b) => ((H.answerAt||{})[a[0]] || 0) - ((H.answerAt||{})[b[0]] || 0)); // وقت الوصول عند المضيف لا ساعة الجوال
     let rank = 0;
     sorted.forEach(([pid, v]) => {
-      const ok = norm(v.text) === norm(H.secret.answer);
+      const ok = norm(v.text).replace(/^ال/,'').replace(/ /g,'') === norm(H.secret.answer).replace(/^ال/,'').replace(/ /g,'');
       const pts = ok ? Math.max(2, 6 - rank++) : 0;
       if (pts) delta[pid] = pts;
       rows.push({ label: name(pid), detail: v.text, pts });
@@ -3010,7 +3025,7 @@ function outFinal() {
     g.revealNote = `انكشف ${name(H.secret.outId)}! الكلمة: ${H.secret.word}` +
       (H.secret.rescuePick === H.secret.word ? ' — وخمنها في الإنقاذ وأخذ ٥ نقاط' : ' — وما قدر يخمنها في الإنقاذ');
   } else {
-    delta[H.secret.outId] = 5;
+    if (Object.keys(H.votes).length) delta[H.secret.outId] = 5; // بلا أي تصويت لا نقاط هروب مجانية
     g.revealNote = `ما انكشف! ${name(H.secret.outId)} كان برا السالفة وأخذ ٥ نقاط. الكلمة: ${H.secret.word}`;
   }
   const mult = applyScores(delta);
@@ -3169,13 +3184,15 @@ function startBoard() {
 function boardAction(type, from, data) {
   const b = S.board; if (!b) return;
   if (type === 'board-answer') {
-    if (!b.open || b.open.revealed) return;
+    if (!b.open || b.open.revealed || b.open.timeUp) return;
+    if (!b.open.paused && b.open.endsAt && Date.now() > b.open.endsAt + 1500) return; // لا إجابة بعد انتهاء الوقت
+    if (!playerById(from)) return;
     H.boardOpen = H.boardOpen || { answers: {} };
     H.boardOpen.answers[from] = data.text;
     b.secretCount = Object.keys(H.boardOpen.answers).length;
     return pushState();
   }
-  if (from !== me.id) return; // بقية أدوات اللوحة للمضيف فقط
+  if (!isAnyHostId(from)) return; // أدوات اللوحة للمضيفين الخمسة، يحسمها الأساسي
   if (type === 'open-cell') {
     const cell = b.cells.find(c => c.cat === data.cat && c.row === data.row);
     if (!cell || cell.used || b.open) return;
@@ -3223,7 +3240,7 @@ function boardAction(type, from, data) {
       upsertLedgerEntry(ensureBoardLedger(b),
         { id: awardEntryId, kind: 'board-award', delta: { [teamIdx]: pts }, at: Date.now() });
       rebuildScoresFromLedger();
-      const snapObj = JSON.parse(H.snapshot); snapObj.pts = pts; snapObj.doubleUsed = team.doubleUsed; H.snapshot = JSON.stringify(snapObj);
+      const snapObj = JSON.parse(H.snapshot); snapObj.pts = pts; snapObj.doubleUsed = team.doubleUsed; snapObj.wasDouble = pts === b.open.value * 2; H.snapshot = JSON.stringify(snapObj);
       cell.winner = teamIdx;
     } else cell.winner = 'x';
     if (fxKind) fx(fxKind);
@@ -3243,15 +3260,18 @@ function boardAction(type, from, data) {
     rebuildScoresFromLedger(); return pushState();
   }
   if (type === 'arm-double') {
+    if (b.open && b.open.revealed) return; // لا مضاعفة بعد رؤية الإجابة
     const t = b.teams[data.team]; if (!t || t.doubleUsed) return;
     t.doubleArmed = !t.doubleArmed; return pushState();
   }
   if (type === 'arm-ban') {
+    if (b.open && b.open.revealed) return;
     const t = b.teams[data.team]; if (!t || t.banUsed) return;
     if (b.bannedTeam != null) { toast('فيه فريق محروم أصلًا من الخانة الجاية 🚫'); return; }
     t.banUsed = true; b.bannedTeam = data.team; tStat(t.name).bans++; fx('ban'); return pushState();
   }
   if (type === 'undo' && H.snapshot) {
+    if (b.open) return; // لا تراجع وسط سؤال مفتوح
     // تراجع دقيق عن آخر إسناد فقط: لا يمس تعديلات لاحقة ولا سؤالًا مفتوحًا حاليًا
     const snap = JSON.parse(H.snapshot);
     if (snap.teams) { // لقطة قديمة من نسخة سابقة
@@ -3262,7 +3282,7 @@ function boardAction(type, from, data) {
       if (snap.entryId && Array.isArray(b.ledger))
         b.ledger = b.ledger.filter(e => e.id !== snap.entryId); // التراجع يزيل قيد الإسناد نفسه
       if (snap.team >= 0 && b.teams[snap.team]) {
-        if (snap.pts && snap.pts > (b.values ? Math.max(...b.values) : 500)) { b.teams[snap.team].doubleUsed = false; b.teams[snap.team].doubleArmed = true; }
+        if (snap.wasDouble || (snap.pts && snap.pts > (b.values ? Math.max(...b.values) : 500))) { b.teams[snap.team].doubleUsed = false; b.teams[snap.team].doubleArmed = true; }
       }
       b.turn = snap.turn; if (!b.open) b.bannedTeam = snap.bannedTeam;
     }
@@ -3321,7 +3341,7 @@ function headerHtml() {
       <span class="chip code-chip num" title="كود الغرفة">${esc(S.code)}</span>
       <button class="icon-btn" onclick="MG.copyCode()" title="نسخ الكود" aria-label="نسخ كود الغرفة">📋</button>
       <span class="chip conn-chip"><span class="dot ${connShown ? '' : 'off'}"></span>${connShown ? (ui.hostOnline === false && !isHost ? 'المضيف غير متصل ⏳' : 'متصل') : 'إعادة اتصال'}</span>
-      ${isHost ? `<button class="tool-btn games-btn ${S.phase === 'lobby' ? 'on' : ''}" onclick="MG.goToLobby()" title="العودة لاختيار الألعاب دون تفكيك الغرفة أو فقدان الجولة">🎲 الألعاب</button>` : ''}
+      ${amAnyHost() ? `<button class="tool-btn games-btn ${S.phase === 'lobby' ? 'on' : ''}" onclick="MG.goToLobby()" title="العودة لاختيار الألعاب دون تفكيك الغرفة أو فقدان الجولة">🎲 الألعاب</button>` : ''}
     </span>
     <span class="spacer"></span>
     ${S.tournament ? `<span class="chip tourney-chip">🏆 <span class="num">${S.tournament.played.length}/${S.tournament.total}</span></span>` : ''}
@@ -3342,10 +3362,10 @@ function moreMenuHtml() {
     ${amAnyHost() ? item('MG.resyncRoom()', '🔄 إعادة مزامنة الغرفة') : ''}
     <div class="more-head">🎨 مظهر المجلس</div>
     ${item("MG.setTheme('majlis')", (ui.theme === 'majlis' ? '✓ ' : '') + '🌙 ليلة المجلس')}
-    ${item("MG.setTheme('oled')", (ui.theme === 'oled' ? '✓ ' : '') + '📺 OLED التلفزيون')}
+    ${item("MG.setTheme('oled')", (ui.theme === 'oled' ? '✓ ' : '') + '📺 أسود التلفزيون')}
     ${item("MG.setTheme('derby')", (ui.theme === 'derby' ? '✓ ' : '') + '🔵 ديربي ملكي / أزرق')}
-    ${isHost && S.phase === 'board' ? item("MG.boardAct('undo')", '↩️ تراجع عن آخر خانة') : ''}
-    ${isHost && S.phase === 'board' ? item("MG.boardAct('end-board')", '🏁 إنهاء اللوحة') : ''}
+    ${amAnyHost() && S.phase === 'board' ? item("MG.boardAct('undo')", '↩️ تراجع عن آخر خانة') : ''}
+    ${amAnyHost() && S.phase === 'board' ? item("MG.boardAct('end-board')", '🏁 إنهاء اللوحة') : ''}
     ${isHost && S.buzzer && S.buzzer.enabled ? item('MG.reopenBuzzer()', '🔁 إعادة فتح الجرس') : ''}
     ${authUser
       ? `<div class="more-head">${authAvatar() ? `<img class="auth-avatar" src="${esc(authAvatar())}" alt="" decoding="async" loading="lazy">` : esc(me.emoji)} ${esc(authDisplayName())}<div class="muted small">${cloudStatusText()}</div></div>`
@@ -4017,7 +4037,7 @@ function gameHtml() {
     else if (g.mech === 'photo' && g.sub === 'vote')
       stage = `<div class="prompt">📸 صوّتوا لأفضل صورة من جوالاتكم ⭐</div>
         <div class="photos">${(g.photos || []).map(ph => { const p = playerById(ph.pid);
-          return `<div class="photo-card"><img src="${ph.img}" alt="" decoding="async" loading="lazy"><div class="cap">${p ? p.emoji + ' ' + esc(p.name) : ''}</div></div>`; }).join('')}</div>`;
+          return `<div class="photo-card"><img src="${esc(ph.img)}" alt="" decoding="async" loading="lazy"><div class="cap">${p ? p.emoji + ' ' + esc(p.name) : ''}</div></div>`; }).join('')}</div>`;
     else if (g.mech === 'letters') {
       if (g.sub === 'draw')
         stage = `<div class="card center letters-draw"><div class="muted">🎲 قرعة الحرف…</div>
@@ -4104,7 +4124,7 @@ function gameHtml() {
       <div class="photos">${(g.photos || []).map(ph => {
         const p = playerById(ph.pid);
         return `<button class="photo-card" ${mine || ph.pid === me.id ? 'disabled' : ''} onclick="MG.vote('${ph.pid}',this)">
-          <img src="${ph.img}" alt="" decoding="async" loading="lazy"><div class="cap">${p ? p.emoji + ' ' + esc(p.name) : ''}</div></button>`; }).join('')}</div>
+          <img src="${esc(ph.img)}" alt="" decoding="async" loading="lazy"><div class="cap">${p ? p.emoji + ' ' + esc(p.name) : ''}</div></button>`; }).join('')}</div>
       <p class="center" data-vote-done ${mine ? '' : 'hidden'}>✅ وصل تصويتك</p>${submittedNote(g)}`;
   } else if (g.mech === 'draw' || g.mech === 'forbidden') {
     const actor = playerById(g.actorId);
@@ -4162,7 +4182,7 @@ function revealHtml(g) {
   return `<div class="prompt">النتيجة 🎉${r.mult === 2 ? ' <span class="badge amber">مضاعفة ×٢</span>' : ''}</div>
     ${g.revealNote ? `<p class="center" style="font-size:1.15rem">${esc(g.revealNote)}</p>` : ''}${drawFinal}
     <div class="card">${r.rows.map(row => `<div class="result-row">
-      ${row.img ? `<img src="${row.img}" style="width:74px;height:56px;object-fit:cover;border-radius:8px" alt="" decoding="async" loading="lazy">` : ''}
+      ${row.img ? `<img src="${esc(row.img)}" style="width:74px;height:56px;object-fit:cover;border-radius:8px" alt="" decoding="async" loading="lazy">` : ''}
       <div style="flex:1"><b>${esc(row.label)}</b>${row.detail ? `<div class="muted small">${esc(row.detail)}</div>` : ''}
       ${row.count != null ? `<div class="bar"><div style="width:${row.pct != null ? row.pct : Math.round(row.count / maxCount * 100)}%"></div></div>` : ''}</div>
       ${row.pct != null ? `<b class="num">${row.pct}٪</b>` : ''}
@@ -4207,7 +4227,7 @@ function podiumHtml(isBoard) {
     ${!isBoard && S.tournament && S.tournament.active ? tournamentHtml(false) : ''}
     <div class="grid2" style="margin-top:18px">
       ${isSpectator() ? '<div class="card center" style="margin:0">📺 شاشة عرض فقط — الملخص عند المضيف واللاعبين</div>' : `<button class="btn amber big" onclick="MG.copySummaryStored()">📲 نسخ ملخص الواتساب</button>`}
-      ${isHost ? `<button class="btn big" onclick="MG.backToLobby()">${S.tournament && S.tournament.active ? '🏆 اللعبة التالية في البطولة' : '🎲 جولة جديدة / اختيار لعبة أخرى'}</button>`
+      ${amAnyHost() ? `<button class="btn big" onclick="MG.backToLobby()">${S.tournament && S.tournament.active ? '🏆 اللعبة التالية في البطولة' : '🎲 جولة جديدة / اختيار لعبة أخرى'}</button>`
         : '<div class="card center" style="margin:0">المضيف يختار اللعبة التالية — خلكم في الغرفة 🎉</div>'}
     </div>`;
 }
@@ -4317,10 +4337,10 @@ function boardHtml() {
         const cell = b.cells.find(c => c.cat === catId && c.row === row);
         const tier = 'v' + (Math.floor(row / 2) + 1); // صفان لكل قيمة: 100 أزرق، 300 ذهبي، 500 بنفسجي
         if (cell.used) return `<button class="cell used ${tier}" disabled aria-label="خانة مستخدمة">${cell.winner === 'x' || cell.winner == null ? '×' : b.teams[cell.winner].emoji}</button>`;
-        return `<button class="cell ${tier}" ${isHost ? '' : 'disabled'} aria-label="خانة ${cell.value} نقطة" onclick="MG.openCell('${catId}',${row})"><span class="num">${cell.value}</span></button>`;
+        return `<button class="cell ${tier}" ${amAnyHost() ? '' : 'disabled'} aria-label="خانة ${cell.value} نقطة" onclick="MG.openCell('${catId}',${row})"><span class="num">${cell.value}</span></button>`;
       }).join('')).join('')}
     </div></div>
-    ${isHost ? '<p class="muted center">اضغط خانة لفتح سؤالها</p>' : '<p class="muted center">المضيف يختار الخانة — جهزوا إجاباتكم من الجوالات</p>'}`;
+    ${amAnyHost() ? '<p class="muted center">اضغط خانة لفتح سؤالها</p>' : '<p class="muted center">المضيف يختار الخانة — جهزوا إجاباتكم من الجوالات</p>'}`;
   }
   html += `<div class="teams pb28">${b.teams.map((t, i) => `<div class="team ${i === b.turn ? 'turn' : ''}">
     <div class="tn">${t.emoji} ${esc(t.name)} ${b.bannedTeam === i ? '<span class="badge" style="background:#3A1520;color:#FF8A94">محروم 🚫</span>' : ''}
@@ -4717,15 +4737,16 @@ window.MG = {
     grid.innerHTML = gamesGridHtml(shown);
   },
   selectGame(id) {
-    if (!isHost) { toast('اختيار اللعبة عند المضيف 👑'); return; }
+    if (!amAnyHost()) { toast('اختيار اللعبة عند المضيفين 👑'); return; }
+    if (!isHost) { this.modSend('select-game', { gameId: id }); if (!ui.hideBrief) { ui.briefFor = id; renderSheet(); } return; }
     S.selected = id; pushState();
     if (!ui.hideBrief) { ui.briefFor = id; renderSheet(); }
   },
   closeBrief() { ui.briefFor = null; renderSheet(); },
   toggleHideBrief(v) { ui.hideBrief = v; },
-  startFromBrief() { const id = ui.briefFor; ui.briefFor = null; renderSheet(); startGame(id); },
-  startSelected() { startGame(S.selected); },
-  setRounds(n) { if (!isHost) return; S.rounds = n; pushState(); },
+  startFromBrief() { const id = ui.briefFor; ui.briefFor = null; renderSheet(); if (isHost) startGame(id); else if (amAnyHost()) this.modSend('start-game', { gameId: id }); },
+  startSelected() { if (isHost) startGame(S.selected); else if (amAnyHost()) this.modSend('start-game', { gameId: S.selected }); },
+  setRounds(n) { if (isHost) { S.rounds = n; pushState(); } else if (amAnyHost()) this.modSend('set-rounds', { n }); },
   toggleCoHost(pid) {
     if (!isHost || !S || pid === S.hostId || !playerById(pid)) return;
     S.coHosts = coHostIds();
@@ -5006,8 +5027,8 @@ window.MG = {
       'letters-toggle:' + lettersContext() + ':' + idx + ':' + !!accepted + ':' + Date.now());
   },
   next() { if (amAnyHost()) this.modSend('next'); },
-  backToLobby() { goToLobby(); },
-  goToLobby() { goToLobby(); },
+  backToLobby() { if (isHost) goToLobby(); else if (amAnyHost()) this.modSend('go-lobby'); },
+  goToLobby() { if (isHost) goToLobby(); else if (amAnyHost()) this.modSend('go-lobby'); },
   resumeRound() { resumeRound(); },
   discardSnapshot() { discardSnapshot(); },
   copySummary(title, lines) { copyText(whatsappSummary(title, lines), 'تم نسخ ملخص الواتساب ✅'); },
@@ -5121,7 +5142,7 @@ render();
 (function autoRejoin() {
   const urlCode = new URLSearchParams(location.search).get('room');
   if (displayRequested && urlCode) { ui.code = urlCode.toUpperCase(); joinDisplay(urlCode); return; }
-  let dispRoom = null; try { dispRoom = sessionStorage.getItem('mg-display-room'); } catch (e) {}
+  let dispRoom = null; dispRoom = ssGet('mg-display-room');
   if (dispRoom && !urlCode) { ui.code = dispRoom; joinDisplay(dispRoom); return; }
   const sv = savedRoom();
   if (sv && !sv.host && urlCode && sv.code === urlCode.toUpperCase() && me.name.trim()) {
@@ -5133,12 +5154,14 @@ if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
   // نفحص التحديث عند كل عودة للواجهة، وعند تفعيل نسخة جديدة نعيد التحميل مرة
   // واحدة في وقت آمن (رئيسية/لوبي) حتى لا تنقطع جولة جارية ولا تضيع الغرفة.
   let swReloaded = false, swUpdatePending = false;
+  const hadController = !!navigator.serviceWorker.controller; // أول تثبيت ليس تحديثًا
   const safeToReload = () => !S || S.phase === 'lobby' || ui.screen === 'home';
   const maybeReloadForUpdate = () => {
     if (!swUpdatePending || swReloaded || !safeToReload()) return;
     swReloaded = true; location.reload();
   };
   navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!hadController) return; // أول فتح: لا إعادة تحميل زائدة تضيّع الاسم المكتوب
     swUpdatePending = true; maybeReloadForUpdate();
     if (!safeToReload()) toast('وصل تحديث جديد — بيُفعّل عند الرجوع للوبي 🔄');
   });
