@@ -2082,3 +2082,75 @@ body.kb-open:has(.board-start-bar) .react-dock{bottom:calc(176px + var(--kb,0px)
 .bot-controls-note{margin:10px 2px 0;color:#d8ccff}
 .bot-chat-row{padding:8px 4px;border-bottom:1px dashed rgba(127,127,127,.35);line-height:1.7}
 .bot-chat-row:last-child{border-bottom:0}
+
+/* ===== v64: مراجعة «اسم حيوان جماد» تسع الجوال بلا تمرير أفقي =====
+   كانت جدولًا min-width:640px داخل overflow-x:auto، فانقصّت أعمدة
+   نبات/جماد/بلاد يسارًا عند 500px وأسوأ على 360-390px. صارت كرتًا لكل
+   لاعب وشبكة فئات مرنة: عند 360px حشوة الصفحة 12+12 فيبقى 336، وكرت
+   المراجعة بحشوة 10 وحدود 3+3 فيبقى داخله ~310، وعمودان بفجوة 8
+   = ~151px للخلية؛ أزرار الحسم عمودان داخلها بارتفاع لمس 44px. */
+.letters-review-cards{display:grid;gap:12px;margin:12px 0;min-width:0;max-width:100%}
+.letters-review-card{margin:0;padding:12px;min-width:0;max-width:100%;overflow:hidden}
+.letters-review-head{display:flex;align-items:center;justify-content:space-between;gap:10px;
+  margin-bottom:10px;min-width:0}
+.letters-review-player{display:flex;align-items:center;gap:8px;min-width:0;
+  font-weight:900;font-size:1.05rem;overflow-wrap:anywhere}
+.letters-review-player>span:last-child{min-width:0;overflow-wrap:anywhere}
+.letters-review-avatar{flex:none;display:inline-flex;align-items:center;justify-content:center;
+  width:34px;height:34px;font-size:1.35rem}
+.letters-review-avatar .avatar-img{width:34px;height:34px;border-radius:50%;object-fit:cover}
+.letters-review-total{flex:none;white-space:nowrap;font-weight:800;color:#FFD84D}
+.letters-review-grid{display:grid;gap:8px;min-width:0;
+  grid-template-columns:repeat(auto-fit,minmax(min(150px,100%),1fr))}
+.letters-review-cell{min-width:0;max-width:100%;padding:9px;border:2px solid rgba(255,255,255,.28);
+  border-radius:14px;background:rgba(255,255,255,.06);text-align:center;overflow-wrap:anywhere}
+.letters-review-cat{color:#C9D4FF;font-size:.82rem;font-weight:900;margin-bottom:5px;overflow-wrap:anywhere}
+.letters-review-cell .letters-cell-answer{font-size:1.02rem;line-height:1.45;overflow-wrap:anywhere}
+.letters-review-cell.rejected .letters-cell-answer{opacity:.55;text-decoration:line-through}
+.letters-review-cell.pending-cell{background:rgba(245,179,1,.16);outline:2px solid rgba(245,179,1,.65);outline-offset:-2px}
+.letters-review-cell .letters-badge{white-space:normal;overflow-wrap:anywhere;line-height:1.45}
+.letters-review-cell .letters-reason{overflow-wrap:anywhere}
+.letters-review-cell .letters-edit-btns{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:8px}
+.letters-review-cell .letters-edit-btns .tool-btn{min-width:0;min-height:44px;padding:8px 4px;
+  white-space:normal;overflow-wrap:anywhere;touch-action:manipulation}
+@media(max-width:640px){
+  .letters-review-card{padding:10px}
+  .letters-review-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .letters-review-cell{padding:8px 6px}
+  .letters-review-cell .letters-cell-answer{font-size:.98rem}
+  .letters-review-cell .letters-badge{font-size:.74rem;padding:2px 6px}
+}
+@media(max-width:380px){
+  .letters-review-head{gap:6px}
+  .letters-review-player{font-size:.98rem}
+  .letters-review-total{font-size:.9rem}
+  .letters-review-grid{gap:6px}
+  .letters-review-cell{padding:7px 5px}
+}
+/* زر التفاعلات أثناء المراجعة داخل تدفق الصفحة أعلى الكروت، لا عائم فوقها */
+.react-dock-inline{position:static;inset:auto;bottom:auto;z-index:auto;
+  width:fit-content;max-width:100%;margin:10px 0 2px;margin-inline-start:auto}
+.react-dock-inline .react-panel{max-width:calc(100vw - 24px)}
+body:has(.bottom-bar) .react-dock-inline,
+body.kb-open .react-dock-inline,
+body.kb-open:has(.bottom-bar) .react-dock-inline{bottom:auto}
+/* جداول كشف/تفصيل مشابهة: لا عرض أدنى ولا تمرير أفقي على الجوال */
+.score-detail-scroll{overflow-x:visible;max-width:100%}
+.score-detail-table{table-layout:fixed;min-width:0;width:100%;max-width:100%}
+.score-detail-table th,.score-detail-table td{padding:8px 4px;white-space:normal;
+  overflow-wrap:anywhere;min-width:0}
+.score-detail-table th:first-child{width:26%}
+@media(max-width:640px){
+  .score-detail{padding:12px 8px}
+  .score-detail-table{font-size:.8rem}
+  .score-detail-table th,.score-detail-table td{padding:7px 2px}
+  .judge-player{flex:0 1 110px;min-width:0;overflow-wrap:anywhere}
+  .judge-answer{min-width:0;overflow-wrap:anywhere}
+  .result-row{min-width:0}
+  .result-row>*{min-width:0}
+  .trap-answer{overflow-wrap:anywhere}
+}
+.tv .letters-review-grid,.display-stage .letters-review-grid{
+  grid-template-columns:repeat(auto-fit,minmax(min(190px,100%),1fr))}
+.tv .letters-review-cell,.display-stage .letters-review-cell{font-size:1.25rem;padding:14px}
+.tv .letters-review-cell .letters-cell-answer,.display-stage .letters-review-cell .letters-cell-answer{font-size:1.45rem}
