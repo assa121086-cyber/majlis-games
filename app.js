@@ -130,7 +130,7 @@ let ui = { screen: 'home', mode: 'create', code: new URLSearchParams(location.se
   filter: 'all', tv: displayRequested, muted: lsGet('mg-muted') === '1', draft: '', draftKey: '',
   briefFor: null, hideBrief: false, catFilter: 'all', catSearch: '', boardCfg: null, joinError: '', waiting: false,
   familyMode: lsGet('mg-family') === '1', showHistory: false, showPlayed: false, customOpen: false, lastFxId: 0,
-  moreOpen: false, emojiOpen: false, season: 'all', homeFilter: 'all', showQr: null, presenceOpen: false,
+  moreOpen: false, emojiOpen: false, season: 'all', homeFilter: 'all', showQr: null, presenceOpen: false, reactOpen: false, codeShownFor: '',
   gamesView: lsGet('mg-games-view') === 'list' ? 'list' : 'grid',
   theme: ['majlis','oled','derby'].includes(lsGet('mg-theme')) ? lsGet('mg-theme') : (displayRequested ? 'oled' : 'majlis'), tourneyGames: 3, cardTarget: '', showScoreDetail: false,
   lettersCatDraft: '',
@@ -4098,8 +4098,11 @@ function generateGame() {
 function myPlayer() { return S ? playerById(me.id) : null; }
 function headerHtml() {
   if (!S) return '';
-  const conn = `<span class="chip conn-chip" role="status"><span class="dot ${connShown ? '' : 'off'}"></span><span class="conn-text">${connShown ? (ui.hostOnline === false && !isHost ? 'المضيف غير متصل' : 'متصل') : 'إعادة اتصال'}</span></span>`;
-  const codeBtn = `<button type="button" class="chip code-chip num" onclick="MG.copyCode()" title="نسخ كود الغرفة" aria-label="نسخ كود الغرفة ${esc(S.code)}">${esc(S.code)}${metaIcon('copy')}</button>`;
+  const conn = `<span class="chip conn-chip ${connShown && !(ui.hostOnline === false && !isHost) ? 'conn-ok' : 'conn-alert'}" role="status"><span class="dot ${connShown ? '' : 'off'}"></span><span class="conn-text">${connShown ? (ui.hostOnline === false && !isHost ? 'المضيف غير متصل' : 'متصل') : 'إعادة اتصال'}</span></span>`;
+  const codeVisible = isSpectator() || ui.tv || ui.codeShownFor === S.code;
+  const codeBtn = codeVisible
+    ? `<button type="button" class="chip code-chip num" onclick="MG.openRoomCode()" title="كود الغرفة — اضغط لفتح بطاقة الدعوة" aria-label="كود الغرفة ${esc(S.code)}، افتح بطاقة الدعوة">${esc(S.code)}${metaIcon('copy')}</button>`
+    : `<button type="button" class="chip code-chip code-chip-masked" onclick="MG.openRoomCode()" title="إظهار كود الغرفة" aria-label="كود الغرفة مخفي، اضغط للإظهار"><span aria-hidden="true">••••</span><span class="code-eye" aria-hidden="true">👁️</span></button>`;
   if (isSpectator()) return `<div class="header tv display-header"><div class="header-in">
     <span class="header-start"><img class="app-icon sm" width="36" height="36" src="icons/icon-192.png" alt="" aria-hidden="true" decoding="async">${codeBtn}</span>
     <span class="header-mid">${conn}<span class="chip display-chip">شاشة عرض فقط</span></span>
@@ -4107,10 +4110,9 @@ function headerHtml() {
   </div></div>`;
   return `<div class="header ${ui.tv ? 'tv' : ''}"><div class="header-in">
     <span class="header-start"><img class="app-icon sm" width="36" height="36" src="icons/icon-192.png" alt="" aria-hidden="true" decoding="async">${codeBtn}</span>
-    <span class="header-mid">${conn}</span>
+    <span class="header-mid header-status">${conn}${presenceBarHtml()}</span>
     <span class="header-end">
       ${amAnyHost() ? `<button class="tool-btn games-btn ${S.phase === 'lobby' ? 'on' : ''}" onclick="MG.goToLobby()" title="العودة لاختيار الألعاب دون تفكيك الغرفة أو فقدان الجولة">الألعاب</button>` : ''}
-      ${presenceBarHtml()}
       <button class="icon-btn more-btn ${ui.moreOpen ? 'on' : ''}" onclick="MG.toggleMore()" title="المزيد" aria-label="قائمة المزيد" aria-expanded="${ui.moreOpen}">⋯</button>
     </span>
   </div>${ui.moreOpen ? moreMenuHtml() : ''}</div>`;
@@ -4377,7 +4379,7 @@ function renderInner() {
   }
   lastScreenKey = screenKey;
   document.body.dataset.theme = (ui.screen === 'home' || !S) ? '' : ui.theme; // الثيم داخل الغرفة فقط، الرئيسية كما هي
-  if (ui.screen === 'home' || !S) { document.body.classList.remove('draw-lock', 'play-screen');
+  if (ui.screen === 'home' || !S) { ui.reactOpen = false; document.body.classList.remove('draw-lock', 'play-screen');
     const h = homeHtml();
     if (h !== lastAppHtml) { lastAppHtml = h; setAppHtml(h); }
     lastViewKey = 'home'; syncWakeLock(); return; }
@@ -4522,10 +4524,22 @@ function lobbyHtml() {
   const shown = allGames.filter(g => ui.filter === 'all' ? true
     : ui.filter === 'family-kids' ? ((g.filter || []).includes('kids') || g.id === 'board')
     : (g.filter || []).includes(ui.filter));
+  const codeVisible = isSpectator() || ui.tv || ui.codeShownFor === S.code;
+  if (!codeVisible) return `
+  <div class="card room-card room-card-collapsed" id="room-card">
+    <div class="room-strip">
+      <span class="room-strip-label"><span aria-hidden="true">🔒</span> كود الغرفة <span class="room-dots" aria-hidden="true">••••</span></span>
+      <span class="room-strip-actions">
+        <button class="btn sm blue room-strip-btn" onclick="MG.toggleRoomCode(true)" aria-expanded="false">👁️ إظهار</button>
+        <button class="btn sm ghost room-strip-btn" onclick="MG.copyInvite()">نسخ الدعوة</button>
+      </span>
+    </div>
+    <div class="waiting room-strip-waiting"><span class="dot"></span> بانتظار انضمام بقية المجلس...</div>
+  </div>` + lobbyRestHtml(ready, filters, shown);
   return `
-  <div class="card room-card">
+  <div class="card room-card" id="room-card">
     <div class="room-info">
-      <div class="muted">كود الغرفة</div>
+      <div class="room-code-head"><span class="muted">كود الغرفة</span>${isSpectator() || ui.tv ? '' : '<button class="btn sm ghost room-hide-btn" onclick="MG.toggleRoomCode(false)" aria-expanded="true">🙈 إخفاء</button>'}</div>
       <div class="bigcode num" dir="ltr" aria-label="كود الغرفة ${esc(S.code)}">${esc(S.code)}</div>
       ${isSpectator() ? '<div class="room-actions room-actions-single"><button class="btn blue" onclick="MG.fullscreen()">ملء الشاشة</button></div>' : `<div class="room-actions">
         <button class="btn sm blue room-btn" onclick="MG.copyInvite()"><span class="room-btn-main">نسخ رابط الدعوة</span></button>
@@ -4540,7 +4554,10 @@ function lobbyHtml() {
       <div class="qr" id="qr" aria-label="رمز QR للانضمام"></div>
       <div class="muted small center">امسح الرمز للانضمام مباشرة</div>
     </div>` : ''}
-  </div>
+  </div>` + lobbyRestHtml(ready, filters, shown);
+}
+function lobbyRestHtml(ready, filters, shown) {
+  return `
   <h2>اللاعبون (<span class="num" data-player-count>${S.players.length}</span>)${ready !== S.players.length ? ` <span class="muted small">— الجاهزون الآن <span class="num" data-ready-count>${ready}</span></span>` : ''}</h2>
   <div class="players">${S.players.map(p => { const inn = playerInSite(p); return `<div class="player ${inn ? '' : 'out-player'}" data-player-row="${p.id}">
     ${playerAvatarHtml(p,'em player-avatar')}<span class="nm player-name">${esc(p.name)}${p.id === S.hostId ? ' 👑' : (coHostIds().includes(p.id) ? ' <span class="badge cohost-badge">🛡️ مساعد</span>' : '')}${p.id === me.id ? ' (أنت)' : ''} <span class="badge out-badge" data-out-badge="${p.id}" ${inn ? 'hidden' : ''}>برا الموقع</span></span>
@@ -4569,11 +4586,12 @@ function lobbyHtml() {
   ${ui.tv ? `<div class="card center stage-note"><div style="font-size:2.6rem">${(gameDef(S.selected) || {}).icon || '🎲'}</div>
     <h2>${esc((gameDef(S.selected) || {}).title || '')}</h2>
     <p class="muted">شاشة عرض المجلس — المضيف يبدأ من زر البدء، واللاعبون يتحكمون من جوالاتهم 📱</p></div>` : `
-  <div class="games-head"><h2>اختر لعبة</h2>${isHost ? `<div class="rounds-bar" role="group" aria-label="عدد الجولات">
+  <div class="games-head">
+    <div class="games-title-row"><h2>اختر لعبة</h2>${amAnyHost() ? `<button class="btn violet wheel-btn" data-wheel-btn onclick="MG.spinWheel()">🎡 لعبة عشوائية</button>` : ''}</div>
+    ${isHost ? `<div class="rounds-bar" role="group" aria-label="عدد الجولات">
     <span class="rounds-label">عدد الجولات <small>الأخيرة ×٢</small></span>
     <div class="seg rounds-seg" data-rounds>${[3,5,7].map(n => `<button class="${S.rounds === n ? 'sel' : ''}" data-rounds-val="${n}" aria-pressed="${S.rounds === n}" onclick="MG.setRounds(${n})"><span class="num">${n}</span></button>`).join('')}</div>
   </div>` : `<div class="rounds-bar rounds-readonly"><span class="rounds-label">عدد الجولات <small>الأخيرة ×٢</small></span><span class="rounds-value num">${S.rounds}</span></div>`}</div>
-  ${amAnyHost() ? `<div class="wheel-row"><button class="btn violet wheel-btn" data-wheel-btn onclick="MG.spinWheel()">🎡 لعبة عشوائية — دوّر العجلة</button></div>` : ''}
   <div class="filters no-scrollbar">${filters.map(([k, t]) => `<button class="filter-btn ${ui.filter === k ? 'sel' : ''}" onclick="MG.setFilter('${k}')">${t}</button>`).join('')}
     <button class="filter-btn view-toggle" data-view-toggle onclick="MG.toggleGamesView()" aria-label="تبديل عرض الألعاب">${ui.gamesView === 'list' ? '▦ شبكة 2×2' : '☰ قائمة أفقية'}</button>
     ${isHost ? `<button class="filter-btn" style="border-color:var(--violet)" onclick="MG.generate()">لعبة جديدة تلقائيًا</button>` : ''}</div>
@@ -5810,20 +5828,48 @@ function fxLayer() {
 }
 function reactionBarHtml() {
   if (!S || isSpectator() || ui.tv || ui.screen === 'home') return '';
-  return `<div class="react-bar" role="group" aria-label="تفاعلات سريعة">${REACTIONS.map(e =>
-    `<button type="button" class="react-btn" onclick="MG.react('${e}')" aria-label="إرسال تفاعل ${e}">${e}</button>`).join('')}</div>`;
+  const open = !!ui.reactOpen;
+  return `<div class="react-dock ${open ? 'open' : ''}" data-react-dock>
+    <div class="react-panel" data-react-panel role="group" aria-label="اختر تفاعلًا" ${open ? '' : 'hidden'}>${REACTIONS.map(e =>
+      `<button type="button" class="react-btn" onclick="MG.react('${e}')" aria-label="إرسال تفاعل ${e}">${e}</button>`).join('')}</div>
+    <button type="button" class="react-toggle" data-react-toggle onclick="MG.toggleReactions()" aria-expanded="${open}" aria-label="${open ? 'إغلاق التفاعلات' : 'فتح التفاعلات'}">😂 تفاعلات <span class="react-chev" aria-hidden="true">${open ? '▾' : '▴'}</span></button>
+  </div>`;
 }
+function setReactionsOpen(open) {
+  ui.reactOpen = !!open;
+  const dock = document.querySelector('[data-react-dock]');
+  if (!dock) return;
+  dock.classList.toggle('open', ui.reactOpen);
+  const panel = dock.querySelector('[data-react-panel]');
+  if (panel) panel.hidden = !ui.reactOpen;
+  const btn = dock.querySelector('[data-react-toggle]');
+  if (btn) {
+    btn.setAttribute('aria-expanded', String(ui.reactOpen));
+    btn.setAttribute('aria-label', ui.reactOpen ? 'إغلاق التفاعلات' : 'فتح التفاعلات');
+    const chev = btn.querySelector('.react-chev');
+    if (chev) chev.textContent = ui.reactOpen ? '▾' : '▴';
+  }
+}
+// لمس خارج لوحة التفاعلات أو تركيز حقل كتابة أو Escape يغلقها — بلا إعادة رسم
+document.addEventListener('pointerdown', e => {
+  if (ui.reactOpen && !(e.target && e.target.closest && e.target.closest('[data-react-dock]'))) setReactionsOpen(false);
+}, true);
+document.addEventListener('focusin', e => {
+  if (ui.reactOpen && e.target && /INPUT|TEXTAREA|SELECT/.test(e.target.tagName)) setReactionsOpen(false);
+}, true);
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && ui.reactOpen) setReactionsOpen(false); });
 function sendReaction(e) {
   if (!REACTIONS.includes(e) || isSpectator() || !S) return;
   const now = Date.now();
   if (now - lastReactSentAt < 700) return; // حد معدل ضد الإغراق
-  if (!channel || !connected) return toast('غير متصل — التفاعل ما وصل 📡');
+  if (!channel || !connected) { toast('غير متصل — التفاعل ما وصل 📡'); return false; }
   lastReactSentAt = now;
   showReaction({ from: me.id, emoji: e, id: uid() });
   sndPop();
   achBump('reactions', 1);
   channel.send({ type: 'broadcast', event: 'react',
     payload: { from: me.id, emoji: e, id: uid() } }).catch(() => {});
+  return true;
 }
 function showReaction(payload) {
   if (!payload || !REACTIONS.includes(payload.emoji) || !S) return;
@@ -6062,7 +6108,10 @@ window.MG = {
     if (S && !isSpectator()) { const p = myPlayer(); if (p) p.avatar = me.avatar;
       if (isHost) pushState(); else sendAct('join', { name: me.name, emoji: me.emoji, avatar: me.avatar || '', role: 'player' }); }
     render(); },
-  react(e) { sendReaction(e); },
+  react(e) { if (sendReaction(e)) setReactionsOpen(false); },
+  toggleReactions() { setReactionsOpen(!ui.reactOpen); },
+  toggleRoomCode(show) { ui.codeShownFor = show && S ? S.code : ''; if (!show) ui.showQr = false; render(); },
+  openRoomCode() { if (!S) return; ui.codeShownFor = S.code; render(); if (S.phase === 'lobby') requestAnimationFrame(() => { const el = document.getElementById('room-card'); if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' }); }); },
   spinWheel() { spinWheel(); },
   rematch() { if (!S || !['podium','board-podium'].includes(S.phase)) return; if (isHost && S.lastGameId) startGame(S.lastGameId); else if (amAnyHost()) this.modSend('rematch'); },
   randomStart() { if (!S || !['podium','board-podium'].includes(S.phase)) return; if (isHost) hostRandomStart(S.lastGameId); else if (amAnyHost()) this.modSend('random-start', { exclude: S.lastGameId }); },

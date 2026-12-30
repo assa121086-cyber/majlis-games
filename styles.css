@@ -1562,3 +1562,86 @@ body[data-theme="derby"] .btn.ghost.tv-entry{background:linear-gradient(180deg,#
   .avatar-btn{min-height:68px;font-size:.64rem}
   .avatar-btn .avatar-svg{width:34px;height:34px}
 }
+
+/* ===== v48: زر تفاعلات واضح + كود غرفة مخفي + تزيين اللوبي ===== */
+/* 1) التفاعلات: زر مكتوب «😂 تفاعلات» مغلق افتراضيًا، لوحة تفتح فوقه */
+.react-dock{position:fixed;inset-inline-end:12px;z-index:55;display:flex;flex-direction:column;align-items:flex-end;gap:8px;
+  bottom:calc(104px + var(--kb,0px) + var(--safe-b))}
+body:has(.bottom-bar) .react-dock{bottom:calc(158px + var(--kb,0px) + var(--safe-b))}
+.react-toggle{min-height:48px;padding:10px 18px;border-radius:999px;border:3px solid var(--ink);
+  background:linear-gradient(180deg,#FFD84D,#FFC61A);color:var(--ink);font-weight:900;font-size:1rem;
+  box-shadow:0 5px 0 var(--ink);cursor:pointer;display:inline-flex;align-items:center;gap:7px}
+.react-toggle:active{transform:translateY(3px);box-shadow:0 2px 0 var(--ink)}
+.react-dock.open .react-toggle{background:linear-gradient(180deg,#FF8FAB,#E83A6B);color:#fff;text-shadow:0 1px 0 var(--ink)}
+.react-chev{font-size:.8rem;line-height:1}
+.react-panel{display:grid;grid-template-columns:repeat(3,56px);gap:8px;padding:10px;
+  background:linear-gradient(180deg,#232B7A,#171E5E);border:3px solid var(--ink);border-radius:20px;
+  box-shadow:0 6px 0 var(--ink);animation:reactPanelIn .18s ease-out}
+.react-panel[hidden]{display:none}
+@keyframes reactPanelIn{from{transform:translateY(10px) scale(.94);opacity:0}to{transform:none;opacity:1}}
+.react-panel .react-btn{width:56px;height:56px;flex:none;font-size:1.65rem;border-radius:16px}
+@media(max-width:640px){
+  .react-dock{inset-inline-end:10px;bottom:calc(112px + var(--kb,0px) + var(--safe-b))}
+  body:has(.bottom-bar) .react-dock{bottom:calc(162px + var(--kb,0px) + var(--safe-b))}
+}
+@media(prefers-reduced-motion:reduce){.react-panel{animation:none}}
+
+/* 2) كود الغرفة مطوي: شريط مدمج، وكبسولة هيدر مقنّعة */
+.room-card-collapsed{padding:12px 14px}
+.room-strip{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.room-strip-label{font-weight:900;font-size:1.05rem;color:#fff;display:inline-flex;align-items:center;gap:8px}
+.room-dots{letter-spacing:.3em;color:#FFD84D;font-size:1.1rem}
+.room-strip-actions{display:flex;gap:8px;flex-wrap:wrap}
+.room-strip-btn{min-height:48px;padding:8px 16px;font-weight:900}
+.room-strip-waiting{margin-top:8px}
+.room-code-head{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.room-hide-btn{min-height:44px;padding:6px 14px;font-weight:900}
+.header .code-chip-masked{gap:7px;letter-spacing:.22em}
+.header .code-chip-masked .code-eye{font-size:.85rem;letter-spacing:0}
+@media(max-width:430px){
+  .room-strip-label{font-size:1rem}
+  .room-strip-btn{padding:8px 12px}
+}
+
+/* 3) تزيين: هيدر أبسط (متصل+حضور كبسولة واحدة) */
+.header-status{display:inline-flex;align-items:center;gap:0;background:var(--panel-dark);
+  border:2.5px solid var(--ink);border-radius:999px;padding:2px;flex:none}
+.header-status .conn-chip,.header-status .presence-bar{background:transparent;border:0;box-shadow:none;
+  height:40px;min-height:40px;max-height:40px}
+.header-status .presence-bar{border-inline-start:2px solid rgba(255,255,255,.22);border-radius:0;padding-inline:9px}
+.header-status .conn-chip{padding-inline:9px}
+@media(max-width:430px){
+  .header-status .conn-ok .conn-text{display:none} /* النقطة الخضراء + عدّاد الحضور يكفيان؛ التنبيهات تبقى مكتوبة */
+  .header-status .conn-chip{padding-inline:7px}
+  .header-status .presence-bar{padding-inline:7px}
+}
+
+/* 3ب) «اختر لعبة» وعدد الجولات يتنفسان: عنوان وعجلة بسطر، جولات بعرض كامل بسطر */
+.games-head{flex-direction:column;align-items:stretch;gap:10px;margin-top:20px}
+.games-title-row{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.games-title-row h2{margin:0}
+.games-title-row .wheel-btn{min-height:48px;padding:8px 16px;font-size:.98rem;white-space:nowrap}
+.rounds-bar{width:100%;justify-content:space-between;padding:8px 10px 8px 14px}
+.rounds-seg{flex:1;max-width:260px}
+.rounds-seg button{flex:1;min-height:48px;font-size:1.15rem}
+.rounds-readonly .rounds-value{min-width:52px;text-align:center}
+.lobby-wrap .filters{margin:12px 0 10px}
+
+/* 3ج) إعدادات اللعبة المختارة: شرائح مرتبة متساوية وعناوين أوضح */
+.letters-settings{padding:16px 14px}
+.letters-settings h3{margin:0 0 12px;font-size:1.12rem}
+.letters-settings .lbl{margin:14px 0 8px;font-weight:900;color:#DCE6FF}
+.letters-settings .seg{display:grid;grid-template-columns:repeat(auto-fit,minmax(96px,1fr));gap:8px}
+.letters-settings .seg button{min-height:48px;font-weight:900}
+.letters-settings .letters-cat-chips{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.letters-settings .letters-cat-chips .filter-btn{min-height:48px;width:100%;padding:8px 6px}
+.letters-settings .row .field{flex:1;min-width:0;min-height:52px}
+.letters-settings .row .btn{min-height:52px;white-space:nowrap}
+.letters-settings .checkline{display:flex;align-items:center;gap:9px;margin-top:14px;padding:11px 13px;
+  background:rgba(16,22,63,.55);border:2.5px solid var(--ink);border-radius:14px;font-weight:800;cursor:pointer}
+.letters-settings .checkline input{width:22px;height:22px;flex:none}
+.letters-settings p.muted{line-height:1.8;margin:12px 0 0}
+@media(max-width:380px){
+  .letters-settings .letters-cat-chips{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .games-title-row .wheel-btn{padding:8px 12px;font-size:.92rem}
+}
