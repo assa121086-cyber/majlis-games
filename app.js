@@ -137,7 +137,7 @@ let ui = { screen: 'home', mode: 'create', code: new URLSearchParams(location.se
   gameSearch: '', focusMode: lsGet('mg-focus') === '1', seasonOff: lsGet('mg-season-off') === '1', navTab: 'lobby',
   gamesView: lsGet('mg-games-view') === 'list' ? 'list' : 'grid',
   theme: ['majlis','oled','derby'].includes(lsGet('mg-theme')) ? lsGet('mg-theme') : (displayRequested ? 'oled' : 'majlis'), tourneyGames: 3, cardTarget: '', showScoreDetail: false,
-  lettersCatDraft: '',
+  lettersCatDraft: '', botLevel: ['easy','medium','hard'].includes(lsGet('mg-bot-level')) ? lsGet('mg-bot-level') : 'medium',
   authOpen: false, authTab: 'login', authEmail: '', authPassword: '', authName: '', authShowPass: false, authMsg: '', authBusy: false };
 // كاش تحليل localStorage: قراءة النص رخيصة، والتحليل المتكرر (سجل/حزم/نسخة مضيف)
 // عند كل إعادة رسم كان يثقل الخيط الرئيسي. يُبطَل تلقائيًا بتغيّر النص الخام.
@@ -903,7 +903,7 @@ function newHostSecrets() { return { answers: {}, votes: {}, secret: {}, used: {
 function freshState(code) {
   return { v: 0, code, hostId: me.id, coHosts: [], phase: 'lobby',
     players: [{ id: me.id, name: me.name, emoji: me.emoji, avatar: me.avatar || '', score: 0, host: true, online: true }],
-    selected: 'majority', rounds: 3, botLevel: 'medium', generated: [], game: null, board: null, prevRanks: {}, activeRoundSnapshot: null, scoreLedger: [], gameLedgers: {}, scoreBreakdown: [],
+    selected: 'majority', rounds: 3, botLevel: ui.botLevel || 'medium', generated: [], game: null, board: null, prevRanks: {}, activeRoundSnapshot: null, scoreLedger: [], gameLedgers: {}, scoreBreakdown: [],
     lettersCfg: { dur: 60, stop: false, cats: [...LETTER_CATS_DEFAULT], excludeHard: true }, lettersUsed: [],
     letterTrapCfg: { mode: 'auto', letter: 'م', dur: 20 }, spotLieCfg: { domain: 'self', writeDur: 60, voteDur: 30 },
     hotPotatoCfg: { dur: 10, penalty: 'out', points: 3 }, hiveMindCfg: { cat: 'misc', dur: 30 },
@@ -1716,7 +1716,7 @@ function modAction(from, data) {
     }
     case 'remove-bot': removeBotPlayer(data.pid); return;
     case 'set-bot-level':
-      if (['easy','medium','hard'].includes(data.level)) { S.botLevel = data.level; pushState(); scheduleHostSync(true); }
+      if (['easy','medium','hard'].includes(data.level)) { S.botLevel = data.level; ui.botLevel = data.level; try { localStorage.setItem('mg-bot-level', data.level); } catch (e) {} pushState(); scheduleHostSync(true); }
       return;
     case 'resync':
       scheduleFullPush(); hostDrawSnapshot('*');
@@ -2932,7 +2932,7 @@ function gameIconHtml(g, cls) {
   if (!g) return '🎲';
   const id = g.mech || g.id;
   if (!GAME_ICON_IDS.has(id)) return g.icon || '🎲';
-  return `<img class="${cls || 'game-ic-img'}" src="games/${id}.webp?v=70" alt="" width="256" height="256" decoding="async" loading="lazy" onerror="this.outerHTML='${g.icon || '🎲'}'">`;
+  return `<img class="${cls || 'game-ic-img'}" src="games/${id}.webp?v=71" alt="" width="256" height="256" decoding="async" loading="lazy" onerror="this.outerHTML='${g.icon || '🎲'}'">`;
 }
 function mechOf(g) { return g.mech || g.id; }
 function pickPrompt(gameId, bank) {
@@ -4401,18 +4401,26 @@ const GAME_CATS = [['all', 'الكل', '⭐', 'cat-all'], ['words', 'كلمات'
   ['bluff', 'خداع', '🕵️', 'cat-deception'], ['speed', 'سرعة', '⏱️', 'cat-speed'],
   ['majlis', 'مجلس', '🤝', 'cat-majlis']];
 const gameCatKeys = () => GAME_CATS.map(([k]) => k);
+let _catChipsCache = null;
 function gameCatChips() {
-  return GAME_CATS.map(([k, t, em, ic]) => [k, t,
+  if (!_catChipsCache) _catChipsCache = GAME_CATS.map(([k, t, em, ic]) => [k, t,
     k === 'all' ? D.GAMES.length : D.GAMES.filter(g => (g.filter || []).includes(k)).length, em, ic]);
+  return _catChipsCache;
+}
+const _gameSearchText = new Map();
+function gameSearchText(g) {
+  const k = g.id + '|' + (g.title || '');
+  if (!_gameSearchText.has(k)) _gameSearchText.set(k, gameSearchNorm(g.title + ' ' + (g.desc || '') + ' ' + (g.cat || '')));
+  return _gameSearchText.get(k);
 }
 const catChipHtml = (k, t, n, sel, attr, fn, em, ic) =>
-  `<button class="filter-btn cat-chip ${sel ? 'sel' : ''}" ${attr}="${k}" aria-pressed="${!!sel}" onclick="MG.${fn}('${k}')"><img class="cat-chip-img" src="icons/${ic}.webp?v=70" alt="" width="192" height="192" decoding="async" onerror="this.outerHTML='<span class=\'cat-chip-em\' aria-hidden=\'true\'>${em}</span>'"><span>${t}</span> <span class="filter-count num">(${n})</span></button>`;
+  `<button class="filter-btn cat-chip ${sel ? 'sel' : ''}" ${attr}="${k}" aria-pressed="${!!sel}" onclick="MG.${fn}('${k}')"><img class="cat-chip-img" src="icons/${ic}.webp?v=71" alt="" width="192" height="192" decoding="async" onerror="this.outerHTML='<span class=\'cat-chip-em\' aria-hidden=\'true\'>${em}</span>'"><span>${t}</span> <span class="filter-count num">(${n})</span></button>`;
 // قائمة الألعاب المعروضة: فلتر تصنيف + بحث فوري + تثبيت آخر لعبة
 function shownGames() {
   const all = [...D.GAMES, ...((S && S.generated) || [])];
   const f = gameCatKeys().includes(ui.filter) ? ui.filter : 'all', q = gameSearchNorm(ui.gameSearch);
   let list = all.filter(g => (f === 'all' ? true : (g.filter || []).includes(f))
-    && (!q || q.split(' ').every(w => gameSearchNorm(g.title + ' ' + (g.desc || '') + ' ' + (g.cat || '')).includes(w))));
+    && (!q || q.split(' ').every(w => gameSearchText(g).includes(w))));
   if (!q && f === 'all') {
     const last = lastGameId(), i = list.findIndex(g => g.id === last);
     if (i > 0) list = [list[i], ...list.slice(0, i), ...list.slice(i + 1)];
@@ -4425,7 +4433,7 @@ function navHtml() {
   if (!S || isSpectator() || ui.tv || ui.screen === 'home') return '';
   if (!['lobby', 'podium', 'board-podium', 'tournament-podium'].includes(S.phase)) return '';
   const tab = (id, icon, label) => {
-    const ic = `<img class="app-nav-img" src="icons/tab-${id === 'react' ? 'reactions' : id}.webp?v=70" alt="" width="192" height="192" decoding="async" onerror="this.outerHTML='<span class=\'app-nav-ic\'>${icon}</span>'">`;
+    const ic = `<img class="app-nav-img" src="icons/tab-${id === 'react' ? 'reactions' : id}.webp?v=71" alt="" width="192" height="192" decoding="async" onerror="this.outerHTML='<span class=\'app-nav-ic\'>${icon}</span>'">`;
     const on = S.phase === 'lobby' ? ui.navTab === id
       : id === 'react' ? !!ui.reactOpen
       : id === 'more' ? !!ui.moreOpen
@@ -4470,12 +4478,12 @@ function headerHtml() {
     ? `<button type="button" class="chip code-chip num" onclick="MG.openRoomCode()" title="كود الغرفة — اضغط لفتح بطاقة الدعوة" aria-label="كود الغرفة ${esc(S.code)}، افتح بطاقة الدعوة">${esc(S.code)}${metaIcon('copy')}</button>`
     : `<button type="button" class="chip code-chip code-chip-masked" onclick="MG.openRoomCode()" title="إظهار كود الغرفة" aria-label="كود الغرفة مخفي، اضغط للإظهار"><span aria-hidden="true">••••</span><span class="code-eye" aria-hidden="true">👁️</span></button>`;
   if (isSpectator()) return `<div class="header tv display-header"><div class="header-in">
-    <span class="header-start"><img class="app-icon sm" width="36" height="36" src="icons/icon-192.png?v=70" alt="" aria-hidden="true" decoding="async">${codeBtn}</span>
+    <span class="header-start"><img class="app-icon sm" width="36" height="36" src="icons/icon-192.png?v=71" alt="" aria-hidden="true" decoding="async">${codeBtn}</span>
     <span class="header-mid">${conn}<span class="chip display-chip">شاشة عرض فقط</span></span>
     <span class="header-end">${presenceBarHtml()}<button class="tool-btn fullscreen-btn" onclick="MG.fullscreen()">ملء الشاشة</button></span>
   </div></div>`;
   return `<div class="header ${ui.tv ? 'tv' : ''}"><div class="header-in">
-    <span class="header-start"><img class="app-icon sm" width="36" height="36" src="icons/icon-192.png?v=70" alt="" aria-hidden="true" decoding="async">${codeBtn}</span>
+    <span class="header-start"><img class="app-icon sm" width="36" height="36" src="icons/icon-192.png?v=71" alt="" aria-hidden="true" decoding="async">${codeBtn}</span>
     <span class="header-mid header-status">${conn}${presenceBarHtml()}</span>
     <span class="header-end">
       ${amAnyHost() ? `<button class="tool-btn games-btn ${S.phase === 'lobby' ? 'on' : ''}" onclick="MG.goToLobby()" title="العودة لاختيار الألعاب دون تفكيك الغرفة أو فقدان الجولة">الألعاب</button>` : ''}
@@ -4786,13 +4794,15 @@ function renderInner() {
   else if (S.phase === 'board-podium') body = podiumHtml(true);
   else if (S.phase === 'tournament-podium') body = tournamentPodiumHtml();
   const drawPlay = S.phase === 'game' && S.game && S.game.mech === 'draw' && S.game.sub !== 'reveal' && !ui.tv && !isSpectator();
-  document.body.classList.toggle('draw-lock', !!drawPlay);
+  const lettersPlay = S.phase === 'game' && S.game && S.game.mech === 'letters' && S.game.sub !== 'reveal' && !ui.tv && !isSpectator();
+  const stagePlay = drawPlay || lettersPlay;
+  document.body.classList.toggle('draw-lock', !!stagePlay);
   // أداء شاشة اللعب: إلغاء الظلال/البلور الثقيل أثناء الألعاب واللوحة فقط
   document.body.classList.toggle('play-screen', S.phase === 'game' || S.phase === 'board');
   syncHotPending();
   const wrapHtml = `<div class="wrap ${ui.tv ? 'tv stage' : 'remote'} ${isSpectator() ? 'display-stage' : ''} ${S.phase === 'lobby' ? 'lobby-wrap' : ''}">${alertSlotHtml()}${reactionBarHtml()}${body}</div>`;
   // v69/v70: أثناء جولة الرسم لا يُرسم أي شيء آخر إطلاقًا — الشاشة المستقلة فقط
-  const fullHtml = drawPlay ? body : headerHtml() + wrapHtml + bottomBarHtml() + navHtml();
+  const fullHtml = stagePlay ? body : headerHtml() + wrapHtml + bottomBarHtml() + navHtml();
   // نفس HTML = لا لمس DOM (لا تخطيط/صور/تركيز)؛ afterRender يعالج نسخة الرسمة فقط
   if (fullHtml !== lastAppHtml) { lastAppHtml = fullHtml; setAppHtml(fullHtml); }
   if (S.phase === 'podium') { saveSessionHistory(false); checkPodiumAchievements(false); }
@@ -4864,7 +4874,7 @@ function homePreviewSheetHtml() {
 }
 function homeHtml() {
   if (isSpectator()) return `<div class="wrap tv display-stage display-home">${alertSlotHtml()}
-    <div class="hero"><img class="app-icon lg" src="icons/icon-192.png?v=70" alt="أيقونة ألعاب المجلس الجماعية" decoding="async" fetchpriority="high">
+    <div class="hero"><img class="app-icon lg" src="icons/icon-192.png?v=71" alt="أيقونة ألعاب المجلس الجماعية" decoding="async" fetchpriority="high">
       <h1>شاشة التلفزيون</h1>
       <p class="muted">شاشة عرض فقط — ما تنحسب كلاعب ولا تحتاج اسمًا أو إيموجي</p></div>
     ${ui.joinError ? `<div class="card center" style="border-color:var(--red)">${esc(ui.joinError)}</div>` : ''}
@@ -4880,7 +4890,7 @@ function homeHtml() {
   const sv = savedRoom(), bak = hostBackup();
   return `<div class="wrap home-wrap home-simple">${alertSlotHtml()}
     <div class="home-hero-compact">
-      <img class="app-icon home-hero-icon" src="icons/icon-192.png?v=70" alt="أيقونة ألعاب المجلس الجماعية" decoding="async" fetchpriority="high">
+      <img class="app-icon home-hero-icon" src="icons/icon-192.png?v=71" alt="أيقونة ألعاب المجلس الجماعية" decoding="async" fetchpriority="high">
       <div class="home-hero-text">
         <h1>ألعاب المجلس الجماعية</h1>
         <p class="hero-sub">17 لعبة جماعية · بدون تسجيل ${seasonBadgeHtml()}</p>
@@ -4904,8 +4914,13 @@ function homeHtml() {
         </div>
       </div>
       <button class="btn big create-btn home-create" onclick="MG.create()">أنشئ غرفة جديدة 🎲</button>
+      <div class="bot-level-home" role="group" aria-label="صعوبة الكمبيوتر">
+        <span class="bot-level-home-lbl">🤖 صعوبة الكمبيوتر</span>
+        <div class="seg bot-level-seg bot-level-home-seg">${[['easy','😊 سهل'],['medium','😐 وسط'],['hard','🔥 صعب']].map(([k,t]) =>
+          `<button type="button" class="${ui.botLevel === k ? 'sel' : ''}" aria-pressed="${ui.botLevel === k}" onclick="MG.setHomeBotLevel('${k}')">${t}</button>`).join('')}</div>
+      </div>
       <button class="btn big bot-room-btn" onclick="MG.createBots()">🤖 العب ضد الكمبيوتر</button>
-      <p class="muted small center bot-room-note">لحالك؟ يدخل معك ٣ لاعبين كمبيوتر فورًا — وتقدر تدعو أهلك لنفس الغرفة بعدين</p>
+      <p class="muted small center bot-room-note">لحالك؟ يدخل معك ٣ لاعبين كمبيوتر فورًا بمستوى ${ui.botLevel === 'easy' ? 'سهل 😊' : ui.botLevel === 'hard' ? 'صعب 🔥' : 'وسط 😐'} — وتقدر تغيّره من اللوبي وتدعو أهلك لنفس الغرفة بعدين</p>
       <div class="home-join">
         <label class="home-join-lbl" for="code-in">عندك كود غرفة؟ انضم به</label>
         <div class="join-row home-join-row">
@@ -4995,17 +5010,18 @@ function lobbyHtml() {
 function botControlsHtml() {
   const bots = botPlayers();
   const lv = S.botLevel || 'medium';
-  const levels = [['easy','😊 سهل'],['medium','😐 متوسط'],['hard','🔥 صعب']];
+  const levels = [['easy','😊 سهل'],['medium','😐 وسط'],['hard','🔥 صعب']];
+  const lvTxt = lv === 'easy' ? 'سهل 😊' : lv === 'hard' ? 'صعب 🔥' : 'وسط 😐';
   if (!amAnyHost() && !bots.length) return '';
   return `<div class="bot-controls" data-bot-controls>
-    <div class="bot-controls-head"><b>🤖 لاعبو الكمبيوتر</b><span class="badge amber"><span class="num">${bots.length}</span> من <span class="num">7</span></span></div>
+    <div class="bot-controls-head"><b>🤖 لاعبو الكمبيوتر</b><span class="badge bot-level-badge">الصعوبة: ${lvTxt}</span><span class="badge amber"><span class="num">${bots.length}</span> من <span class="num">7</span></span></div>
     ${amAnyHost() ? `<div class="bot-controls-row">
       <button type="button" class="tool-btn bot-add" onclick="MG.addBot()" ${bots.length >= 7 ? 'disabled' : ''}>➕ أضف كمبيوتر</button>
       <div class="seg bot-level-seg" role="group" aria-label="صعوبة الكمبيوتر">${levels.map(([k,t]) =>
         `<button type="button" class="${lv === k ? 'sel' : ''}" aria-pressed="${lv === k}" onclick="MG.setBotLevel('${k}')">${t}</button>`).join('')}</div>
     </div>
     <p class="muted small bot-controls-note">الصعوبة تغيّر سرعة إجابتهم ودقتها — والبشر يقدرون ينضمون لنفس الغرفة ويكمل الكمبيوتر العدد.</p>`
-    : `<p class="muted small bot-controls-note">يلعب معكم كمبيوتر بمستوى ${lv === 'easy' ? 'سهل 😊' : lv === 'hard' ? 'صعب 🔥' : 'متوسط 😐'}</p>`}
+    : `<p class="muted small bot-controls-note">يلعب معكم كمبيوتر بمستوى ${lvTxt}</p>`}
   </div>`;
 }
 function lobbyRestHtml(ready, filters, shown, roomCard) {
@@ -5733,6 +5749,84 @@ function drawStageHtml(g) {
     ${more}
   </section>`;
 }
+// v71: «اسم حيوان جماد» شاشة مدمجة ملء المنطقة المرئية مثل الرسم:
+// شريط حرف/مؤقت صغير + فئات كلها ظاهرة + ستوب ثابت أسفل المرئي لا يغطي حقلًا.
+function lettersStageHtml(g) {
+  syncLettersContext();
+  const mine = g.submitted.includes(me.id);
+  const participant = !g.participants || g.participants.includes(me.id);
+  const filled = g.cats.filter((_, i) => String(lettersLocal.values[i] || '').trim()).length;
+  const locked = lettersLocal.isLocked && lettersLocal.lockedRoundId === (g.roundId || '');
+  const timer = g.sub === 'draw' ? '<span class="num">🎲</span>'
+    : g.cfg && g.cfg.stop && g.sub === 'play' ? countupTimerHtml(g.startedAt)
+    : timerHtml(g.endsAt, g.dur);
+  const reactRow = ui.reactOpen
+    ? `<div class="draw-stage-react" data-react-dock role="group" aria-label="اختر تفاعلًا">${REACTIONS.map(e =>
+        `<button type="button" class="react-btn" onclick="MG.react('${e}')" aria-label="إرسال تفاعل ${e}">${e}</button>`).join('')}</div>` : '';
+  const banner = (g.stopRound ? lettersStopBannerText(g.stopRound)
+    : locked && lettersLocal.stopBanner ? lettersStopBannerText(lettersLocal.stopBanner) : '');
+  let main = '';
+  if (g.sub === 'draw') {
+    main = `<div class="letters-stage-center"><div class="muted">🎲 قرعة الحرف…</div>
+      <div class="letter-big" id="letter-spin" aria-label="حرف الجولة">؟</div>
+      <p class="muted">استعدوا — الفئات: ${g.cats.map(esc).join('، ')}</p></div>`;
+  } else if (g.sub === 'collect') {
+    main = `<div class="letters-stage-center"><div class="letter-big sm">${esc(g.letter)}</div>
+      <h3>${g.collectReason === 'stop' ? 'أُقفلت الإجابات 🔒' : '⏰ انتهى الوقت!'}</h3>
+      <p class="muted">جاري سحب إجابات الباقين...</p></div>`;
+  } else if (!participant) {
+    main = `<div class="letters-stage-center"><div style="font-size:2.4rem">👀</div>
+      <h3>دخلت أثناء الجولة — تتفرج الحين</h3>
+      <p class="muted">الفئات: ${g.cats.map(esc).join(' · ')}</p></div>`;
+  } else {
+    main = `<div class="letters-form letters-stage-form" data-letters-ctx="${esc(lettersLocal.ctx)}">
+      ${g.cats.map((cat, i) => `<label class="letter-field letters-stage-field">
+        <span class="letter-cat">${esc(cat)}</span>
+        <input class="field letters-input" id="letter-in-${i}" type="text" maxlength="40"
+          placeholder="كلمة بحرف ${esc(g.letter)}…" autocomplete="off" autocapitalize="off"
+          enterkeyhint="${i === g.cats.length - 1 ? 'done' : 'next'}"
+          value="${esc(lettersLocal.values[i] || '')}" ${locked ? 'disabled readOnly' : ''}
+          oninput="MG.letterInput(${i},this.value)" onkeydown="MG.letterKey(event,${i})">
+      </label>`).join('')}
+    </div>`;
+  }
+  const bottom = g.sub === 'play' && participant
+    ? `<div class="letters-stage-bottom">
+        <button type="button" class="btn amber letters-stop letters-stage-stop" id="letters-stop-btn" ${locked ? 'disabled' : ''} onclick="MG.submitLetters(this)">
+          ${mine ? '✅ تم الإرسال — تحديث إجاباتي' : (g.cfg && g.cfg.stop ? '🛑 خلصت / ستوب!' : '✅ خلصت!')}</button>
+        ${amAnyHost() ? '<button type="button" class="btn ghost sm letters-host-close" onclick="MG.hostCloseLetters()">🔒 إقفال المضيف</button>' : ''}
+        <div class="sent-status" data-letters-sent role="status" ${lettersLocal.sentCtx === lettersLocal.ctx ? '' : 'hidden'}>تم الإرسال ✅ إجاباتك سرية حتى التصحيح 🔒</div>
+      </div>`
+    : '';
+  const more = ui.moreOpen
+    ? `<div class="draw-stage-more-backdrop" onclick="MG.toggleMore()" aria-hidden="true"></div>
+       <div class="draw-stage-more" role="menu">
+         <button type="button" class="tool-btn" onclick="MG.toggleMore()">✕ إغلاق</button>
+         ${amAnyHost() && g.sub === 'play' ? '<button type="button" class="tool-btn" onclick="MG.hostCloseLetters()">🔒 إقفال وجمع الآن (مضيف)</button>' : ''}
+         ${amAnyHost() ? '<button type="button" class="tool-btn" onclick="MG.skipTurn()">⏭️ تجاوز دور عالق</button>' : ''}
+         ${amAnyHost() ? '<button type="button" class="tool-btn" onclick="MG.resyncRoom()">🔄 إعادة مزامنة</button>' : ''}
+         ${amAnyHost() ? '<button type="button" class="tool-btn" onclick="MG.goToLobby()">🎮 الألعاب</button>' : ''}
+         <button type="button" class="tool-btn" onclick="MG.toggleMute()">${ui.muted ? '🔇 الصوت مطفي' : '🔊 الصوت شغال'}</button>
+         <button type="button" class="tool-btn danger" onclick="MG.leave()">🚪 مغادرة الغرفة</button>
+       </div>` : '';
+  return `<section class="letters-stage" data-letters-stage aria-label="اسم حيوان جماد">
+    <div class="draw-stage-top letters-stage-top">
+      <span class="draw-stage-timer">${timer}</span>
+      <span class="letters-stage-letter" aria-label="حرف الجولة">${esc(g.letter || '؟')}</span>
+      <span class="draw-stage-round">جولة <span class="num">${g.round}</span>/<span class="num">${g.rounds}</span>${g.final ? ' ×٢' : ''}</span>
+      <span class="letters-stage-filled">عبّيت <b class="num" data-letters-filled>${filled}</b>/<span class="num">${g.cats.length}</span></span>
+      <button type="button" class="draw-stage-icon" data-react-toggle onclick="MG.toggleReactions()" aria-expanded="${!!ui.reactOpen}" aria-label="التفاعلات">😂</button>
+      <button type="button" class="draw-stage-icon" onclick="MG.toggleMore()" aria-expanded="${!!ui.moreOpen}" aria-label="المزيد والخروج">⋯</button>
+    </div>
+    ${reactRow}
+    <div class="alert-slot draw-stage-alert" data-alert-slot><div class="notice" data-alert-notice role="status" ${alertState.notice ? '' : 'hidden'}>${esc(alertState.notice)}</div><div class="toast" data-alert-toast role="alert" ${alertState.toast ? '' : 'hidden'}>${esc(alertState.toast)}</div></div>
+    ${banner ? `<div class="letters-stop-banner letters-stage-banner" data-letters-stop-banner role="status">${esc(banner)}</div>` : ''}
+    ${main}
+    <div class="letters-stage-status" data-letters-status>${lettersStatusHtml()}</div>
+    ${bottom}
+    ${more}
+  </section>`;
+}
 function gameHtml() {
   const g = S.game; if (!g) return '';
   const head = `<div class="row game-head" style="justify-content:space-between">
@@ -5745,6 +5839,7 @@ function gameHtml() {
   if (g.mech === 'hivemind' && g.sub === 'reveal') return head + modBarHtml(g) + hiveRevealHtml(g);
   if (g.sub === 'reveal') return head + modBarHtml(g) + revealHtml(g);
   if (g.mech === 'draw' && !ui.tv && !isSpectator()) return drawStageHtml(g);
+  if (g.mech === 'letters' && g.sub !== 'reveal' && !ui.tv && !isSpectator()) return lettersStageHtml(g);
   const timer = g.mech === 'spotlie' && g.sub === 'turn-reveal' ? ''
     : g.mech === 'letters' && g.sub === 'draw' ? ''
     : g.mech === 'letters' && g.cfg && g.cfg.stop && g.sub === 'play' ? countupTimerHtml(g.startedAt)
@@ -6429,9 +6524,35 @@ function removeBotPlayer(pid) {
 }
 function botCfg() {
   const lv = (S && S.botLevel) || 'medium';
-  return lv === 'easy' ? { lv, acc: 0.45, min: 3800, max: 8500 }
-    : lv === 'hard' ? { lv, acc: 0.88, min: 1100, max: 3200 }
-    : { lv: 'medium', acc: 0.7, min: 2200, max: 5600 };
+  // سهل: أبطأ بوضوح وأخطاء أكثر — صعب: أسرع وأدق، دون إجابة فورية بأي مستوى
+  if (lv === 'easy') return { lv, acc: 0.35, min: 5200, max: 11500,
+    draw: { waitMs: 12000, strokes: 3, path: 950, area: 0.12, hit: [0.18, 0.35, 0.55], pace: 2600, clues: 3 } };
+  if (lv === 'hard') return { lv, acc: 0.9, min: 1300, max: 3600,
+    draw: { waitMs: 5000, strokes: 2, path: 450, area: 0.06, hit: [0.7, 0.85, 0.93], pace: 950, clues: 1 } };
+  return { lv: 'medium', acc: 0.68, min: 2800, max: 6800,
+    draw: { waitMs: 8000, strokes: 2, path: 650, area: 0.08, hit: [0.45, 0.65, 0.8], pace: 1700, clues: 2 } };
+}
+// مقاييس رسمة مرئية فعلًا عند المضيف: عدد الضربات وطول الخط ومساحة انتشارها،
+// لا عدد النقاط وحده (خط واحد طويل مليء بالنقاط ولا يوضح شيئًا)
+function botDrawMetrics(g) {
+  const strokes = ((H.drawSync && H.drawSync.key === g.drawKey ? H.drawSync.strokes : []) || [])
+    .filter(st => st && Array.isArray(st.p) && st.p.length >= 4);
+  let pts = 0, path = 0, minX = 1e9, minY = 1e9, maxX = -1e9, maxY = -1e9;
+  strokes.forEach(st => {
+    let px = null, py = null;
+    for (let i = 0; i + 1 < st.p.length; i += 2) {
+      const x = st.p[i], y = st.p[i + 1];
+      if (x < 0 || y < 0) { px = py = null; continue; }
+      pts++; minX = Math.min(minX, x); maxX = Math.max(maxX, x);
+      minY = Math.min(minY, y); maxY = Math.max(maxY, y);
+      if (px != null) path += Math.hypot(x - px, y - py);
+      px = x; py = y;
+    }
+  });
+  const area = pts ? Math.max(0, maxX - minX) * Math.max(0, maxY - minY) / (DRAW_W * DRAW_H) : 0;
+  const startedAt = g.endsAt && g.dur ? g.endsAt - g.dur * 1000 : null;
+  return { strokes: strokes.length, pts, path: Math.round(path), area,
+    elapsedMs: startedAt ? Math.max(0, Date.now() - startedAt) : 0 };
 }
 function botState() {
   H.bot = H.bot || { done: {}, plan: {} };
@@ -6678,11 +6799,11 @@ function botLettersAnswer(bot, g) {
     if (!pool.length) pool = ['name','animal','plant','object','place'].flatMap(wordsOf);
     if (!pool.length) return '';
     const roll = Math.random();
-    if (roll < (c.lv === 'easy' ? 0.16 : c.lv === 'medium' ? 0.05 : 0.01)) return '';
+    if (roll < (c.lv === 'easy' ? 0.28 : c.lv === 'medium' ? 0.08 : 0.01)) return '';
     // إزاحة ثابتة لكل كمبيوتر تقلل التكرار، وسهل يكرر أحيانًا
     const off = c.lv === 'easy' && botRoll(0.3) ? 0 : botHash(bot.id + cat) % Math.min(pool.length, 9);
     let word = pool[(botHash(g.instanceId + cat) + off) % pool.length];
-    if (roll > 0.94 && c.lv !== 'hard' && key) { // خطأ مقصود أحيانًا: كلمة من فقرة ثانية
+    if (roll > (c.lv === 'easy' ? 0.82 : 0.94) && c.lv !== 'hard' && key) { // خطأ مقصود أحيانًا: كلمة من فقرة ثانية
       const other = ['name','animal','plant','object','place','other']
         .filter(k => k !== key).flatMap(wordsOf);
       if (other.length) word = botPick(other);
@@ -6830,7 +6951,7 @@ function botTick() {
     const secret = H.secret || {};
     if (g.sub === 'secret') {
       myBots.forEach((bot, bi) => {
-        if (!botDue(inst + ':out-chat:' + bot.id, 1500 + bi * 2600 + Math.random() * 1500)) return;
+        if (!botDue(inst + ':out-chat:' + bot.id, botDelay(0.55) + bi * (c.lv === 'easy' ? 3800 : c.lv === 'hard' ? 1700 : 2600))) return;
         const isOut = secret.outId === bot.id;
         const clues = BOT_OUT_CLUES[g.category] || BOT_OUT_BLUFF;
         const text = isOut ? botPick(BOT_OUT_BLUFF) : clues[bi % clues.length];
@@ -6874,20 +6995,19 @@ function botTick() {
     const word = (H.secret && H.secret.word) || '';
     if (g.mech === 'draw') {
       const strokes = botDrawStrokes(word);
-      const step = Math.ceil(strokes.length / 4);
-      for (let sIdx = 0; sIdx < 4; sIdx++) {
-        if (!botDue(inst + ':draw:' + bot.id + ':' + sIdx, 900 + sIdx * 1700)) continue;
-        strokes.slice(sIdx * step, (sIdx + 1) * step).forEach((st, j) => {
-          hostApplyDrawBatch(bot.id, { key: g.drawKey, strokeId: 'bot-' + (sIdx * step + j),
-            batch: sIdx * step + j + 1, color: st.color, size: st.width, off: 0,
-            pts: st.pts.flatMap(pt => [pt[0], pt[1]]) });
-        });
-      }
+      // ضربة ضربة بسرعة الصعوبة: سهل يرسم على مهله، وصعب أسرع — لا رسمة كاملة دفعة واحدة
+      strokes.forEach((st, sIdx) => {
+        if (!botDue(inst + ':draw:' + bot.id + ':' + sIdx,
+          (c.lv === 'easy' ? 1800 : c.lv === 'hard' ? 700 : 1100) + sIdx * c.draw.pace)) return;
+        hostApplyDrawBatch(bot.id, { key: g.drawKey, strokeId: 'bot-' + sIdx,
+          batch: sIdx + 1, color: st.color, size: st.width, off: 0,
+          pts: st.pts.flatMap(pt => [pt[0], pt[1]]) });
+      });
     } else {
       const clues = BOT_FORBIDDEN_CLUES[word] ||
         ['شيء معروف نتعامل معه في يومنا', 'فكّر في مكانه واستعماله المعتاد'];
       clues.forEach((clue, i) => {
-        if (botDue(inst + ':clue:' + bot.id + ':' + i, 1600 + i * 4200))
+        if (botDue(inst + ':clue:' + bot.id + ':' + i, botDelay(0.5) + i * (c.lv === 'easy' ? 6500 : c.lv === 'hard' ? 3000 : 4500)))
           botAct(bot, 'clue', { text: clue });
       });
     }
@@ -6899,17 +7019,35 @@ function botTick() {
       const word = (H.secret && H.secret.word) || '';
       const bank = g.mech === 'draw' ? (D.BANKS.draw || []) : Object.keys(BOT_FORBIDDEN_CLUES);
       const wrongs = bank.filter(w => norm(w) !== norm(word));
-      // لا تخمين كمبيوتر على لوحة فارغة: ينتظر خطوطًا مرئية فعلًا عند المضيف
-      const drawPts = g.mech === 'draw'
-        ? ((H.drawSync && H.drawSync.key === g.drawKey ? H.drawSync.strokes : []) || [])
-            .reduce((n, st) => n + ((st.p || []).length / 2), 0)
-        : 999;
-      if (drawPts >= 14 && botDue(inst + ':guess1:' + bot.id, botDelay(1.1))) {
-        const hit = botRoll(c.acc * 0.75);
-        botAct(bot, 'answer', { text: hit ? word : botPick(wrongs) });
-      } else if (drawPts >= 30 && botDue(inst + ':guess2:' + bot.id, botDelay(2.2))) {
-        const hit = botRoll(c.acc);
-        botAct(bot, 'answer', { text: hit ? word : botPick(wrongs) });
+      // لا يجاوب الكمبيوتر قبل ما يُرسم شيء واضح: زمن رسم معقول + ضربات
+      // متعددة + طول خط + انتشار باللوحة، وكلها أشد في السهل. مفتاح الجدولة
+      // يحمل الصعوبة فتغييرها وسط الجولة يعيد حساب الانتظار لا يطلقه فورًا.
+      const d = c.draw;
+      let ready = [false, false, false];
+      if (g.mech === 'draw') {
+        const m = botDrawMetrics(g);
+        const clear = (wait, strokes, path, area) => m.elapsedMs >= wait && m.strokes >= strokes &&
+          m.pts >= 12 && m.path >= path && m.area >= area;
+        ready = [
+          clear(d.waitMs, d.strokes, d.path, d.area),
+          clear(d.waitMs * 1.8, d.strokes + 1, d.path * 1.7, d.area * 1.5),
+          // أخيرًا بعد رسم حقيقي ووقت طويل حتى لا تعلق الجولة بلا تخمين
+          m.elapsedMs >= Math.max(30000, d.waitMs * 3) && m.strokes >= 2 && m.path >= 500 && m.area >= 0.05
+        ];
+      } else {
+        // كلمة وممنوعات: لا تخمين قبل تلميحات كافية بحسب الصعوبة
+        const clues = (g.clues || []).length;
+        ready = [clues >= d.clues, clues >= d.clues + 1, clues >= d.clues + 2];
+      }
+      for (let gi = 0; gi < 3; gi++) {
+        if (!ready[gi]) break;
+        if (botDue(inst + ':guess' + (gi + 1) + ':' + c.lv + ':' + bot.id,
+            botDelay(0.55 + gi * 0.35) + bi * (c.lv === 'easy' ? 3000 : c.lv === 'hard' ? 1200 : 2000))) {
+          const hit = botRoll(d.hit[gi]);
+          botAct(bot, 'answer', { text: hit ? word : botPick(wrongs) });
+          break;
+        }
+        if (!botState().done[inst + ':guess' + (gi + 1) + ':' + c.lv + ':' + bot.id]) break;
       }
       return;
     }
@@ -6922,7 +7060,7 @@ function botTick() {
       case 'who': {
         const others = (g.participants || []).filter(id => id !== bot.id);
         const herd = others[botHash(inst) % others.length];
-        botAct(bot, 'vote', { value: botRoll(0.55) ? herd : botPick(others) });
+        botAct(bot, 'vote', { value: botRoll(c.lv === 'easy' ? 0.35 : c.lv === 'hard' ? 0.75 : 0.55) ? herd : botPick(others) });
         break;
       }
       case 'truthlie': {
@@ -6932,7 +7070,7 @@ function botTick() {
         break;
       }
       case 'five': {
-        const n = c.lv === 'easy' ? (botRoll(0.5) ? 2 : 3) : 3;
+        const n = c.lv === 'easy' ? (botRoll(0.45) ? 1 : 2) : c.lv === 'medium' && botRoll(0.3) ? 2 : 3;
         botAct(bot, 'answer', { value: botListItems(g.prompt, n).join('، ') });
         break;
       }
@@ -6994,7 +7132,7 @@ function normalizeAvatar(id) {
 }
 function avatarImg(id) {
   const a = AVATARS.find(x => x.id === normalizeAvatar(id)); if (!a) return '';
-  return `<img class="avatar-img" src="avatars/${a.id}.webp?v=70" alt="" width="256" height="256" decoding="async" loading="lazy" onerror="this.remove()">`;
+  return `<img class="avatar-img" src="avatars/${a.id}.webp?v=71" alt="" width="256" height="256" decoding="async" loading="lazy" onerror="this.remove()">`;
 }
 me.avatar = normalizeAvatar(me.avatar);
 function playerAvatarHtml(p, cls) {
@@ -7018,7 +7156,7 @@ function reactionBarHtml() {
   if (!S || isSpectator() || ui.tv || ui.screen === 'home' || S.phase === 'lobby') return '';
   const open = !!ui.reactOpen;
   return `<div class="react-dock react-dock-inline ${open ? 'open' : ''}" data-react-dock>
-    <button type="button" class="react-toggle" data-react-toggle onclick="MG.toggleReactions()" aria-expanded="${open}" aria-label="${open ? 'إغلاق التفاعلات' : 'فتح التفاعلات'}"><img class="react-toggle-img" src="icons/tab-reactions.webp?v=70" alt="" width="192" height="192" decoding="async" onerror="this.outerHTML='😂'"> تفاعلات <span class="react-chev" aria-hidden="true">${open ? '▾' : '▴'}</span></button>
+    <button type="button" class="react-toggle" data-react-toggle onclick="MG.toggleReactions()" aria-expanded="${open}" aria-label="${open ? 'إغلاق التفاعلات' : 'فتح التفاعلات'}"><img class="react-toggle-img" src="icons/tab-reactions.webp?v=71" alt="" width="192" height="192" decoding="async" onerror="this.outerHTML='😂'"> تفاعلات <span class="react-chev" aria-hidden="true">${open ? '▾' : '▴'}</span></button>
     <div class="react-panel" data-react-panel role="group" aria-label="اختر تفاعلًا" ${open ? '' : 'hidden'}>${REACTIONS.map(e =>
       `<button type="button" class="react-btn" onclick="MG.react('${e}')" aria-label="إرسال تفاعل ${e}">${e}</button>`).join('')}</div>
   </div>`;
@@ -7128,7 +7266,7 @@ function availableGames(excludeId) {
   const f = ui.filter;
   const q = gameSearchNorm(ui.gameSearch);
   let list = all.filter(g => (f === 'all' ? true : (g.filter || []).includes(f))
-    && (!q || q.split(' ').every(w => gameSearchNorm(g.title + ' ' + (g.desc || '') + ' ' + (g.cat || '')).includes(w)))
+    && (!q || q.split(' ').every(w => gameSearchText(g).includes(w)))
     && ready >= (g.min || 1));
   if (excludeId && list.length > 1) list = list.filter(g => g.id !== excludeId);
   return list;
@@ -7331,12 +7469,14 @@ window.MG = {
   },
   setGameSearch(v) {
     ui.gameSearch = String(v || '');
-    const inp = document.getElementById('game-search');
-    if (inp && document.activeElement !== inp && inp.value !== ui.gameSearch) inp.value = ui.gameSearch;
-    const grid = document.querySelector('[data-games-grid]');
-    if (grid && S) grid.innerHTML = gamesGridHtml(shownGames()); else if (S) render();
     const clear = document.querySelector('[data-search-clear]');
     if (clear) clear.hidden = !ui.gameSearch;
+    if (ui._searchRaf) return; // دفعة أحرف واحدة = تحديث شبكة واحد بالإطار التالي
+    ui._searchRaf = requestAnimationFrame(() => {
+      ui._searchRaf = null;
+      const grid = document.querySelector('[data-games-grid]');
+      if (grid && S) grid.innerHTML = gamesGridHtml(shownGames()); else if (S) render();
+    });
   },
   clearGameSearch() {
     ui.gameSearch = '';
@@ -7418,7 +7558,8 @@ window.MG = {
   create: createRoom, createBots() { createRoom(3); }, join: joinRoom,
   addBot() { if (amAnyHost()) this.modSend('add-bot', {}); },
   removeBot(pid) { if (amAnyHost()) this.modSend('remove-bot', { pid }); },
-  setBotLevel(level) { if (amAnyHost()) this.modSend('set-bot-level', { level }); }, joinDisplay() { joinDisplay(); },
+  setBotLevel(level) { if (amAnyHost()) this.modSend('set-bot-level', { level }); },
+  setHomeBotLevel(level) { if (!['easy','medium','hard'].includes(level)) return; ui.botLevel = level; try { localStorage.setItem('mg-bot-level', level); } catch (e) {} render(); }, joinDisplay() { joinDisplay(); },
   leaveDisplay() { leaveRoom(); },
   fullscreen() { toggleFullscreen(); },
   retryRender() { renderError = null; render(); renderSheet(); },
