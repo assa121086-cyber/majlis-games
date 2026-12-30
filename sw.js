@@ -1,10 +1,11 @@
-const CACHE = 'majlis-games-v54';
+const CACHE = 'majlis-games-v55';
 // الأساسيات فقط عند التثبيت — صور التصنيفات (أكثر من 1MB) تُخزّن عند أول عرض،
 // لا تُحمّل كلها عند أول فتح فتثقل البداية على الجوال.
-const ASSETS = ["./", "index.html", "styles.css?v=54", "app.js?v=54", "data.js?v=54", "config.js?v=54",
-  "manifest.webmanifest?v=54", "icons/icon-192.png?v=54", "icons/icon-512.png?v=54",
-  "icons/apple-touch-icon.png?v=54", "icons/favicon.png?v=54", "images/category-fallback.svg",
-  "avatars/panda.webp?v=54", "avatars/dino.webp?v=54", "avatars/cat.webp?v=54", "avatars/owl.webp?v=54", "avatars/fox.webp?v=54", "avatars/robot.webp?v=54", "avatars/star.webp?v=54", "avatars/octopus.webp?v=54", "avatars/boy-blue.webp?v=54", "avatars/boy-yellow.webp?v=54", "avatars/grandpa.webp?v=54", "avatars/grandma.webp?v=54", "avatars/gamer.webp?v=54", "avatars/girl-braids.webp?v=54", "avatars/woman-glasses.webp?v=54", "avatars/girl-gamer.webp?v=54"];
+const ASSETS = ["./", "index.html", "styles.css?v=55", "app.js?v=55", "data.js?v=55", "config.js?v=55",
+  "manifest.webmanifest?v=55", "icons/icon-192.png?v=55", "icons/icon-512.png?v=55",
+  "icons/apple-touch-icon.png?v=55", "icons/favicon.png?v=55", "images/category-fallback.svg",
+  "avatars/panda.webp?v=55", "avatars/dino.webp?v=55", "avatars/cat.webp?v=55", "avatars/owl.webp?v=55", "avatars/fox.webp?v=55", "avatars/robot.webp?v=55", "avatars/star.webp?v=55", "avatars/octopus.webp?v=55", "avatars/boy-blue.webp?v=55", "avatars/boy-yellow.webp?v=55", "avatars/grandpa.webp?v=55", "avatars/grandma.webp?v=55", "avatars/gamer.webp?v=55", "avatars/girl-braids.webp?v=55", "avatars/woman-glasses.webp?v=55", "avatars/girl-gamer.webp?v=55",
+  "icons/tab-lobby.webp?v=55", "icons/tab-games.webp?v=55", "icons/tab-standings.webp?v=55", "icons/tab-reactions.webp?v=55", "icons/tab-more.webp?v=55"];
 self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(ASSETS)).then(() => self.skipWaiting())); });
 self.addEventListener('activate', e => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim())); });
 // سباق مهلة: شبكة سريعة = نسخة جديدة فورًا، شبكة بطيئة = كاش فوري والتحديث بالخلفية.

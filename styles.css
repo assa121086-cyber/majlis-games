@@ -1845,3 +1845,11 @@ body[data-nav-screen="games"] .notice{bottom:calc(224px + var(--safe-b) + var(--
 .react-avatar .avatar-img{width:20px;height:20px;border-radius:50%}
 @media(max-width:640px){.avatar-btn .avatar-img{width:40px;height:40px}}
 @media(max-width:380px){.avatar-btn .avatar-img{width:36px;height:36px}}
+
+/* v55: أيقونات تبويبات مصوّرة (صور عبدالله) بدل الإيموجي */
+.app-nav-icwrap{display:flex;align-items:center;justify-content:center;line-height:0}
+.app-nav-img{width:32px;height:32px;object-fit:cover;border-radius:9px;display:block;pointer-events:none}
+.app-nav-btn{gap:2px}
+.react-toggle{display:inline-flex;align-items:center;gap:6px}
+.react-toggle-img{width:26px;height:26px;object-fit:cover;border-radius:50%;display:block;pointer-events:none}
+@media(max-width:380px){.app-nav-img{width:30px;height:30px}}
