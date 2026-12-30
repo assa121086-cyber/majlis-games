@@ -32,7 +32,7 @@ const lsGet=k=>{try{return localStorage.getItem(k)}catch(e){return null}};
 let displayId = ssGet('mg-display-id') || ('display-' + uid());
 try { sessionStorage.setItem('mg-display-id', displayId); } catch (e) {}
 const isSpectator = () => myRole === 'display';
-let me = { id: lsGet('mg-id') || uid(), name: lsGet('mg-name') || '', emoji: lsGet('mg-emoji') || '🦁', role: myRole, isSpectator: isSpectator() };
+let me = { id: lsGet('mg-id') || uid(), name: lsGet('mg-name') || '', emoji: lsGet('mg-emoji') || '🦁', avatar: lsGet('mg-avatar') || '', role: myRole, isSpectator: isSpectator() };
 try { localStorage.setItem('mg-id', me.id); } catch (e) {}
 let isHost = false, channel = null, sb = null, connected = false;
 let shadowHost = null, hostSyncTimer = null, promoteTimer = null; // نسخة حالة كاملة عند المساعدين للترقية
@@ -633,9 +633,9 @@ function playFx(kind) {
   if (kind === 'ban') sndBan();
   else if (kind === 'steal') sndSteal();
   else if (kind === 'buzz') sndBuzz();
-  else if (kind === 'big500') { confetti(); sndWin(); }
+  else if (kind === 'big500') { confetti(); sndWin(); buzz([60,40,90]); }
   else if (kind === 'whistle') sndWhistle();
-  else if (kind === 'boom') sndBoom();
+  else if (kind === 'boom') { sndBoom(); buzz([120,50,160]); }
 }
 // بث مؤثر صوتي/احتفالي لكل الأجهزة (المضيف يشغّله محليًا والبقية عند وصول الحالة)
 function fx(kind) { if (S) S.lastFx = { id: Date.now() + Math.random(), kind }; playFx(kind); }
@@ -692,7 +692,7 @@ function confetti() {
 function newHostSecrets() { return { answers: {}, votes: {}, secret: {}, used: {}, genUsed: [], boardCells: null, boardOpen: null, snapshot: null, currentRound: null }; }
 function freshState(code) {
   return { v: 0, code, hostId: me.id, coHosts: [], phase: 'lobby',
-    players: [{ id: me.id, name: me.name, emoji: me.emoji, score: 0, host: true, online: true }],
+    players: [{ id: me.id, name: me.name, emoji: me.emoji, avatar: me.avatar || '', score: 0, host: true, online: true }],
     selected: 'majority', rounds: 3, generated: [], game: null, board: null, prevRanks: {}, activeRoundSnapshot: null, scoreLedger: [], gameLedgers: {}, scoreBreakdown: [],
     lettersCfg: { dur: 60, stop: false, cats: [...LETTER_CATS_DEFAULT], excludeHard: true }, lettersUsed: [],
     letterTrapCfg: { mode: 'auto', letter: 'م', dur: 20 }, spotLieCfg: { domain: 'self', writeDur: 60, voteDur: 30 },
@@ -887,7 +887,7 @@ function connect(code, asHost) {
     if (isHost && payload.hostId && payload.hostId !== me.id && S && payload.code === S.code && payload.v > S.v) {
       isHost = false; channelKey = curCode + '|' + (isSpectator() ? 'display' : 'player');
       try { localStorage.setItem('mg-room', JSON.stringify({ code: curCode, host: false, at: Date.now() })); } catch (e) {}
-      setTimeout(() => sendAct('join', { name: me.name, emoji: me.emoji, role: 'player' }), 60);
+      setTimeout(() => sendAct('join', { name: me.name, emoji: me.emoji, avatar: me.avatar || '', role: 'player' }), 60);
     }
     if (isHost) return;
     let light = false;
@@ -929,7 +929,7 @@ function connect(code, asHost) {
       // دخلت قبل إنشاء الغرفة/أثناء غياب المضيف: أعد الانضمام حتى تُسجَّل لاعبًا
       const nowJ = Date.now();
       if (!ui._lastJoinAt || nowJ - ui._lastJoinAt > 3000) { ui._lastJoinAt = nowJ;
-        setTimeout(() => sendAct('join', { name: me.name, emoji: me.emoji, role: 'player' }), 50); }
+        setTimeout(() => sendAct('join', { name: me.name, emoji: me.emoji, avatar: me.avatar || '', role: 'player' }), 50); }
     }
     if (S.game && S.game.sub === 'play' && !S.game.submitted.includes(me.id) &&
         answerLocal.sentAt && Date.now() - answerLocal.sentAt > 5000) answerLocal.lastKey = {};
@@ -950,6 +950,7 @@ function connect(code, asHost) {
       requestDrawSnapshot();
   });
   channel.on('broadcast', { event: 'act' }, ({ payload }) => { if (gen === connGen && isHost) hostAction(payload); });
+  channel.on('broadcast', { event: 'react' }, ({ payload }) => { if (gen === connGen) showReaction(payload); });
   channel.on('broadcast', { event: 'draw' }, ({ payload }) => { if (gen === connGen) applyDrawEvent(payload); });
   channel.on('broadcast', { event: 'STOP_ROUND' }, ({ payload }) => { if (gen === connGen) applyLettersStop(payload); });
   channel.on('broadcast', { event: 'hostctl' }, ({ payload }) => {
@@ -1017,7 +1018,7 @@ function connect(code, asHost) {
       ui._presenceRole = presenceRole(); await trackPresence();
       if (isHost) { pushState(true); hostDrawSnapshot('*'); }
       else if (isSpectator()) sendAct('sync', { role: 'display', isSpectator: true });
-      else sendAct('join', { name: me.name, emoji: me.emoji, role: 'player' }); // join وحده يرد بحالة كاملة
+      else sendAct('join', { name: me.name, emoji: me.emoji, avatar: me.avatar || '', role: 'player' }); // join وحده يرد بحالة كاملة
       if (!isHost) requestDrawSnapshot(true); // إعادة اتصال: لقطة رسمة فورية
       ensureSecret(); // إعادة اشتراك/تحديث صفحة صاحب الدور: طلب سرّه صراحة
       const dg2 = currentDrawGame();
@@ -1293,7 +1294,7 @@ function joinDisplay(codeArg) {
     ui.joinError = 'ما لقينا غرفة بهذا الكود — تأكد أن المضيف فاتح الغرفة ومتصل';
     ui.waiting = false; render(); } }, 6000);
 }
-function saveIdentity() { try { localStorage.setItem('mg-name', me.name); localStorage.setItem('mg-emoji', me.emoji); } catch (e) {} queueCloudProfile(); }
+function saveIdentity() { try { localStorage.setItem('mg-name', me.name); localStorage.setItem('mg-emoji', me.emoji); localStorage.setItem('mg-avatar', me.avatar || ''); } catch (e) {} queueCloudProfile(); }
 function hasActiveRound() {
   return !!(S && (S.activeRoundSnapshot || ['game','board','board-setup'].includes(S.phase)));
 }
@@ -1368,8 +1369,9 @@ function hostAction({ type, from, data }) {
     let p = playerById(from);
     const safeEmoji = EMOJIS.includes(data.emoji) ? data.emoji : '🙂';
     const safeName = String(data.name || 'لاعب').replace(/[<>&"']/g, '').trim().slice(0, 24) || 'لاعب';
-    if (!p) { p = { id: from, name: safeName, emoji: safeEmoji, score: 0, host: false, online: true }; S.players.push(p); }
-    else { p.name = safeName; p.emoji = safeEmoji; p.online = true; }
+    const safeAvatar = AVATARS.some(a => a.id === data.avatar) ? data.avatar : '';
+    if (!p) { p = { id: from, name: safeName, emoji: safeEmoji, avatar: safeAvatar, score: 0, host: false, online: true }; S.players.push(p); }
+    else { p.name = safeName; p.emoji = safeEmoji; p.avatar = safeAvatar; p.online = true; }
     if (S.tournament && S.tournament.active) initTournamentPlayer(from);
     pushState(true); // المنضم يحتاج الحالة كاملة قبل أي سرّ
     // إعادة إرسال الأسرار الخاصة لهذا اللاعب إن كانت الجولة جارية
@@ -1533,6 +1535,8 @@ function modAction(from, data) {
     case 'start-game': if (S.phase === 'lobby' && gameDef(data.gameId || S.selected)) startGame(data.gameId || S.selected); return;
     case 'set-rounds': if ([3,5,7].includes(data.n)) { S.rounds = data.n; pushState(); } return;
     case 'go-lobby': goToLobby(); return;
+    case 'rematch': if (['podium','board-podium'].includes(S.phase) && S.lastGameId) startGame(S.lastGameId); return;
+    case 'random-start': if (['podium','board-podium','lobby'].includes(S.phase)) hostRandomStart(data && data.exclude); return;
     case 'out-vote':
       if (g && g.mech === 'out' && g.sub === 'secret') {
         g.sub = 'vote'; g.submitted = []; g.dur = 30; g.endsAt = Date.now() + 30000; pushState();
@@ -1622,6 +1626,15 @@ function computeTitles(isBoard) {
       if (t.escapes) award(pid, '🕵️ ملك التمويه', t.escapes);
       if (t.buzz && t.buzz === mBz) award(pid, '🔔 ملك الجرس', t.buzz);
     });
+  }
+  // لقب مرح لكل مشارك لم ينل لقب قمة، من ترتيبه وأدائه الفعلي
+  if (isBoard && S.board) {
+    const teams = [...S.board.teams].sort((a,b)=>b.score-a.score);
+    teams.forEach((t,i)=>{ if(!out[t.name]) out[t.name]=[i===0?'🥇 نجم اللوحة':i===teams.length-1&&teams.length>1?'💪 روح ما تنكسر':'🎲 لاعب المجلس']; });
+  } else if (S && S.players) {
+    const sorted=[...S.players].sort((a,b)=>b.score-a.score);
+    sorted.forEach((p,i)=>{ if(!out[p.id]) { const t=(st.players[p.id]||{});
+      out[p.id]=[i===0?'🥇 نجم المجلس':(t.correct?'🎯 صياد الإجابات':(i===sorted.length-1&&sorted.length>1?'💪 روح ما تنكسر':'🎲 لاعب المجلس'))]; } });
   }
   return out;
 }
@@ -2709,6 +2722,8 @@ function startGame(gameId) {
   if (S.activeRoundSnapshot && !confirm('فيه جولة محفوظة قابلة للاستئناف — بدء لعبة جديدة يمسحها. متأكد؟')) return;
   if (gameId === 'letters' && lettersCfg().cats.length < 2)
     return toast('اختر فئتين على الأقل في إعدادات «اسم حيوان جماد»');
+  S.lastGameId = gameId;
+  S.gameStartScores = {}; S.players.forEach(p => S.gameStartScores[p.id] = p.score || 0);
   clearSnapshot();
   finalizePlayedRound();
   beginPlayedRound(g.title, gameId === 'letters' ? [...lettersCfg().cats]
@@ -3841,11 +3856,11 @@ timers.host = setInterval(() => {
 
 // ---------- سين جيم ----------
 // تصنيفات مناسبة لفلتر «عائلي / صغار»
-const KID_CATS = ['animals','kids-cartoons','dishes','saudi-cities','flags','geography','general-culture','science','proverbs','roshn-league','saudi-nt','arabic-lang'];
+const KID_CATS = ['animals','kids-cartoons','dishes','saudi-cities','flags','geography','general-culture','science','proverbs','roshn-league','saudi-nt','arabic-lang','saudi-football','saudi-dialect','food-sweets','family-memories'];
 // فلاتر موسمية: وسوم تصنيفات مناسبة لكل موسم (دون أسئلة جديدة)
 const SEASON_CATS = {
-  ramadan: ['islamic','proverbs','dishes','arabic-lang','poetry','history'],
-  eid: ['dishes','proverbs','kids-cartoons','saudi-cities','general-culture','animals'],
+  ramadan: ['islamic','proverbs','dishes','arabic-lang','poetry','history','food-sweets','saudi-dialect','family-memories'],
+  eid: ['dishes','proverbs','kids-cartoons','saudi-cities','general-culture','animals','food-sweets','family-memories','saudi-football'],
   summer: ['geography','animals','dishes','saudi-cities','flags','science'],
   winter: ['dishes','proverbs','movies-series','history','general-culture','geography'],
 };
@@ -4113,6 +4128,7 @@ function moreMenuHtml() {
     ${isHost && S.phase === 'lobby' ? item('MG.resetScores()', 'إعادة ضبط النقاط') : ''}
     ${amAnyHost() && S.phase === 'game' && S.game && S.game.sub === 'reveal' ? item('MG.next()', 'الجولة التالية') : ''}
     ${amAnyHost() ? item('MG.resyncRoom()', 'إعادة مزامنة الغرفة') : ''}
+    ${!isSpectator() ? `<div class="more-head">شخصيتي</div><div class="avatar-row">${AVATARS.map(a => `<button type="button" class="avatar-btn ${me.avatar === a.id ? 'sel' : ''}" onclick="MG.setAvatar('${a.id}')" aria-label="اختيار شخصية ${a.name}">${avatarSvg(a.id)}<span>${a.name}</span></button>`).join('')}<button type="button" class="avatar-btn ${!me.avatar ? 'sel' : ''}" onclick="MG.setAvatar('')" aria-label="استخدام الإيموجي فقط">${esc(me.emoji)}<span>إيموجي</span></button></div>` : ''}
     <div class="more-head">مظهر المجلس</div>
     ${item("MG.setTheme('majlis')", (ui.theme === 'majlis' ? '✓ ' : '') + 'ليلة المجلس', ui.theme === 'majlis' ? 'sel' : '')}
     ${item("MG.setTheme('oled')", (ui.theme === 'oled' ? '✓ ' : '') + 'أسود التلفزيون', ui.theme === 'oled' ? 'sel' : '')}
@@ -4176,7 +4192,7 @@ function leaderboardHtml() {
     const arrow = prev ? (prev > i + 1 ? '<span class="up">⬆️</span>' : prev < i + 1 ? '<span class="down">⬇️</span>' : '<span class="muted">➖</span>') : '';
     const inn = playerInSite(p);
     return `<div class="lb-row ${i === 0 ? 'first' : ''} ${inn ? '' : 'out-player'}" data-lb-row="${p.id}"><span class="rank num">${i + 1}</span>
-      <span style="font-size:1.5rem">${p.emoji}</span><span class="nm">${esc(p.name)}${p.id === me.id ? ' (أنت)' : ''} <span class="badge out-badge" data-out-badge="${p.id}" ${inn ? 'hidden' : ''}>برا الموقع</span></span>
+      ${playerAvatarHtml(p,'lb-avatar')}<span class="nm">${esc(p.name)}${p.id === me.id ? ' (أنت)' : ''} <span class="badge out-badge" data-out-badge="${p.id}" ${inn ? 'hidden' : ''}>برا الموقع</span></span>
       ${arrow}<b class="num player-score">${fmtPts(p.score)}</b></div>`;
   }).join('')}</div>`;
 }
@@ -4378,12 +4394,13 @@ function renderInner() {
   // أداء شاشة اللعب: إلغاء الظلال/البلور الثقيل أثناء الألعاب واللوحة فقط
   document.body.classList.toggle('play-screen', S.phase === 'game' || S.phase === 'board');
   const wrapHtml = `<div class="wrap ${ui.tv ? 'tv stage' : 'remote'} ${isSpectator() ? 'display-stage' : ''} ${S.phase === 'lobby' ? 'lobby-wrap' : ''} ${drawPlay ? 'draw-wrap' : ''}">${body}</div>`;
-  const fullHtml = drawPlay
+  const fullHtml = (drawPlay
     ? `<div class="draw-shell">${headerHtml()}${wrapHtml}</div>` + bottomBarHtml()
-    : headerHtml() + wrapHtml + bottomBarHtml();
+    : headerHtml() + wrapHtml + bottomBarHtml()) + reactionBarHtml();
   // نفس HTML = لا لمس DOM (لا تخطيط/صور/تركيز)؛ afterRender يعالج نسخة الرسمة فقط
   if (fullHtml !== lastAppHtml) { lastAppHtml = fullHtml; setAppHtml(fullHtml); }
-  if (S.phase === 'podium') saveSessionHistory(false);
+  if (S.phase === 'podium') { saveSessionHistory(false); checkPodiumAchievements(false); }
+  checkRevealFx();
   if (S.phase === 'board-podium') saveSessionHistory(true);
   syncWakeLock();
   afterRender();
@@ -4450,7 +4467,14 @@ function homeHtml() {
         </button>
         ${ui.emojiOpen ? `<div class="emoji-row" id="emoji-grid">${EMOJIS.map(e => `<button type="button" class="emoji-btn ${me.emoji === e ? 'sel' : ''}" onclick="MG.setEmoji('${e}')" aria-label="اختيار إيموجي ${e}" aria-pressed="${me.emoji === e}">${e}</button>`).join('')}</div>` : ''}
       </div>
+      <div class="avatar-picker">
+        <div class="lbl">شخصيتك في المجلس 🎭</div>
+        <div class="avatar-row">${AVATARS.map(a => `<button type="button" class="avatar-btn ${me.avatar === a.id ? 'sel' : ''}" onclick="MG.setAvatar('${a.id}')" aria-label="اختيار شخصية ${a.name}" aria-pressed="${me.avatar === a.id}">${avatarSvg(a.id)}<span>${a.name}</span></button>`).join('')}
+        <button type="button" class="avatar-btn ${!me.avatar ? 'sel' : ''}" onclick="MG.setAvatar('')" aria-label="استخدام الإيموجي فقط">${me.emoji}<span>إيموجي</span></button></div>
+      </div>
     </div>
+    ${dailyChallengeHtml()}
+    ${achievementsHtml()}
     <div class="home-actions">
       <section class="card action-card create-card" aria-label="إنشاء غرفة">
         <h2>أنشئ غرفة جديدة</h2>
@@ -4519,7 +4543,7 @@ function lobbyHtml() {
   </div>
   <h2>اللاعبون (<span class="num" data-player-count>${S.players.length}</span>)${ready !== S.players.length ? ` <span class="muted small">— الجاهزون الآن <span class="num" data-ready-count>${ready}</span></span>` : ''}</h2>
   <div class="players">${S.players.map(p => { const inn = playerInSite(p); return `<div class="player ${inn ? '' : 'out-player'}" data-player-row="${p.id}">
-    <span class="em player-avatar">${p.emoji}</span><span class="nm player-name">${esc(p.name)}${p.id === S.hostId ? ' 👑' : (coHostIds().includes(p.id) ? ' <span class="badge cohost-badge">🛡️ مساعد</span>' : '')}${p.id === me.id ? ' (أنت)' : ''} <span class="badge out-badge" data-out-badge="${p.id}" ${inn ? 'hidden' : ''}>برا الموقع</span></span>
+    ${playerAvatarHtml(p,'em player-avatar')}<span class="nm player-name">${esc(p.name)}${p.id === S.hostId ? ' 👑' : (coHostIds().includes(p.id) ? ' <span class="badge cohost-badge">🛡️ مساعد</span>' : '')}${p.id === me.id ? ' (أنت)' : ''} <span class="badge out-badge" data-out-badge="${p.id}" ${inn ? 'hidden' : ''}>برا الموقع</span></span>
     <span class="dot ${inn ? '' : 'off'}" data-player-dot="${p.id}"></span>
     <b class="num player-score">${fmtPts(p.score)}</b>
     ${isHost && p.id !== S.hostId ? (coHostIds().includes(p.id)
@@ -4549,6 +4573,7 @@ function lobbyHtml() {
     <span class="rounds-label">عدد الجولات <small>الأخيرة ×٢</small></span>
     <div class="seg rounds-seg" data-rounds>${[3,5,7].map(n => `<button class="${S.rounds === n ? 'sel' : ''}" data-rounds-val="${n}" aria-pressed="${S.rounds === n}" onclick="MG.setRounds(${n})"><span class="num">${n}</span></button>`).join('')}</div>
   </div>` : `<div class="rounds-bar rounds-readonly"><span class="rounds-label">عدد الجولات <small>الأخيرة ×٢</small></span><span class="rounds-value num">${S.rounds}</span></div>`}</div>
+  ${amAnyHost() ? `<div class="wheel-row"><button class="btn violet wheel-btn" data-wheel-btn onclick="MG.spinWheel()">🎡 لعبة عشوائية — دوّر العجلة</button></div>` : ''}
   <div class="filters no-scrollbar">${filters.map(([k, t]) => `<button class="filter-btn ${ui.filter === k ? 'sel' : ''}" onclick="MG.setFilter('${k}')">${t}</button>`).join('')}
     <button class="filter-btn view-toggle" data-view-toggle onclick="MG.toggleGamesView()" aria-label="تبديل عرض الألعاب">${ui.gamesView === 'list' ? '▦ شبكة 2×2' : '☰ قائمة أفقية'}</button>
     ${isHost ? `<button class="filter-btn" style="border-color:var(--violet)" onclick="MG.generate()">لعبة جديدة تلقائيًا</button>` : ''}</div>
@@ -4803,7 +4828,7 @@ function hotPlayHtml(g) {
   let body = `<div class="prompt">💣 ${esc(g.prompt)}</div>
     <div class="card center hot-turn">
       <div class="muted">العدّاد عند</div>
-      <div class="hot-current">${cur ? cur.emoji + ' ' + esc(cur.name) : '—'} ${mine ? '(أنت!)' : ''}</div>
+      <div class="hot-current">${cur ? playerAvatarHtml(cur,'hot-avatar') + ' ' + esc(cur.name) : '—'} ${mine ? '(أنت!)' : ''}</div>
       <p class="muted small">${g.cfg && g.cfg.penalty === 'points'
         ? `إجابة مقبولة +١ وتمرير فوري — الانفجار يخصم ${g.cfg.points} وينهي الجولة`
         : 'إجابة مقبولة +١ وتمرير فوري — الانفجار يخرج صاحب الدور حتى ناجٍ أخير +٣'}</p>
@@ -5189,7 +5214,7 @@ function gameHtml() {
       const cur = playerById(g.hot && g.hot.currentId);
       stage = `<div class="prompt">💣 ${esc(g.prompt)}</div>
         ${g.sub === 'boom' ? hotBoomHtml(g) : `<div class="card center hot-turn"><div class="muted">العدّاد عند</div>
-          <div class="hot-current">${cur ? cur.emoji + ' ' + esc(cur.name) : '—'}</div>
+          <div class="hot-current">${cur ? playerAvatarHtml(cur,'hot-avatar') + ' ' + esc(cur.name) : '—'}</div>
           <p class="muted">جاوب من جوالك ومرر العدّاد قبل ما ينفجر 💣</p></div>`}
         <div class="row letters-status tv-status" data-hot-status>${hotStatusHtml(g)}</div>` + hotAnswersHtml(g);
     }
@@ -5282,7 +5307,7 @@ function gameHtml() {
     body = `<div class="prompt">${esc(g.mech === 'who' ? g.prompt : 'مين اللي برا السالفة؟ صوّتوا بسرية')}</div>
       <div class="vote-grid">${S.players.filter(p => !g.participants || g.participants.includes(p.id)).map(p =>
         `<button class="vote-btn ${mine ? 'sel' : ''}" ${mine || p.id === me.id ? 'disabled' : ''} onclick="MG.vote('${p.id}',this)">
-          <span class="em">${p.emoji}</span>${esc(p.name)}
+          ${playerAvatarHtml(p,'em vote-avatar')}${esc(p.name)}
           <span class="vote-status" data-vote-status="${p.id}">${g.submitted.includes(p.id) ? 'صوّت ✅' : 'ينتظر ⏳'}</span></button>`).join('')}</div>
       <p class="center" data-vote-done ${mine ? '' : 'hidden'}>✅ وصل تصويتك</p>${submittedNote(g)}`;
   } else if (g.mech === 'truthlie') {
@@ -5402,7 +5427,7 @@ function podiumHtml(isBoard) {
   } else {
     const sorted = [...S.players].sort((a, b) => b.score - a.score);
     title = 'نتيجة ألعاب المجلس';
-    top = sorted.slice(0, 3).map(p => ({ emoji: p.emoji, name: p.name, score: p.score, titles: titleOf(p.id) }));
+    top = sorted.slice(0, 3).map(p => ({ emoji: p.emoji, avatar: p.avatar, name: p.name, score: p.score, titles: titleOf(p.id) }));
     lines = sorted.map(p => { const r = sorted.filter(x => x.score > p.score).length; return `${['🥇','🥈','🥉'][r] || '▫️'} ${p.emoji} ${p.name}: ${fmtPts(p.score)} نقطة${titleOf(p.id) ? ' — ' + titleOf(p.id) : ''}`; });
   }
   const most = mostPlayedGame();
@@ -5414,7 +5439,7 @@ function podiumHtml(isBoard) {
   const medals = top.length > 1 ? ['🥈','🥇','🥉'] : ['🥇'];
   return `<h1 class="center">التتويج</h1>
     <div class="podium">${order.map((t, i) => `<div class="pod ${cls[i]}">
-      <div class="medal">${medals[i]}</div><div class="em">${t.emoji}</div>
+      <div class="medal">${medals[i]}</div>${playerAvatarHtml(t,'em pod-avatar')}
       <div><b>${esc(t.name)}</b></div><div class="num" style="font-size:1.4rem;font-weight:800">${fmtPts(t.score)}</div>
       ${t.titles ? `<div class="small" style="color:var(--amber);font-weight:700">${esc(t.titles)}</div>` : ''}</div>`).join('')}</div>
     ${allTitles.length ? `<div class="card"><h3>ألقاب الختام</h3>${allTitles.map(([key, v]) => {
@@ -5423,6 +5448,9 @@ function podiumHtml(isBoard) {
     ${most ? `<p class="muted center">🎲 أكثر لعبة انلعبت في الجلسة: <b>${esc(most.title)}</b> (<span class="num">${most.count}</span>)</p>` : ''}
     ${isBoard && S.board ? `<div class="lb">${[...S.board.teams].sort((a,b)=>b.score-a.score).map(t=>`<div class="lb-row"><span style="font-size:1.4rem">${t.emoji}</span><span class="nm">${esc(t.name)}</span><b class="num">${fmtPts(t.score)}</b></div>`).join('')}</div>` : leaderboardHtml() + scoreDetailHtml()}
     ${!isBoard && S.tournament && S.tournament.active ? tournamentHtml(false) : ''}
+    ${amAnyHost() && !isSpectator() ? `<div class="grid2 rematch-row">
+      <button class="btn big green" onclick="MG.rematch()">🔁 العبوها مرة ثانية</button>
+      <button class="btn big violet" onclick="MG.randomStart()">🎡 لعبة ثانية عشوائية</button></div>` : ''}
     <div class="grid2" style="margin-top:18px">
       ${isSpectator() ? '<div class="card center" style="margin:0">📺 شاشة عرض فقط — الملخص عند المضيف واللاعبين</div>' : `<button class="btn amber big" onclick="MG.copySummaryStored()">نسخ ملخص الواتساب</button>`}
       ${amAnyHost() ? `<button class="btn big" onclick="MG.backToLobby()">${S.tournament && S.tournament.active ? 'اللعبة التالية في البطولة' : 'جولة جديدة / اختيار لعبة أخرى'}</button>`
@@ -5485,7 +5513,7 @@ function boardSetupHtml() {
       <button class="tool-btn" onclick="MG.boardPlayerNames()">أسماء اللاعبين</button>
     </div></div>
   <div class="row" style="justify-content:space-between"><h2>اختر ٦ تصنيفات</h2>
-    <span class="badge amber">24+ تصنيفًا متاحًا</span></div>
+    <span class="badge amber">28 تصنيفًا متاحًا</span></div>
   <div class="row">
     <button class="filter-btn ${ui.familyMode ? 'sel' : ''}" onclick="MG.toggleFamilyMode()">👨‍👩‍👧 عائلي / صغار ${ui.familyMode ? '✓' : ''}</button>
     <button class="filter-btn" style="border-color:var(--violet)" onclick="MG.openCustom()">أضف سؤالك الخاص</button>
@@ -5732,10 +5760,313 @@ function removePlayerData(pid) {
   if (S.tournament) { delete S.tournament.scores[pid]; delete S.tournament.cards[pid];
     if (Array.isArray(S.tournament.ledger)) S.tournament.ledger.forEach(e => { if (e.delta) delete e.delta[pid]; }); }
 }
+// ---------- v46: حماس المجلس (تفاعلات، أفاتار، إنجازات، عجلة، تحدي يومي) ----------
+const AVATARS = [
+  { id:'av1', name:'الصقر', bg:'#2E9BFF', skin:'#F2C894', hair:'#2B2118', acc:'cap', cap:'#E83A6B' },
+  { id:'av2', name:'النجمة', bg:'#9B6BFF', skin:'#E8B07D', hair:'#171717', acc:'star', cap:'#FFC61A' },
+  { id:'av3', name:'الذيب', bg:'#10C98D', skin:'#C68642', hair:'#111111', acc:'shades', cap:'#111827' },
+  { id:'av4', name:'الوردة', bg:'#FF5D8F', skin:'#F6D2B3', hair:'#5B2C14', acc:'flower', cap:'#FF8FAB' },
+  { id:'av5', name:'الكابتن', bg:'#FFC61A', skin:'#8D5524', hair:'#000000', acc:'cap', cap:'#1F6FD6' },
+  { id:'av6', name:'الذكية', bg:'#00B8C9', skin:'#F2C894', hair:'#3B2314', acc:'glasses', cap:'#222222' },
+  { id:'av7', name:'البطل', bg:'#E83A6B', skin:'#E8B07D', hair:'#20140B', acc:'crown', cap:'#FFC61A' },
+  { id:'av8', name:'الدي جي', bg:'#5B5BD6', skin:'#C68642', hair:'#0F0F0F', acc:'phones', cap:'#FF5D6C' },
+  { id:'av9', name:'الرسامة', bg:'#7AC74F', skin:'#F6D2B3', hair:'#7A3B12', acc:'beret', cap:'#7A3B12' },
+  { id:'av10', name:'الفضائي', bg:'#26348F', skin:'#A7E8BD', hair:'#26348F', acc:'antenna', cap:'#7CFC9B' },
+  { id:'av11', name:'الشيف', bg:'#FF8A3D', skin:'#8D5524', hair:'#1A120B', acc:'chef', cap:'#F4F7FF' },
+  { id:'av12', name:'القرصان', bg:'#0E7490', skin:'#E8B07D', hair:'#2B2118', acc:'patch', cap:'#111827' },
+];
+function avatarSvg(id) {
+  const a = AVATARS.find(x => x.id === id); if (!a) return '';
+  const acc = {
+    cap:`<path d="M14 22a18 14 0 0 1 36 0z" fill="${a.cap}"/><rect x="10" y="21" width="44" height="5" rx="2.5" fill="${a.cap}"/>`,
+    star:`<path d="M46 8l2.2 4.6 5 .7-3.6 3.5.9 5-4.5-2.4-4.5 2.4.9-5-3.6-3.5 5-.7z" fill="${a.cap}" stroke="#7A4D00" stroke-width="1.4"/>`,
+    shades:`<rect x="17" y="29" width="30" height="8" rx="4" fill="#111827"/><path d="M17 31l-5-3M47 31l5-3" stroke="#111827" stroke-width="3"/>`,
+    flower:`<g fill="${a.cap}"><circle cx="47" cy="15" r="5"/><circle cx="53" cy="20" r="5"/><circle cx="41" cy="20" r="5"/></g><circle cx="47" cy="18" r="3.4" fill="#FFC61A"/>`,
+    glasses:`<circle cx="25" cy="33" r="6.5" fill="none" stroke="#222" stroke-width="2.6"/><circle cx="40" cy="33" r="6.5" fill="none" stroke="#222" stroke-width="2.6"/><path d="M31.5 33h2" stroke="#222" stroke-width="2.6"/>`,
+    crown:`<path d="M18 20l4-10 7 7 3-11 4 11 7-7 3 10z" fill="${a.cap}" stroke="#B8860B" stroke-width="1.6"/>`,
+    phones:`<path d="M15 38a17 17 0 0 1 34 0" fill="none" stroke="${a.cap}" stroke-width="5"/><rect x="11" y="36" width="8" height="14" rx="4" fill="${a.cap}"/><rect x="45" y="36" width="8" height="14" rx="4" fill="${a.cap}"/>`,
+    beret:`<ellipse cx="34" cy="17" rx="17" ry="7" fill="${a.cap}"/><rect x="31" y="8" width="5" height="5" rx="2" fill="${a.cap}"/>`,
+    antenna:`<path d="M32 14V6" stroke="${a.cap}" stroke-width="3"/><circle cx="32" cy="5" r="4" fill="${a.cap}"/>`,
+    chef:`<path d="M20 22a7 7 0 0 1 3-13 9 9 0 0 1 18 0 7 7 0 0 1 3 13z" fill="${a.cap}"/><rect x="19" y="20" width="26" height="6" rx="3" fill="${a.cap}"/>`,
+    patch:`<circle cx="40" cy="33" r="7" fill="#111827"/><path d="M16 22l31 14" stroke="#111827" stroke-width="3"/>`,
+  }[a.acc] || '';
+  return `<svg class="avatar-svg" viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="16" fill="${a.bg}"/><circle cx="32" cy="36" r="19" fill="${a.skin}"/><path d="M13 34a19 19 0 0 1 38 0l-4-12a20 13 0 0 0-30 0z" fill="${a.hair}"/><circle cx="25" cy="35" r="2.4" fill="#1B1B1B"/><circle cx="39" cy="35" r="2.4" fill="#1B1B1B"/><path d="M25 44q7 6 14 0" fill="none" stroke="#8A4B2A" stroke-width="3" stroke-linecap="round"/><circle cx="19" cy="42" r="3.4" fill="#FF9DB0" opacity=".75"/><circle cx="45" cy="42" r="3.4" fill="#FF9DB0" opacity=".75"/>${acc}</svg>`;
+}
+function playerAvatarHtml(p, cls) {
+  if (p && AVATARS.some(a => a.id === p.avatar))
+    return `<span class="${cls || ''} avatar-ic" aria-hidden="true">${avatarSvg(p.avatar)}</span>`;
+  return `<span class="${cls || ''}" aria-hidden="true">${esc((p && p.emoji) || '🙂')}</span>`;
+}
+function buzz(pattern) { if (ui.muted) return; try { if (navigator.vibrate) navigator.vibrate(pattern); } catch (e) {} }
+const sndPop = () => beep(920, .07);
+const sndCorrect = () => { beep(784, .12); beep(1046, .18, .1); };
+// --- تفاعلات حية: بث مباشر نحيف، لا حالة ولا إعادة رسم ---
+const REACTIONS = ['😂','🔥','👏','😱','❤️','🎉'];
+let lastReactSentAt = 0; const lastReactFrom = {}; let reactWindow = [];
+function fxLayer() {
+  let el = document.getElementById('fx-layer');
+  if (!el) { el = document.createElement('div'); el.id = 'fx-layer'; el.setAttribute('aria-hidden', 'true'); document.body.appendChild(el); }
+  return el;
+}
+function reactionBarHtml() {
+  if (!S || isSpectator() || ui.tv || ui.screen === 'home') return '';
+  return `<div class="react-bar" role="group" aria-label="تفاعلات سريعة">${REACTIONS.map(e =>
+    `<button type="button" class="react-btn" onclick="MG.react('${e}')" aria-label="إرسال تفاعل ${e}">${e}</button>`).join('')}</div>`;
+}
+function sendReaction(e) {
+  if (!REACTIONS.includes(e) || isSpectator() || !S) return;
+  const now = Date.now();
+  if (now - lastReactSentAt < 700) return; // حد معدل ضد الإغراق
+  if (!channel || !connected) return toast('غير متصل — التفاعل ما وصل 📡');
+  lastReactSentAt = now;
+  showReaction({ from: me.id, emoji: e, id: uid() });
+  sndPop();
+  achBump('reactions', 1);
+  channel.send({ type: 'broadcast', event: 'react',
+    payload: { from: me.id, emoji: e, id: uid() } }).catch(() => {});
+}
+function showReaction(payload) {
+  if (!payload || !REACTIONS.includes(payload.emoji) || !S) return;
+  const p = (S.players || []).find(x => x.id === payload.from);
+  if (!p) return; // مرسل غير مسجل لاعبًا (شاشة عرض/غريب) يُتجاهل
+  const now = Date.now();
+  if (payload.from !== me.id && now - (lastReactFrom[payload.from] || 0) < 650) return;
+  reactWindow = reactWindow.filter(t => now - t < 1000);
+  if (payload.from !== me.id && reactWindow.length >= 8) return; // سقف عام ضد إغراق بتدوير المرسل
+  reactWindow.push(now);
+  lastReactFrom[payload.from] = now;
+  const layer = fxLayer();
+  while (layer.children.length >= 18) layer.firstChild.remove();
+  const el = document.createElement('div');
+  el.className = 'react-float';
+  el.style.insetInlineStart = (6 + Math.random() * 78) + '%';
+  el.innerHTML = `<span class="react-emoji">${payload.emoji}</span><span class="react-who">${playerAvatarHtml(p, 'react-avatar')} ${esc(p.name)}</span>`;
+  layer.appendChild(el);
+  setTimeout(() => el.remove(), 2600);
+}
+// --- كشف درامي: عدّ 3-2-1 مرة واحدة لكل جولة كشف ---
+let revealFxKey = '', revealFxTimer = null, myScoreSeen = null; const seenGameInstances = new Set();
+function checkRevealFx() {
+  if (!S || isSpectator() && false) return;
+  const g = S.game;
+  const mine = (S.players || []).find(p => p.id === me.id);
+  const myScore = mine ? mine.score : null;
+  if (g && g.instanceId && g.sub !== 'reveal') seenGameInstances.add(g.instanceId);
+  if (g && g.sub === 'reveal') {
+    const key = (g.instanceId || g.id + ':' + g.round) + ':reveal';
+    if (revealFxKey !== key) {
+      const joinedMidReveal = g.instanceId && !seenGameInstances.has(g.instanceId) && revealFxKey === '';
+      revealFxKey = key;
+      if (!joinedMidReveal) {
+        const gained = myScoreSeen != null && myScore != null && myScore > myScoreSeen;
+        showRevealCountdown(gained);
+        if (gained) { sndCorrect(); buzz([50, 40, 80]); }
+      }
+    }
+  }
+  if (myScore != null) myScoreSeen = myScore;
+  if (S.phase === 'podium' || S.phase === 'tournament-podium') {
+    if (ui._podiumBuzzKey !== S.phase + ':' + (S.lastGameId || '')) {
+      ui._podiumBuzzKey = S.phase + ':' + (S.lastGameId || ''); buzz([70, 50, 70, 50, 140]);
+    }
+  } else ui._podiumBuzzKey = '';
+}
+function showRevealCountdown(gained) { if (revealFxTimer) clearTimeout(revealFxTimer);
+  const layer = fxLayer();
+  const old = layer.querySelector('.reveal-count'); if (old) old.remove();
+  const el = document.createElement('div');
+  el.className = 'reveal-count'; el.setAttribute('aria-hidden', 'true');
+  layer.appendChild(el);
+  let n = 3;
+  const step = () => {
+    if (n === 0) { el.textContent = '🎉'; if (gained || isSpectator() || ui.tv) confetti();
+      revealFxTimer = setTimeout(() => el.remove(), 450); return; }
+    el.textContent = n; el.classList.remove('pop'); void el.offsetWidth; el.classList.add('pop');
+    sndTick(); n--; revealFxTimer = setTimeout(step, 340);
+  };
+  step();
+}
+// --- عجلة لعبة عشوائية + إعادة سريعة ---
+function availableGames(excludeId) {
+  const ready = activePlayers().length;
+  const all = [...D.GAMES, ...(S.generated || [])];
+  const f = ui.filter;
+  let list = all.filter(g => (f === 'all' ? true
+    : f === 'family-kids' ? ((g.filter || []).includes('kids') || g.id === 'board')
+    : (g.filter || []).includes(f)) && ready >= (g.min || 1));
+  if (excludeId && list.length > 1) list = list.filter(g => g.id !== excludeId);
+  return list;
+}
+let wheelSpinning = false;
+function spinWheel() {
+  if (!amAnyHost() || !S || S.phase !== 'lobby' || wheelSpinning) return;
+  const list = availableGames(S.selected);
+  if (!list.length) return toast('ما فيه لعبة متاحة بعدد اللاعبين الحالي 🎲');
+  wheelSpinning = true;
+  const btn = document.querySelector('[data-wheel-btn]');
+  if (btn) { btn.disabled = true; btn.textContent = '🎡 العجلة تدور...'; }
+  const final = list[Math.floor(Math.random() * list.length)];
+  let i = Math.floor(Math.random() * list.length), ticks = 0;
+  const total = 16 + Math.floor(Math.random() * 6);
+  const step = () => {
+    const g = ticks >= total ? final : list[i++ % list.length];
+    document.querySelectorAll('.game-card[data-game-id]').forEach(c =>
+      c.classList.toggle('wheel-hit', c.dataset.gameId === g.id));
+    const card = document.querySelector(`.game-card[data-game-id="${g.id}"]`);
+    if (card) card.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    sndTick();
+    if (ticks++ >= total) {
+      wheelSpinning = false;
+      const stillOk = S && S.phase === 'lobby' && availableGames().some(x => x.id === final.id);
+      if (!stillOk) { if (btn) { btn.disabled = false; btn.textContent = '🎡 لعبة عشوائية — دوّر العجلة'; }
+        return toast('تغيّرت الغرفة أثناء الدوران — دوّر مرة ثانية 🎡'); }
+      if (btn) { btn.disabled = false; btn.textContent = '🎡 لعبة عشوائية — دوّر العجلة'; }
+      if (isHost) { S.selected = final.id; pushState(); }
+      else MG.modSend('select-game', { gameId: final.id });
+      toast(isHost ? `🎡 العجلة اختارت: ${final.icon} ${final.title} — اضغط ابدأ` : `🎡 العجلة اختارت: ${final.icon} ${final.title} — بانتظار المضيف الأساسي للبدء`);
+      sndCorrect(); buzz(60);
+      return;
+    }
+    setTimeout(step, 70 + ticks * 14); // تباطؤ تدريجي
+  };
+  step();
+}
+function hostRandomStart(excludeId) {
+  if (!isHost || !S) return;
+  const list = availableGames(excludeId).filter(g => g.id !== 'board');
+  if (!list.length) return toast('ما فيه لعبة متاحة بعدد اللاعبين الحالي 🎲');
+  const g = list[Math.floor(Math.random() * list.length)];
+  S.selected = g.id;
+  toast(`🎡 لعبة عشوائية: ${g.icon} ${g.title}`);
+  startGame(g.id);
+}
+// --- إنجازات محلية حقيقية ---
+const ACHIEVEMENTS = [
+  { id:'first-game', icon:'🎲', name:'أول مجلس', desc:'العب أول لعبة', test:a => a.games >= 1 },
+  { id:'first-win', icon:'🏆', name:'أول فوز', desc:'افز بلعبة', test:a => a.wins >= 1 },
+  { id:'streak3', icon:'🔥', name:'ثلاثية نارية', desc:'3 انتصارات متتالية', test:a => a.bestStreak >= 3 },
+  { id:'games5', icon:'🎮', name:'راعي المجلس', desc:'العب 5 ألعاب', test:a => a.games >= 5 },
+  { id:'games15', icon:'👑', name:'ملك المجلس', desc:'العب 15 لعبة', test:a => a.games >= 15 },
+  { id:'react10', icon:'😂', name:'روح المجلس', desc:'أرسل 10 تفاعلات', test:a => a.reactions >= 10 },
+  { id:'daily3', icon:'📅', name:'مواظب', desc:'تحدي اليوم 3 أيام متتالية', test:a => a.dailyBest >= 3 },
+  { id:'daily7', icon:'🌟', name:'نجم الأسبوع', desc:'تحدي اليوم 7 أيام متتالية', test:a => a.dailyBest >= 7 },
+];
+function achLoad() {
+  const v = cachedParse('mg-ach', null);
+  const a = Object.assign({ games:0, wins:0, streak:0, bestStreak:0, reactions:0, dailyBest:0, unlocked:{}, counted:[] },
+    (v && typeof v === 'object') ? v : {});
+  ['games','wins','streak','bestStreak','reactions','dailyBest'].forEach(k=>{ if(!Number.isFinite(a[k])) a[k]=0; });
+  if (!a.unlocked || typeof a.unlocked !== 'object') a.unlocked = {};
+  if (!Array.isArray(a.counted)) a.counted = [];
+  return a;
+}
+function achSave(a) { try { localStorage.setItem('mg-ach', JSON.stringify(a)); } catch (e) {} }
+function achCheck(a) {
+  let changed = false;
+  ACHIEVEMENTS.forEach(x => {
+    if (!a.unlocked[x.id] && x.test(a)) {
+      a.unlocked[x.id] = Date.now(); changed = true;
+      setTimeout(() => { toast(`🏅 إنجاز جديد: ${x.icon} ${x.name}`); sndWin(); confetti(); buzz([60,40,100]); }, 350 + (achCheck._q=(achCheck._q||0)+1)*1600 - 1600); setTimeout(()=>{achCheck._q=Math.max(0,(achCheck._q||1)-1)}, 350 + achCheck._q*1600);
+    }
+  });
+  return changed;
+}
+function achBump(field, by) {
+  if (isSpectator()) return;
+  const a = achLoad(); a[field] = (a[field] || 0) + by; achCheck(a); achSave(a);
+}
+let achPodiumKey = '';
+setInterval(() => { if (!S || !['podium','board-podium'].includes(S.phase)) achPodiumKey = ''; }, 1000);
+function checkPodiumAchievements(isBoard) {
+  if (!S || isSpectator()) return;
+  const key = (S.sessionId || S.code) + ':' + S.phase + ':' + (S.lastGameId || '') + ':' +
+    S.players.map(p => p.id + '=' + p.score).join(',');
+  if (achPodiumKey === key) return; achPodiumKey = key;
+  const a = achLoad();
+  if (a.counted.includes(key)) { achPodiumKey = key; return; } // تحديث الصفحة لا يعيد الاحتساب
+  a.counted.push(key); if (a.counted.length > 60) a.counted = a.counted.slice(-60);
+  // الفوز من مكسب هذه اللعبة وحدها (تفصيل نقاطها) لا المجموع التراكمي
+  const gain = p => (p.score || 0) - ((S.gameStartScores && S.gameStartScores[p.id]) || 0);
+  const gains = S.players.map(p => gain(p));
+  const myGain = gain(me), maxGain = Math.max(0, ...gains);
+  const iWon = !isBoard && myGain > 0 && myGain === maxGain && gains.filter(x=>x===maxGain).length === 1;
+  a.games++;
+  if (iWon) { a.wins++; a.streak++; a.bestStreak = Math.max(a.bestStreak, a.streak); }
+  else a.streak = 0;
+  achCheck(a); achSave(a);
+}
+function achievementsHtml() {
+  const a = achLoad();
+  const got = ACHIEVEMENTS.filter(x => a.unlocked[x.id]).length;
+  return `<section class="card ach-card" aria-label="إنجازاتك">
+    <div class="row" style="justify-content:space-between"><h3 style="margin:0">🏅 إنجازاتي</h3>
+    <span class="badge amber"><span class="num">${got}</span> من <span class="num">${ACHIEVEMENTS.length}</span></span></div>
+    <div class="ach-row">${ACHIEVEMENTS.map(x => `<div class="ach-item ${a.unlocked[x.id] ? 'got' : 'locked'}" title="${esc(x.desc)}">
+      <span class="ach-icon">${a.unlocked[x.id] ? x.icon : '🔒'}</span><span>${x.name}</span><small>${x.desc}</small></div>`).join('')}</div>
+  </section>`;
+}
+// --- تحدي اليوم: سؤال حتمي بتاريخ الرياض، مرة باليوم، سلسلة محفوظة ---
+function riyadhDateKey(d) {
+  try { return new Intl.DateTimeFormat('en-CA', { timeZone:'Asia/Riyadh', year:'numeric', month:'2-digit', day:'2-digit' }).format(d || new Date()); }
+  catch (e) { return new Date().toISOString().slice(0, 10); }
+}
+function dailyQuestion() {
+  const bank = D.DAILY || [];
+  if (!bank.length) return null;
+  const key = riyadhDateKey();
+  let h = 2166136261; for (const c of key) { h ^= c.charCodeAt(0); h = Math.imul(h, 16777619) >>> 0; } h ^= h >>> 13; h = Math.imul(h, 0x5bd1e995) >>> 0;
+  return { key, q: bank[h % bank.length] };
+}
+function dailyState() {
+  const v = cachedParse('mg-daily', null);
+  return Object.assign({ lastDay:'', streak:0, best:0, answered:{} }, (v && typeof v === 'object') ? v : {});
+}
+function dailyChallengeHtml() {
+  const dq = dailyQuestion(); if (!dq) return '';
+  const st = dailyState();
+  const done = st.answered[dq.key];
+  return `<section class="card daily-card" aria-label="تحدي اليوم">
+    <div class="row" style="justify-content:space-between"><h3 style="margin:0">📅 تحدي اليوم</h3>
+    <span class="badge amber">🔥 سلسلة <span class="num">${(st.lastDay===dq.key||st.lastDay===riyadhDateKey(new Date(Date.now()-86400000))) ? (st.streak||0) : 0}</span> يوم</span></div>
+    <p class="daily-q">${esc(dq.q.q)}</p>
+    ${done ? `<p class="center daily-done">${done.correct ? '✅ أحسنت! إجابتك صحيحة' : '❌ ما ضبطت اليوم'} — الجواب: <b>${esc(dq.q.choices[dq.q.a])}</b><br>
+      <span class="muted small">تحدي جديد بكرة بتوقيت الرياض 🌙</span></p>`
+    : `<div class="daily-choices">${dq.q.choices.map((c, i) =>
+        `<button class="btn ghost daily-choice" onclick="MG.dailyAnswer(${i},'${dq.key}')">${esc(c)}</button>`).join('')}</div>`}
+  </section>`;
+}
+function answerDaily(i, forKey) {
+  const dq = dailyQuestion(); if (!dq) return;
+  if (forKey && forKey !== dq.key) { render(); return toast('بدأ تحدي يوم جديد 📅'); }
+  const st = dailyState();
+  if (st.answered[dq.key]) return;
+  const correct = i === dq.q.a;
+  const yest = riyadhDateKey(new Date(Date.now() - 86400000));
+  st.streak = st.lastDay === yest ? (st.streak || 0) + 1 : 1;
+  st.best = Math.max(st.best || 0, st.streak);
+  st.lastDay = dq.key;
+  st.answered[dq.key] = { i, correct, at: Date.now() };
+  const keys = Object.keys(st.answered).sort();
+  while (keys.length > 60) delete st.answered[keys.shift()];
+  try { localStorage.setItem('mg-daily', JSON.stringify(st)); } catch (e) {}
+  const a = achLoad(); a.dailyBest = Math.max(a.dailyBest || 0, st.best); achCheck(a); achSave(a);
+  if (correct) { sndCorrect(); confetti(); buzz([50,40,90]); } else { sndBan(); buzz(90); }
+  render();
+}
+
 window.MG = {
   setName(v) { me.name = v; },
   toggleEmojiPicker() { ui.emojiOpen = !ui.emojiOpen; render(); },
   setEmoji(e) { me.emoji = e; ui.emojiOpen = false; saveIdentity(); render(); },
+  setAvatar(id) { me.avatar = AVATARS.some(a => a.id === id) ? id : ''; saveIdentity(); sndPop();
+    if (S && !isSpectator()) { const p = myPlayer(); if (p) p.avatar = me.avatar;
+      if (isHost) pushState(); else sendAct('join', { name: me.name, emoji: me.emoji, avatar: me.avatar || '', role: 'player' }); }
+    render(); },
+  react(e) { sendReaction(e); },
+  spinWheel() { spinWheel(); },
+  rematch() { if (!S || !['podium','board-podium'].includes(S.phase)) return; if (isHost && S.lastGameId) startGame(S.lastGameId); else if (amAnyHost()) this.modSend('rematch'); },
+  randomStart() { if (!S || !['podium','board-podium'].includes(S.phase)) return; if (isHost) hostRandomStart(S.lastGameId); else if (amAnyHost()) this.modSend('random-start', { exclude: S.lastGameId }); },
+  dailyAnswer(i, k) { answerDaily(i, k); },
   setCode(v) { ui.code = String(v || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 4); },
   setHomeFilter(f) {
     ui.homeFilter = f;
