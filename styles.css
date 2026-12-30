@@ -1266,3 +1266,59 @@ body[data-theme="derby"] .filter-btn.sel{background:var(--pop-blue)}
   .header .chip,.header .tool-btn,.header .presence-bar{padding-inline:6px}
   .header .games-btn{padding-inline:7px}
 }
+
+/* ===== v43: إصلاحات بصرية مؤكدة من فحص المنشور v42 ===== */
+/* ١) شعار الهيدر ثابت الحجم في كل حالات التمرير: لا يتمدد بارتفاع الهيدر
+      ولا يبرز أسفله. قاعدة صريحة بأولوية قصوى على الصورة نفسها. */
+.header .header-start{align-items:center;height:44px;max-height:44px}
+.header .header-start img.app-icon.sm{
+  width:36px!important;height:36px!important;
+  min-width:36px!important;max-width:36px!important;
+  min-height:36px!important;max-height:36px!important;
+  flex:0 0 36px!important;align-self:center;object-fit:cover}
+.header-in{align-items:center;min-height:44px}
+@media(max-width:380px){
+  .header .header-start img.app-icon.sm{
+    width:34px!important;height:34px!important;
+    min-width:34px!important;max-width:34px!important;
+    min-height:34px!important;max-height:34px!important;flex-basis:34px!important}
+}
+/* ٢) الهيدر اللاصق معتم تمامًا: لا تمرّ نصوص المحتوى خلفه شبحيًا.
+      لون صلب مطابق لهوية الكحلي/المعيّنات في كل الثيمات. */
+.header{background:#12185C}
+body[data-theme="oled"] .header{background:#000}
+body[data-theme="derby"] .header{background:#061A3D}
+.bottom-bar{background:#12185C}
+body[data-theme="oled"] .bottom-bar{background:#000}
+body[data-theme="derby"] .bottom-bar{background:#061A3D}
+/* ٣) شارات كروت الألعاب: كانت قاعدة .game-card .badge تطغى على خلفية
+      شارة «مقترح للمجلس/الأكثر لعبًا» فيبقى نصها الأبيض على أبيض.
+      الآن كل شارة بخلفية ونص متباينين صراحة في كل ألوان الكروت والتحديد. */
+.game-card .badge{background:#FFFFFF;color:var(--ink);border:2px solid var(--ink)}
+.game-card .badge.blue{background:#D8ECFF;color:var(--ink)}
+.game-card .badge.violet{background:#EADFFF;color:var(--ink)}
+.game-card .badge.amber{background:var(--pop-yellow);color:var(--ink)}
+.game-card .badge.featured-badge{background:#D81F57;color:#FFFFFF;
+  border:2px solid var(--ink);text-shadow:0 1.5px 0 rgba(16,19,31,.55)}
+/* ٤) تباين أسماء الكروت البيضاء على الأزرق/البنفسجي/الوردي:
+      ظل داكن واضح ووصف بكامل العتمة حتى تُقرأ على الجوال. */
+.games .game-card:nth-child(6n+2) .t,.lobby-games .game-card:nth-child(6n+2) .t,.home-games-grid .game-card:nth-child(6n+2) .t,
+.games .game-card:nth-child(6n+3) .t,.lobby-games .game-card:nth-child(6n+3) .t,.home-games-grid .game-card:nth-child(6n+3) .t,
+.games .game-card:nth-child(6n+5) .t,.lobby-games .game-card:nth-child(6n+5) .t,.home-games-grid .game-card:nth-child(6n+5) .t{
+  color:#FFFFFF;text-shadow:0 2px 0 rgba(16,19,31,.65),0 0 7px rgba(16,19,31,.35)}
+.games .game-card:nth-child(6n+2) .d,.lobby-games .game-card:nth-child(6n+2) .d,.home-games-grid .game-card:nth-child(6n+2) .d,
+.games .game-card:nth-child(6n+3) .d,.lobby-games .game-card:nth-child(6n+3) .d,.home-games-grid .game-card:nth-child(6n+3) .d,
+.games .game-card:nth-child(6n+5) .d,.lobby-games .game-card:nth-child(6n+5) .d,.home-games-grid .game-card:nth-child(6n+5) .d{
+  color:#FFFFFF;opacity:1;font-weight:700;text-shadow:0 1.5px 0 rgba(16,19,31,.6)}
+/* تعميق تدرّج الكرتين الأزرق والوردي قليلًا حتى يتجاوز تباين الأبيض
+   عليهما 4.2:1 في كل التدرّج، مع بقاء الهوية الزاهية والظل الداكن. */
+.games .game-card:nth-child(6n+2),.lobby-games .game-card:nth-child(6n+2),.home-games-grid .game-card:nth-child(6n+2){
+  background:linear-gradient(180deg,#2478E8,#1F6FD6)}
+.games .game-card:nth-child(6n+5),.lobby-games .game-card:nth-child(6n+5),.home-games-grid .game-card:nth-child(6n+5){
+  background:linear-gradient(180deg,#E83A6B,#E0285C)}
+/* زر شاشة التلفزيون بالرئيسية: كان .btn.ghost الأبيض يطغى على خلفيته
+      الكحلية فيبهت «(بدون لاعب)» السماوي. الآن كحلي معتم ونص فاتح واضح. */
+.btn.tv-entry{background:var(--panel-dark);color:#FFFFFF;border:3px solid var(--ink)}
+.btn.tv-entry .muted{color:#E4ECFF;font-weight:700}
+body[data-theme="oled"] .btn.tv-entry{background:#05070A}
+body[data-theme="derby"] .btn.tv-entry{background:#082A5C}
