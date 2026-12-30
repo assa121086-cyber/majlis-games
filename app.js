@@ -313,7 +313,7 @@ const ANSWER_FIELDS = new Set(['ans-in', 'board-ans', 'guess-in', 'clue-in']);
 // AnswerInputBar موحّد لكل ألعاب الكتابة/التخمين: النص حالة محلية خاصة بالمكوّن
 // فقط، لا يرتبط بحالة الصفحة أو المؤقت أو Realtime أثناء الكتابة، وعقدته
 // المركّزة ثابتة فلا إعادة رسم عند timer ticks أو تحديثات الحضور/المتصلين.
-const answerLocal = { ctx: '', values: {}, sent: {}, inFlight: new Map(), lastKey: {}, pending: {} };
+const answerLocal = { ctx: '', values: {}, sent: {}, sentTimers: {}, inFlight: new Map(), lastKey: {}, pending: {} };
 // «اسم حيوان جماد»: حقول معزولة بحالة محلية لكل فئة — المؤقت/Realtime لا يعيدان
 // رسمها ولا يسرقان تركيزها، والإجابات عند المضيف فقط حتى مرحلة التصحيح.
 const LETTER_POOL = 'ابتثجحخدذرزسشصضطظعغفقكلمنهوي'.split('');
@@ -608,7 +608,13 @@ function answerContext() {
   if (S.phase === 'board' && S.board && S.board.open)
     return 'board:' + (S.board.open.openId || (S.board.open.cat + ':' + S.board.open.row));
   const g = S.game;
-  return S.phase + ':' + (g ? g.id + ':' + g.round + ':' + g.sub + ':' + (g.instanceId || '') : '');
+  // v68: سياق الإجابة مربوط بالدور نفسه في ألعاب الأدوار، فحالة إرسال دور
+  // سابق (عدّاد/معلومة كاذبة/رسّام أو شارح) تُمسح فور تغيّر الدور ولا
+  // تظهر أسفل زر إرسال الدور التالي كأنها تخصّه.
+  const turn = !g ? '' : g.mech === 'hotpotato' && g.hot ? ':hot:' + (g.hot.turnId || '') + ':' + (g.hot.currentId || '')
+    : g.mech === 'spotlie' && g.spot ? ':spot:' + (g.spot.turnId || '') + ':' + (g.spot.ownerId || '')
+    : g.actorId ? ':actor:' + g.actorId : '';
+  return S.phase + ':' + (g ? g.id + ':' + g.round + ':' + g.sub + ':' + (g.instanceId || '') + turn : '');
 }
 function syncAnswerContext() {
   const c = answerContext();
@@ -617,6 +623,15 @@ function syncAnswerContext() {
 }
 function setAnswerSent(id, msg) {
   answerLocal.sent[id] = msg || '';
+  // v68: «تم الإرسال» تأكيد لحظي يختفي بعد ثوانٍ (ومع تغيّر سياق الدور
+  // أصلًا) — لا يبقى معلّقًا لدور لاحق. الرفض/التحقق يبقيان حتى يُحسما.
+  clearTimeout(answerLocal.sentTimers[id]);
+  if (msg && msg.startsWith('تم الإرسال')) {
+    const ctx = answerLocal.ctx;
+    answerLocal.sentTimers[id] = setTimeout(() => {
+      if (answerLocal.ctx === ctx && answerLocal.sent[id] === msg) setAnswerSent(id, '');
+    }, 2500);
+  }
   const el = document.querySelector(`[data-sent-for="${id}"]`);
   if (el) { el.textContent = msg || ''; el.hidden = !msg;
     el.classList.toggle('is-error', !!msg && !msg.startsWith('تم الإرسال') && !msg.startsWith('جارٍ')); }
@@ -640,7 +655,10 @@ function syncHotPending() {
   const answers = g.hot.answers || [];
   if (answers.length > p.baseCount && answers.slice(p.baseCount).some(a => a.pid === me.id && norm(a.text) === norm(p.text))) {
     delete answerLocal.pending['ans-in'];
-    setAnswerSent('ans-in', 'تم الإرسال ✅');
+    // v68: قبول العدّاد يمرّر الدور فورًا، فإظهار «تم الإرسال» بعده يقع
+    // بدور اللاعب التالي ويبدو يخصّه. التأكيد هو ظهور الإجابة بالمقبولة
+    // ومرور الدور؛ لا حالة إلا إن بقي الدور عندي فعلًا.
+    setAnswerSent('ans-in', g.sub === 'play' && g.hot.currentId === me.id ? 'تم الإرسال ✅' : '');
   } else if (g.sub !== 'play' || g.hot.currentId !== me.id) {
     // مرّ الدور/انفجر دون قبول إجابتي: لا «تم الإرسال» كاذبة
     delete answerLocal.pending['ans-in']; delete answerLocal.lastKey['ans-in'];
@@ -2901,7 +2919,7 @@ function gameIconHtml(g, cls) {
   if (!g) return '🎲';
   const id = g.mech || g.id;
   if (!GAME_ICON_IDS.has(id)) return g.icon || '🎲';
-  return `<img class="${cls || 'game-ic-img'}" src="games/${id}.webp?v=67" alt="" width="256" height="256" decoding="async" loading="lazy" onerror="this.outerHTML='${g.icon || '🎲'}'">`;
+  return `<img class="${cls || 'game-ic-img'}" src="games/${id}.webp?v=68" alt="" width="256" height="256" decoding="async" loading="lazy" onerror="this.outerHTML='${g.icon || '🎲'}'">`;
 }
 function mechOf(g) { return g.mech || g.id; }
 function pickPrompt(gameId, bank) {
@@ -4375,7 +4393,7 @@ function gameCatChips() {
     k === 'all' ? D.GAMES.length : D.GAMES.filter(g => (g.filter || []).includes(k)).length, em, ic]);
 }
 const catChipHtml = (k, t, n, sel, attr, fn, em, ic) =>
-  `<button class="filter-btn cat-chip ${sel ? 'sel' : ''}" ${attr}="${k}" aria-pressed="${!!sel}" onclick="MG.${fn}('${k}')"><img class="cat-chip-img" src="icons/${ic}.webp?v=67" alt="" width="192" height="192" decoding="async" onerror="this.outerHTML='<span class=\'cat-chip-em\' aria-hidden=\'true\'>${em}</span>'"><span>${t}</span> <span class="filter-count num">(${n})</span></button>`;
+  `<button class="filter-btn cat-chip ${sel ? 'sel' : ''}" ${attr}="${k}" aria-pressed="${!!sel}" onclick="MG.${fn}('${k}')"><img class="cat-chip-img" src="icons/${ic}.webp?v=68" alt="" width="192" height="192" decoding="async" onerror="this.outerHTML='<span class=\'cat-chip-em\' aria-hidden=\'true\'>${em}</span>'"><span>${t}</span> <span class="filter-count num">(${n})</span></button>`;
 // قائمة الألعاب المعروضة: فلتر تصنيف + بحث فوري + تثبيت آخر لعبة
 function shownGames() {
   const all = [...D.GAMES, ...((S && S.generated) || [])];
@@ -4394,7 +4412,7 @@ function navHtml() {
   if (!S || isSpectator() || ui.tv || ui.screen === 'home') return '';
   if (!['lobby', 'podium', 'board-podium', 'tournament-podium'].includes(S.phase)) return '';
   const tab = (id, icon, label) => {
-    const ic = `<img class="app-nav-img" src="icons/tab-${id === 'react' ? 'reactions' : id}.webp?v=67" alt="" width="192" height="192" decoding="async" onerror="this.outerHTML='<span class=\'app-nav-ic\'>${icon}</span>'">`;
+    const ic = `<img class="app-nav-img" src="icons/tab-${id === 'react' ? 'reactions' : id}.webp?v=68" alt="" width="192" height="192" decoding="async" onerror="this.outerHTML='<span class=\'app-nav-ic\'>${icon}</span>'">`;
     const on = S.phase === 'lobby' ? ui.navTab === id
       : id === 'react' ? !!ui.reactOpen
       : id === 'more' ? !!ui.moreOpen
@@ -4439,12 +4457,12 @@ function headerHtml() {
     ? `<button type="button" class="chip code-chip num" onclick="MG.openRoomCode()" title="كود الغرفة — اضغط لفتح بطاقة الدعوة" aria-label="كود الغرفة ${esc(S.code)}، افتح بطاقة الدعوة">${esc(S.code)}${metaIcon('copy')}</button>`
     : `<button type="button" class="chip code-chip code-chip-masked" onclick="MG.openRoomCode()" title="إظهار كود الغرفة" aria-label="كود الغرفة مخفي، اضغط للإظهار"><span aria-hidden="true">••••</span><span class="code-eye" aria-hidden="true">👁️</span></button>`;
   if (isSpectator()) return `<div class="header tv display-header"><div class="header-in">
-    <span class="header-start"><img class="app-icon sm" width="36" height="36" src="icons/icon-192.png?v=67" alt="" aria-hidden="true" decoding="async">${codeBtn}</span>
+    <span class="header-start"><img class="app-icon sm" width="36" height="36" src="icons/icon-192.png?v=68" alt="" aria-hidden="true" decoding="async">${codeBtn}</span>
     <span class="header-mid">${conn}<span class="chip display-chip">شاشة عرض فقط</span></span>
     <span class="header-end">${presenceBarHtml()}<button class="tool-btn fullscreen-btn" onclick="MG.fullscreen()">ملء الشاشة</button></span>
   </div></div>`;
   return `<div class="header ${ui.tv ? 'tv' : ''}"><div class="header-in">
-    <span class="header-start"><img class="app-icon sm" width="36" height="36" src="icons/icon-192.png?v=67" alt="" aria-hidden="true" decoding="async">${codeBtn}</span>
+    <span class="header-start"><img class="app-icon sm" width="36" height="36" src="icons/icon-192.png?v=68" alt="" aria-hidden="true" decoding="async">${codeBtn}</span>
     <span class="header-mid header-status">${conn}${presenceBarHtml()}</span>
     <span class="header-end">
       ${amAnyHost() ? `<button class="tool-btn games-btn ${S.phase === 'lobby' ? 'on' : ''}" onclick="MG.goToLobby()" title="العودة لاختيار الألعاب دون تفكيك الغرفة أو فقدان الجولة">الألعاب</button>` : ''}
@@ -4834,7 +4852,7 @@ function homePreviewSheetHtml() {
 }
 function homeHtml() {
   if (isSpectator()) return `<div class="wrap tv display-stage display-home">${alertSlotHtml()}
-    <div class="hero"><img class="app-icon lg" src="icons/icon-192.png?v=67" alt="أيقونة ألعاب المجلس الجماعية" decoding="async" fetchpriority="high">
+    <div class="hero"><img class="app-icon lg" src="icons/icon-192.png?v=68" alt="أيقونة ألعاب المجلس الجماعية" decoding="async" fetchpriority="high">
       <h1>شاشة التلفزيون</h1>
       <p class="muted">شاشة عرض فقط — ما تنحسب كلاعب ولا تحتاج اسمًا أو إيموجي</p></div>
     ${ui.joinError ? `<div class="card center" style="border-color:var(--red)">${esc(ui.joinError)}</div>` : ''}
@@ -4850,7 +4868,7 @@ function homeHtml() {
   const sv = savedRoom(), bak = hostBackup();
   return `<div class="wrap home-wrap home-simple">${alertSlotHtml()}
     <div class="home-hero-compact">
-      <img class="app-icon home-hero-icon" src="icons/icon-192.png?v=67" alt="أيقونة ألعاب المجلس الجماعية" decoding="async" fetchpriority="high">
+      <img class="app-icon home-hero-icon" src="icons/icon-192.png?v=68" alt="أيقونة ألعاب المجلس الجماعية" decoding="async" fetchpriority="high">
       <div class="home-hero-text">
         <h1>ألعاب المجلس الجماعية</h1>
         <p class="hero-sub">17 لعبة جماعية · بدون تسجيل ${seasonBadgeHtml()}</p>
@@ -5136,11 +5154,14 @@ function renderSheetInner() {
   if (!ui.briefFor) { root.innerHTML = ''; return; }
   const g = gameDef(ui.briefFor); if (!g) { root.innerHTML = ''; return; }
   const ready = activePlayers().length, enough = ready >= (g.min || 1);
+  // v68: نافذة الإعدادات ثلاث طبقات — عنوان ثابت أعلى، إعدادات تمرّر
+  // بالوسط، وزر بدء ثابت أسفل — فلا يُقصّ العنوان ولا يضيع الزر مهما طالت.
   root.innerHTML = `<div class="sheet-back" onclick="if(event.target===this)MG.closeBrief()">
-   <div class="sheet">${alertSlotHtml()}
-    <div class="center"><div>${gameIconHtml(g, 'game-ic-big')}</div>
+   <div class="sheet sheet-brief">
+    <div class="sheet-brief-head center"><div>${gameIconHtml(g, 'game-ic-big')}</div>
     <h2>${esc(g.title)} ${g.generated ? '<span class="badge violet">مُولّدة</span>' : ''}</h2>
     <span class="badge">${esc(g.cat)}</span></div>
+    <div class="sheet-brief-body">${alertSlotHtml()}
     <p class="prompt" style="font-size:1.25rem">${esc(g.brief)}</p>
     <div class="badges3" style="justify-content:center">
       <span class="chip">${metaIcon('clock')} <span class="num">${g.time}</span> ثانية</span>
@@ -5156,13 +5177,15 @@ function renderSheetInner() {
     ${g.generated && !g.saved ? `<div class="row" style="margin-top:14px;justify-content:center">
       <button class="btn sm ghost" onclick="MG.regen()">إعادة توليد</button>
       <button class="btn sm ghost" onclick="MG.saveGen()">حفظ في قائمة الغرفة</button></div>` : ''}
-    <div class="grid2 sheet-actions" style="margin-top:18px">
-      <button class="btn big" ${enough ? '' : 'disabled'} onclick="MG.startFromBrief()">ابدأ اللعبة</button>
-      <button class="btn ghost big" onclick="MG.closeBrief()">تغيير اللعبة</button>
-    </div>
-    ${enough ? '' : `<p class="muted center small">تحتاج ${g.min} لاعبين على الأقل — الجاهزون الآن ${ready}</p>`}
     <label class="checkline"><input type="checkbox" ${ui.hideBrief ? 'checked' : ''} onchange="MG.toggleHideBrief(this.checked)">
       لا تظهر النبذة مرة أخرى لهذه الجلسة</label>
+    </div>
+    <div class="sheet-brief-foot">
+    ${enough ? '' : `<p class="muted center small">تحتاج ${g.min} لاعبين على الأقل — الجاهزون الآن ${ready}</p>`}
+    <div class="grid2 sheet-actions">
+      <button class="btn big" ${enough ? '' : 'disabled'} onclick="MG.startFromBrief()">ابدأ اللعبة</button>
+      <button class="btn ghost big" onclick="MG.closeBrief()">تغيير اللعبة</button>
+    </div></div>
    </div></div>`;
 }
 function submittedNote(g) {
@@ -6874,7 +6897,7 @@ function normalizeAvatar(id) {
 }
 function avatarImg(id) {
   const a = AVATARS.find(x => x.id === normalizeAvatar(id)); if (!a) return '';
-  return `<img class="avatar-img" src="avatars/${a.id}.webp?v=67" alt="" width="256" height="256" decoding="async" loading="lazy" onerror="this.remove()">`;
+  return `<img class="avatar-img" src="avatars/${a.id}.webp?v=68" alt="" width="256" height="256" decoding="async" loading="lazy" onerror="this.remove()">`;
 }
 me.avatar = normalizeAvatar(me.avatar);
 function playerAvatarHtml(p, cls) {
@@ -6898,7 +6921,7 @@ function reactionBarHtml() {
   if (!S || isSpectator() || ui.tv || ui.screen === 'home' || S.phase === 'lobby') return '';
   const open = !!ui.reactOpen;
   return `<div class="react-dock react-dock-inline ${open ? 'open' : ''}" data-react-dock>
-    <button type="button" class="react-toggle" data-react-toggle onclick="MG.toggleReactions()" aria-expanded="${open}" aria-label="${open ? 'إغلاق التفاعلات' : 'فتح التفاعلات'}"><img class="react-toggle-img" src="icons/tab-reactions.webp?v=67" alt="" width="192" height="192" decoding="async" onerror="this.outerHTML='😂'"> تفاعلات <span class="react-chev" aria-hidden="true">${open ? '▾' : '▴'}</span></button>
+    <button type="button" class="react-toggle" data-react-toggle onclick="MG.toggleReactions()" aria-expanded="${open}" aria-label="${open ? 'إغلاق التفاعلات' : 'فتح التفاعلات'}"><img class="react-toggle-img" src="icons/tab-reactions.webp?v=68" alt="" width="192" height="192" decoding="async" onerror="this.outerHTML='😂'"> تفاعلات <span class="react-chev" aria-hidden="true">${open ? '▾' : '▴'}</span></button>
     <div class="react-panel" data-react-panel role="group" aria-label="اختر تفاعلًا" ${open ? '' : 'hidden'}>${REACTIONS.map(e =>
       `<button type="button" class="react-btn" onclick="MG.react('${e}')" aria-label="إرسال تفاعل ${e}">${e}</button>`).join('')}</div>
   </div>`;

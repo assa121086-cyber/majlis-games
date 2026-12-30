@@ -2202,3 +2202,25 @@ body.kb-open .alert-slot{min-height:0} /* أثناء الكتابة لا فرا�
 .sent-status{min-height:1.5em}
 .sent-status[hidden]{display:block;visibility:hidden}
 .sent-status.is-error{color:#FF8A94}
+
+/* ===== v68: عنوان نافذة الإعدادات وزر البدء ظاهران دائمًا بلا قص =====
+   كانت الورقة max-height:92dvh ملتصقة أسفل، فمع شريط متصفح/منطقة آمنة
+   يخرج أعلاها عن الشاشة ويُقصّ العنوان جزئيًا. الآن الحاوية تحجز مسافة
+   علوية آمنة والورقة لا تتجاوز الارتفاع المرئي أبدًا، ونافذة نبذة/إعدادات
+   اللعبة طبقات: عنوان ثابت، جسم إعدادات يمرّر وحده، وزر بدء ثابت أسفل. */
+.sheet-back{padding-top:calc(var(--safe-t,0px) + 8px)}
+.sheet{max-height:calc(100dvh - var(--safe-t,0px) - 8px - var(--kb,0px));min-height:0}
+@media(min-width:700px){.sheet-back{padding-top:12px}
+  .sheet{max-height:calc(100dvh - 24px - var(--kb,0px))}}
+.sheet-brief{display:flex;flex-direction:column;overflow:hidden}
+.sheet-brief-head{flex:none}
+.sheet-brief-head h2{max-width:100%;overflow-wrap:anywhere}
+.sheet-brief-body{flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain;
+  padding:2px 2px 10px;scrollbar-width:thin}
+.sheet-brief-foot{flex:none;padding-top:10px}
+.sheet-brief .sheet-actions{position:static;margin-top:0}
+@media(max-width:640px){
+  .sheet{padding:16px 14px calc(var(--safe-b,0px) + 10px)}
+  .sheet-brief-head .game-ic-big{width:56px;height:56px}
+  .sheet-brief-head h2{font-size:1.25rem;margin:2px 0 8px}
+}
