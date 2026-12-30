@@ -1,9 +1,9 @@
-const CACHE = 'majlis-games-v50';
+const CACHE = 'majlis-games-v51';
 // الأساسيات فقط عند التثبيت — صور التصنيفات (أكثر من 1MB) تُخزّن عند أول عرض،
 // لا تُحمّل كلها عند أول فتح فتثقل البداية على الجوال.
-const ASSETS = ["./", "index.html", "styles.css?v=50", "app.js?v=50", "data.js?v=50", "config.js?v=50",
-  "manifest.webmanifest", "icons/icon-192.png", "icons/icon-512.png",
-  "icons/apple-touch-icon.png", "icons/favicon.png", "images/category-fallback.svg"];
+const ASSETS = ["./", "index.html", "styles.css?v=51", "app.js?v=51", "data.js?v=51", "config.js?v=51",
+  "manifest.webmanifest?v=51", "icons/icon-192.png?v=51", "icons/icon-512.png?v=51",
+  "icons/apple-touch-icon.png?v=51", "icons/favicon.png?v=51", "images/category-fallback.svg"];
 self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(ASSETS)).then(() => self.skipWaiting())); });
 self.addEventListener('activate', e => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim())); });
 // سباق مهلة: شبكة سريعة = نسخة جديدة فورًا، شبكة بطيئة = كاش فوري والتحديث بالخلفية.
