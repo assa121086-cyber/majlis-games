@@ -450,6 +450,74 @@ const hiveCat = id => (D.HIVEMIND_CATS || []).find(c => c.id === id) || (D.HIVEM
 // مفتاح تطابق عربي: تطبيع كامل + إزالة «ال» من كل كلمة (القهوة = قهوة، الأسد = أسد)
 const hiveKey = text => trapNorm(text).split(' ').filter(Boolean).map(w =>
   (w.startsWith('ال') && w.length > 3 && w !== 'الله') ? w.slice(2) : w).join(' ');
+
+// ===== v65: بنوك فئات «العدّاد العكسي» و«تحدي 5 ثواني» =====
+// إجابة من الفئة تُقبل، الشاطحة/غير المعروفة تُرفض دون تمرير/نقاط.
+const CAT_BANKS = [
+ [/حلوى|حلويات|أكلة حلوة|اكلة حلوة/, 'سنكرس مارس تويكس كيتكات جالكسي كيندر نوتيلا كنافة بقلاوة قطايف لقيمات بسبوسة مهلبية كاسترد جيلي كيك كوكيز براونيز دونات تشيزكيك تيراميسو معمول كليجا حنيني عصيدة مصابيب لقيمات زلابية عوامة مشبك هريسة نمورة زنودالست وربات شعيبيات بلح الشام صوابع زينب أم علي رز بالحليب سحلب بوظة آيسكريم ايسكريم شوكولاتة شوكولاته حلوى مصاص علكة تمر سكري خلاص عجوة صفري عنبرة شيشي برحي روثانة مكتومي خضري سكريات توفي كراميل مارشميلو جيلاتين حلقوم راحة نوجا فادج ماكرون إكلير كرواسون بانكيك وافل كريب بسبوسة بالقشطة كنافة نابلسية عيش السرايا ليالي لبنان محلبيه قشطلية مفروكة حلاوة الجبن شعيرية بالحليب ساقو خبيصة رنجينة تمرية معمول تمر غريبة بيتيفور سابليه بسكويت ويفر أوريو لوتس رافايلو فيريرو هيرشي مالتيزرز إم آند إمز سكيتلز هاريبو'],
+ [/أكلات شعبية|أكلة شعبية|اكلات شعبية/, 'كبسة مندي مظبي حنيذ مدفون مضغوط جريش قرصان مرقوق مطازيز سليق كباب مشاوي شاورما فلافل فول حمص متبل تبولة فتوش ورق عنب محشي مسقعة ملوخية بامية فاصوليا عدس شوربة هريس ثريد عريكة معصوب فتة مطبق سمبوسة لقيمات حنيني كليجا معمول عصيدة مصابيب خبز تنور تميس فول مدمس شكشوكة بيض مقلي كبده مقلقل لحم حاشي دجاج مشوي سمك مقلي ربيان صيادية برياني بخاري كابلي أوزي منسف مسخن مقلوبة دولمة كبة برغل مجدرة فريكة كشري طعمية بصارة فسيخ رنجة'],
+ [/مدن سعودية|مدينة سعودية/, 'الرياض جدة مكة المدينة الدمام الخبر الظهران الطائف تبوك بريدة عنيزة حائل أبها جازان نجران الباحة سكاكا عرعر القريات الجوف ينبع رابغ الليث القنفذة محايل بيشة خميس مشيط أحد رفيدة سراة عبيدة النماص بلجرشي المخواة قلوة شقراء المجمعة الزلفي الرس البكيرية المذنب البدائع عفيف الدوادمي القويعية حفر الباطن الجبيل القطيف سيهات صفوى بقيق النعيرية الخفجي رفحاء طريف تيماء العلا خيبر بدر رنية تربة الخرمة أملج الوجه ضباء حقل بقعاء الغزالة موقق سميراء الدرب صبيا أبو عريش صامطة فرسان شرورة وادي الدواسر السليل الأفلاج حوطة بني تميم الخرج الدلم المزاحمية ضرما رماح ثادق حريملاء'],
+ [/مدن على البحر|مدينة عربية|مدن عربية/, 'جدة الدمام الخبر الجبيل ينبع جازان العقبة بيروت طرابلس صيدا صور اللاذقية طرطوس الإسكندرية بورسعيد السويس الغردقة الدوحة دبي أبوظبي الشارقة المنامة المحرق مسقط صلالة صحار غزة يافا حيفا عكا القدس نابلس الخليل رام الله عدن الحديدة المكلا بنغازي مصراتة طنجة أغادير الصويرة نواكشوط الخرطوم بورتسودان الرياض القاهرة بغداد دمشق حلب حمص عمان إربد الزرقاء الكويت المنامة مسقط صنعاء تعز الجزائر وهران قسنطينة تونس صفاقس الرباط الدار البيضاء مراكش فاس مكناس وجدة القنيطرة تطوان'],
+ [/حيوان/, null, 'animal'],
+ [/اسم ولد|اسم بنت|أسماء/, null, 'name'],
+ [/ألوان قوس قزح/, 'أحمر برتقالي أصفر أخضر أزرق نيلي بنفسجي'],
+ [/لون/, 'أحمر أزرق أخضر أصفر برتقالي بنفسجي وردي بني أسود أبيض رمادي ذهبي فضي بيج كحلي سماوي فيروزي عنابي زيتوني خردلي ليلكي مرجاني خوخي نعناعي لافندر أرجواني قرمزي زمردي ياقوتي عاجي كريمي فحمي رصاصي نحاسي برونزي'],
+ [/فاكهة|فواكه/, 'تفاح موز برتقال عنب بطيخ شمام مانجو أناناس فراولة توت كرز خوخ مشمش برقوق كمثرى إجاص تين رمان كيوي أفوكادو بابايا ليمون يوسفي كلمنتينا جريب فروت تمر رطب بسر بلح نبق عناب زعرور سفرجل جوافة قشطة ليتشي رامبوتان دوريان جاك فروت مانغوستين باشن فروت كاكي فيجوا كومكوات لايم بوميلو عليق كشمش زبيب جوز هند دراق نكترين'],
+ [/نادي|أندية/, 'الهلال النصر الاتحاد الأهلي الشباب الاتفاق التعاون الرائد الفيحاء الفتح الوحدة ضمك أبها الطائي الحزم الخليج الأخدود الرياض العروبة الخلود القادسية النجمة الباطن أحد الجبلين الفيصلي الشعلة العدالة الدرعية جدة العين هجر الأنصار الكوكب الصفا الترجي الوشم الزلفي سدير برشلونة ريال مدريد مانشستر سيتي مانشستر يونايتد ليفربول أرسنال تشيلسي توتنهام بايرن ميونخ دورتموند باريس سان جيرمان يوفنتوس ميلان إنتر روما نابولي أتلتيكو مدريد إشبيلية فالنسيا أياكس بنفيكا بورتو سلتيك رينجرز الأهلي المصري الزمالك الترجي التونسي الوداد الرجاء'],
+ [/مطبخ/, 'قدر مقلاة صينية طبق صحن كوب كأس ملعقة شوكة سكين مغرفة ملقط مبشرة مصفاة منخل إبريق غلاية خلاط عصارة ثلاجة فرن موقد ميكروويف غسالة أطباق محمصة صانعة قهوة كيس علبة برطمان زجاجة سلة دلو مكنسة سكين تقطيع لوح تقطيع نشابة مصفاة شاي فنجان دلة براد ترمس حافظة طعام مريلة قفاز فرن منشفة مطبخ صابون أطباق إسفنجة فتاحة علب مقشرة هراسة خفاقة ملعقة خشبية قدر ضغط صاج طاجن زبدية سلطانية صينية تقديم'],
+ [/مهن|مهنة/, 'طبيب معلم مهندس نجار خباز سائق طيار ممرض صيدلي محامي قاضي شرطي عسكري إطفائي طباخ خياط حلاق سباك كهربائي ميكانيكي حداد بناء دهان مصور صحفي مذيع ممثل مغني رسام كاتب شاعر مترجم محاسب مبرمج مصمم بائع تاجر مزارع صياد جزار بقال سكرتير مدير رجل أعمال عالم باحث أستاذ مدرب حكم لاعب كرة غواص بحار قبطان مضيف طيران مرشد سياحي عامل نظافة حارس أمن ساعي بريد'],
+ [/دول عربية|دولة عربية/, 'السعودية الإمارات قطر الكويت البحرين عمان اليمن العراق سوريا لبنان الأردن فلسطين مصر ليبيا تونس الجزائر المغرب موريتانيا السودان الصومال جيبوتي جزر القمر'],
+ [/سفر|شنطة|حقيبة/, 'جواز شنطة شاحن تذكرة فندق كاميرا محفظة مفاتيح جوال عطر مناديل قلم نظارة شمسية سماعات لابتوب تابلت كتاب ملابس حذاء فرشاة أسنان معجون شامبو صابون منشفة أدوية مسكن فيتامينات نقود بطاقة بنكية خريطة دليل سياحي وسادة رقبة قناع عين سدادات أذن مظلة جاكيت قبعة قفازات وشاح جوارب ملابس داخلية بيجاما منبه ساعة يد حقيبة ظهر كيس غسيل محول كهرباء باور بانك'],
+ [/مشروب/, 'قهوة شاي عصير لبن ماء ليموناضة كركديه تمر هندي سوبيا جلاب عرقسوس سحلب كاكاو حليب شوكولاتة موكا لاتيه كابتشينو إسبريسو أمريكانو فلات وايت ماتشا شاي أخضر شاي نعناع زنجبيل قرفة يانسون بابونج كمون ليمون نعناع برتقال مانجو فراولة موز أفوكادو كوكتيل سموذي ميلك شيك'],
+ [/طائر|طيور/, 'صقر نسر عقاب باز شاهين حدأة حمامة يمامة قمري عصفور دوري كناري بلبل حسون شحرور سمنة هدهد نقار وقواق سنونو خطاف نورس بطريق بجعة إوزة بطة ديك دجاجة طاووس نعامة ببغاء مكاو كوكاتو كاسكو غطاس بلشون لقلق كركي فلامنغو رخمة حوام مرزة عوسق باشق كروان بومة غراب زاغ عقعق أبو زريق'],
+ [/جهاز|أجهزة/, 'جوال تلفزيون ثلاجة غسالة مكيف لابتوب كمبيوتر تابلت آيباد شاشة راديو مسجل كاميرا سماعة طابعة ماسح مودم راوتر شاحن مروحة مدفأة سخان مبرد روبوت درون بلايستيشن نينتندو كيبورد ماوس بروجكتر ميكروويف فرن كهربائي غلاية خلاط عصارة مكنسة كهربائية مجفف شعر مكواة ماكينة حلاقة ساعة ذكية سماعات لاسلكية مكبر صوت'],
+ [/ألعاب أطفال|لعبة أطفال|ألعاب جماعية/, 'غميضة كورة مطاردة بلوت شطرنج نط حبل دومينو نرد يويو مكعبات ليغو بازل ألغاز ورق كوتشينة هاند طرنيب سيجة منقلة طاولة زهر كيرم تنس طاولة بلياردو بولينغ دارتس شد الحبل كراسي موسيقية سباق أكياس بيضة وملعقة بالونات فقاعات صابون طائرة ورقية سيارات صغيرة دمية عروسة قطار لعبة مسدس ماء رمل ملون صلصال عجينة'],
+ [/أخضر/, 'شجرة خيار نعناع ليمون عشب ضفدع ورقة نبتة سبانخ خس جرجير بقدونس كزبرة ريحان فلفل أخضر تفاح أخضر عنب أخضر زيتون أفوكادو بروكلي كوسا بامية ملوخية بازلاء فاصوليا خضراء علم السعودية قميص أخضر سيارة خضراء باب أخضر كرسي أخضر'],
+ [/خبز|معجنات/, 'تميس صامولي كرواسون فطيرة مناقيش بريوش خبز عربي خبز تنور خبز صاج خبز بر خبز أبيض خبز أسمر توست باغيت شيباتا فوكاشيا بيتا نان روتي براتا سمبوسة فطاير جبن فطاير لحم فطاير سبانخ بيتزا معجنات مشكلة كعك قرص عقيلي خبز ملة خبز جمر قرصان'],
+ [/بحر|محيط|أنهار/, 'البحر الأحمر البحر المتوسط الخليج العربي بحر العرب المحيط الهادئ المحيط الأطلسي المحيط الهندي المحيط المتجمد الشمالي المحيط الجنوبي بحر قزوين البحر الأسود بحر البلطيق بحر الشمال بحر اليابان بحر الصين الجنوبي نهر النيل نهر الفرات نهر دجلة نهر الأمازون نهر الدانوب نهر الراين نهر السين نهر التايمز نهر المسيسيبي نهر اليانغتسي نهر الغانج نهر السند نهر الأردن نهر الليطاني نهر العاصي'],
+ [/سيارة/, 'كفر إطار مقود مراية باب محرك فرامل مقعد حزام أمان وسادة هوائية مصباح أمامي مصباح خلفي مساحات زجاج أمامي صندوق خلفي كبوت شنطة عجلة قيادة عداد سرعة مكيف سيارة راديو سماعات بطارية سيارة راديتر دينمو سلف قير ناقل حركة كلتش دفرنس شكمان كاتم صوت لوحة سيارة مفتاح سيارة ريموت'],
+ [/رياضة|رياضات/, 'كرة قدم سباحة تنس ملاكمة جري كرة سلة كرة طائرة كرة يد تنس طاولة ريشة طائرة اسكواش جولف هوكي تزلج تزلج على الجليد ركوب خيل فروسية سباق سيارات فورمولا دراجات هوائية ماراثون رفع أثقال كمال أجسام مصارعة جودو كاراتيه تايكوندو كونغ فو مبارزة رماية قوس وسهم غوص ركوب أمواج تجديف كاياك تسلق جبال مشي هرولة يوغا بيلاتس جمباز باليه رقص'],
+ [/مجلس/, 'قهوة تمر بخور دلة فنجان مسند كنبة أريكة سجادة بساط طاولة شاي إبريق براد كاسات صحن تمر مبخرة عود دهن عود مسك عنبر مروحة مكيف تلفزيون ريموت وسادة مخدة بطانية لحاف مصباح ثريا لوحة صورة ساعة حائط مرآة ستارة نافذة باب مجلس عربي فرشة زولية مدفأة فحم منقل دلة قهوة فناجين صينية تقديم'],
+ [/أصفر|صفراء/, 'موز ليمون شمس ذرة أناناس جبن صفار بيض كركم زعفران خردل عباد الشمس ورد أصفر تفاح أصفر فلفل أصفر بطاطس مقلية إشارة مرور سيارة أجرة تاكسي قلم رصاص ممحاة صفراء كتاب أصفر قميص أصفر'],
+ [/تمر/, 'سكري خلاص عجوة صفري عنبرة شيشي برحي روثانة مكتومي خضري سكري القصيم ونّانة مبروم صقعي نبوت سيف رشودي شقرا حلوة الجوف خنيزي لولو فرض خصاب جبلي مشرقي أم الخشب'],
+ [/ثلاجة/, 'حليب لبن جبن زبدة بيض عصير خضار فواكه لحم دجاج سمك آيسكريم كريمة قشطة زبادي روب مايونيز كاتشب صلصة مخلل زيتون تمر عسل مربى شوكولاتة كيك بقايا أكل سلطات خيار طماطم خس جزر فلفل بصل ثوم ليمون نعناع بقدونس'],
+ [/يطير/, 'طائرة عصفور صقر نسر حمامة بومة فراشة نحلة ذبابة بعوضة خفاش بالون طائرة ورقية درون صاروخ مروحية هليكوبتر منطاد ورقة شجر ريشة غيمة دخان بخار سوبرمان'],
+ [/غرفة النوم|غرفة نوم/, 'سرير وسادة مخدة بطانية لحاف شرشف ملاية خزانة دولاب تسريحة مرآة مصباح منبه سجادة ستارة مكيف مروحة كتاب جوال شاحن نظارة ساعة بيجاما شبشب منشفة عطر كريم مرطب مروحة سقف إضاءة خافتة'],
+ [/وسيلة نقل|نقل/, 'سيارة حافلة باص قطار مترو ترام دراجة سكوتر طائرة هليكوبتر مروحية سفينة قارب يخت غواصة صاروخ عربة جرار شاحنة إسعاف مطافئ تاكسي أوبر كريم دراجة نارية دباب حصان جمل حمار بغل زورق كانو كاياك بالون منطاد تلفريك مصعد'],
+];
+let _catBankSets = null;
+function catBankFor(prompt) {
+  const hit = CAT_BANKS.find(([re]) => re.test(prompt || ''));
+  if (!hit) return null;
+  if (!_catBankSets) _catBankSets = new Map();
+  if (!_catBankSets.has(hit)) {
+    const set = new Set();
+    String(hit[1] || '').split(/\s+/).filter(Boolean).forEach(w => set.add(hiveKey(w)));
+    // عبارات متعددة الكلمات الشائعة تُحفظ كاملة أيضًا
+    ['كرة قدم','كرة سلة','كرة طائرة','كرة يد','تنس طاولة','البحر الأحمر','البحر المتوسط','الخليج العربي','بحر العرب','المحيط الهادئ','المحيط الأطلسي','المحيط الهندي','نهر النيل','نهر الفرات','نهر دجلة','حفر الباطن','خميس مشيط','أحد رفيدة','وادي الدواسر','حوطة بني تميم','بلح الشام','أم علي','رز بالحليب','تشيز كيك','آيس كريم','جزر القمر','الدار البيضاء','رام الله','ريال مدريد','مانشستر سيتي','مانشستر يونايتد','باريس سان جيرمان','أتلتيكو مدريد','بايرن ميونخ','فلات وايت','شاي أخضر','ميلك شيك','طائرة ورقية','نط حبل','شد الحبل','كراسي موسيقية','حزام أمان','وسادة هوائية','زجاج أمامي','صندوق خلفي','ناقل حركة','رفع أثقال','كمال أجسام','قوس وسهم','ركوب خيل','ركوب أمواج','تسلق جبال','دهن عود','ساعة حائط','صينية تقديم','خبز عربي','خبز تنور','خبز صاج','فطاير جبن','فطاير لحم','فطاير سبانخ','قرص عقيلي','عصير برتقال'].forEach(w => set.add(hiveKey(w)));
+    _catBankSets.set(hit, set);
+  }
+  return { set: _catBankSets.get(hit), dictId: hit[2] || null, words: String(hit[1] || '').split(/\s+/).filter(Boolean) };
+}
+function catAnswerOk(prompt, text) {
+  const bank = catBankFor(prompt);
+  if (!bank) return true; // سؤال بلا بنك معروف: لا نرفض بلا أساس
+  const key = hiveKey(text);
+  if (!key) return false;
+  if (bank.set.has(key)) return true;
+  const words = key.split(' ');
+  if (words.some(w => bank.set.has(w))) return true; // «شوكولاتة سنكرس»
+  if (bank.dictId) return lettersInDict(lettersDictSets()[bank.dictId], text);
+  return false;
+}
+function catBankItems(prompt) {
+  const bank = catBankFor(prompt);
+  if (!bank) return null;
+  if (bank.words.length) return bank.words;
+  const dict = (D && D.LETTER_DICT && D.LETTER_DICT[bank.dictId]) || '';
+  return String(dict).split(/\s+/).filter(Boolean).slice(0, 80);
+}
+
 function trapJudgeText(text, banned) {
   const clean = String(text || '').trim().slice(0, 220);
   const normalized = trapNorm(clean);
@@ -2776,7 +2844,7 @@ function gameIconHtml(g, cls) {
   if (!g) return '🎲';
   const id = g.mech || g.id;
   if (!GAME_ICON_IDS.has(id)) return g.icon || '🎲';
-  return `<img class="${cls || 'game-ic-img'}" src="games/${id}.webp?v=64" alt="" width="256" height="256" decoding="async" loading="lazy" onerror="this.outerHTML='${g.icon || '🎲'}'">`;
+  return `<img class="${cls || 'game-ic-img'}" src="games/${id}.webp?v=65" alt="" width="256" height="256" decoding="async" loading="lazy" onerror="this.outerHTML='${g.icon || '🎲'}'">`;
 }
 function mechOf(g) { return g.mech || g.id; }
 function pickPrompt(gameId, bank) {
@@ -3494,6 +3562,8 @@ function hotAnswerAction(from, data) {
   if (!key || key.replace(/ /g,'').length < 2) return reject('اكتب إجابة كاملة — العدّاد ما يمرر بفراغ 💣');
   if ((g.hot.answers || []).some(a => a.key === key))
     return reject(`«${text}» انقالت قبل — جرّب غيرها بسرعة! العدّاد ما تحرك 💣`);
+  if (!catAnswerOk(g.prompt, text))
+    return reject(`«${text}» مو من الفئة — ${g.prompt} 💣 العدّاد ما تحرك، جرّب غيرها بسرعة!`);
   const p = playerById(from);
   g.hot.answers.push({ pid: from, name: p ? p.name : 'لاعب', emoji: p ? p.emoji : '🙂', text, key });
   g.hot.delta[from] = (g.hot.delta[from] || 0) + 1; // نقطة الإجابة المقبولة
@@ -3774,9 +3844,11 @@ function revealRound() {
     Object.entries(delta).forEach(([pid, pts]) => rows.push({ label: name(pid), detail: 'كشف الكذبة', pts }));
   } else if (mech === 'five') {
     Object.entries(H.answers).forEach(([pid, v]) => {
-      const seen5 = new Set(); const items = String(v).split(/[,،;؛\n]|\s+و\s+/).map(s => s.trim()).filter(x => norm(x).replace(/ /g,'').length >= 2 && !seen5.has(norm(x)) && seen5.add(norm(x))).slice(0, 3);
+      const seen5 = new Set(); const all5 = String(v).split(/[,،;؛\n]|\s+و\s+/).map(s => s.trim()).filter(x => norm(x).replace(/ /g,'').length >= 2 && !seen5.has(norm(x)) && seen5.add(norm(x))).slice(0, 3);
+      const items = all5.filter(x => catAnswerOk(g.prompt, x));
+      const bad5 = all5.filter(x => !catAnswerOk(g.prompt, x));
       delta[pid] = items.length;
-      rows.push({ label: name(pid), detail: items.join('، ') || '—', pts: items.length });
+      rows.push({ label: name(pid), detail: (items.join('، ') || '—') + (bad5.length ? ' · مو من الفئة ❌ ' + bad5.join('، ') : ''), pts: items.length });
     });
   } else if (mech === 'closest') {
     const sorted = Object.entries(H.answers).map(([pid, v]) => ({ pid, v: Number(v), d: Math.abs(Number(v) - H.secret.answer) }))
@@ -4243,7 +4315,7 @@ function gameCatChips() {
     k === 'all' ? D.GAMES.length : D.GAMES.filter(g => (g.filter || []).includes(k)).length, em, ic]);
 }
 const catChipHtml = (k, t, n, sel, attr, fn, em, ic) =>
-  `<button class="filter-btn cat-chip ${sel ? 'sel' : ''}" ${attr}="${k}" aria-pressed="${!!sel}" onclick="MG.${fn}('${k}')"><img class="cat-chip-img" src="icons/${ic}.webp?v=64" alt="" width="192" height="192" decoding="async" onerror="this.outerHTML='<span class=\'cat-chip-em\' aria-hidden=\'true\'>${em}</span>'"><span>${t}</span> <span class="filter-count num">(${n})</span></button>`;
+  `<button class="filter-btn cat-chip ${sel ? 'sel' : ''}" ${attr}="${k}" aria-pressed="${!!sel}" onclick="MG.${fn}('${k}')"><img class="cat-chip-img" src="icons/${ic}.webp?v=65" alt="" width="192" height="192" decoding="async" onerror="this.outerHTML='<span class=\'cat-chip-em\' aria-hidden=\'true\'>${em}</span>'"><span>${t}</span> <span class="filter-count num">(${n})</span></button>`;
 // قائمة الألعاب المعروضة: فلتر تصنيف + بحث فوري + تثبيت آخر لعبة
 function shownGames() {
   const all = [...D.GAMES, ...((S && S.generated) || [])];
@@ -4262,7 +4334,7 @@ function navHtml() {
   if (!S || isSpectator() || ui.tv || ui.screen === 'home') return '';
   if (!['lobby', 'podium', 'board-podium', 'tournament-podium'].includes(S.phase)) return '';
   const tab = (id, icon, label) => {
-    const ic = `<img class="app-nav-img" src="icons/tab-${id === 'react' ? 'reactions' : id}.webp?v=64" alt="" width="192" height="192" decoding="async" onerror="this.outerHTML='<span class=\'app-nav-ic\'>${icon}</span>'">`;
+    const ic = `<img class="app-nav-img" src="icons/tab-${id === 'react' ? 'reactions' : id}.webp?v=65" alt="" width="192" height="192" decoding="async" onerror="this.outerHTML='<span class=\'app-nav-ic\'>${icon}</span>'">`;
     const on = S.phase === 'lobby' ? ui.navTab === id
       : id === 'react' ? !!ui.reactOpen
       : id === 'more' ? !!ui.moreOpen
@@ -4307,12 +4379,12 @@ function headerHtml() {
     ? `<button type="button" class="chip code-chip num" onclick="MG.openRoomCode()" title="كود الغرفة — اضغط لفتح بطاقة الدعوة" aria-label="كود الغرفة ${esc(S.code)}، افتح بطاقة الدعوة">${esc(S.code)}${metaIcon('copy')}</button>`
     : `<button type="button" class="chip code-chip code-chip-masked" onclick="MG.openRoomCode()" title="إظهار كود الغرفة" aria-label="كود الغرفة مخفي، اضغط للإظهار"><span aria-hidden="true">••••</span><span class="code-eye" aria-hidden="true">👁️</span></button>`;
   if (isSpectator()) return `<div class="header tv display-header"><div class="header-in">
-    <span class="header-start"><img class="app-icon sm" width="36" height="36" src="icons/icon-192.png?v=64" alt="" aria-hidden="true" decoding="async">${codeBtn}</span>
+    <span class="header-start"><img class="app-icon sm" width="36" height="36" src="icons/icon-192.png?v=65" alt="" aria-hidden="true" decoding="async">${codeBtn}</span>
     <span class="header-mid">${conn}<span class="chip display-chip">شاشة عرض فقط</span></span>
     <span class="header-end">${presenceBarHtml()}<button class="tool-btn fullscreen-btn" onclick="MG.fullscreen()">ملء الشاشة</button></span>
   </div></div>`;
   return `<div class="header ${ui.tv ? 'tv' : ''}"><div class="header-in">
-    <span class="header-start"><img class="app-icon sm" width="36" height="36" src="icons/icon-192.png?v=64" alt="" aria-hidden="true" decoding="async">${codeBtn}</span>
+    <span class="header-start"><img class="app-icon sm" width="36" height="36" src="icons/icon-192.png?v=65" alt="" aria-hidden="true" decoding="async">${codeBtn}</span>
     <span class="header-mid header-status">${conn}${presenceBarHtml()}</span>
     <span class="header-end">
       ${amAnyHost() ? `<button class="tool-btn games-btn ${S.phase === 'lobby' ? 'on' : ''}" onclick="MG.goToLobby()" title="العودة لاختيار الألعاب دون تفكيك الغرفة أو فقدان الجولة">الألعاب</button>` : ''}
@@ -4626,10 +4698,10 @@ function renderInner() {
   document.body.classList.toggle('draw-lock', !!drawPlay);
   // أداء شاشة اللعب: إلغاء الظلال/البلور الثقيل أثناء الألعاب واللوحة فقط
   document.body.classList.toggle('play-screen', S.phase === 'game' || S.phase === 'board');
-  const wrapHtml = `<div class="wrap ${ui.tv ? 'tv stage' : 'remote'} ${isSpectator() ? 'display-stage' : ''} ${S.phase === 'lobby' ? 'lobby-wrap' : ''} ${drawPlay ? 'draw-wrap' : ''}">${body}</div>`;
+  const wrapHtml = `<div class="wrap ${ui.tv ? 'tv stage' : 'remote'} ${isSpectator() ? 'display-stage' : ''} ${S.phase === 'lobby' ? 'lobby-wrap' : ''} ${drawPlay ? 'draw-wrap' : ''}">${reactionBarHtml()}${body}</div>`;
   const fullHtml = (drawPlay
     ? `<div class="draw-shell">${headerHtml()}${wrapHtml}</div>` + bottomBarHtml()
-    : headerHtml() + wrapHtml + bottomBarHtml()) + reactionBarHtml() + navHtml();
+    : headerHtml() + wrapHtml + bottomBarHtml()) + navHtml();
   // نفس HTML = لا لمس DOM (لا تخطيط/صور/تركيز)؛ afterRender يعالج نسخة الرسمة فقط
   if (fullHtml !== lastAppHtml) { lastAppHtml = fullHtml; setAppHtml(fullHtml); }
   if (S.phase === 'podium') { saveSessionHistory(false); checkPodiumAchievements(false); }
@@ -4701,7 +4773,7 @@ function homePreviewSheetHtml() {
 }
 function homeHtml() {
   if (isSpectator()) return `<div class="wrap tv display-stage display-home">
-    <div class="hero"><img class="app-icon lg" src="icons/icon-192.png?v=64" alt="أيقونة ألعاب المجلس الجماعية" decoding="async" fetchpriority="high">
+    <div class="hero"><img class="app-icon lg" src="icons/icon-192.png?v=65" alt="أيقونة ألعاب المجلس الجماعية" decoding="async" fetchpriority="high">
       <h1>شاشة التلفزيون</h1>
       <p class="muted">شاشة عرض فقط — ما تنحسب كلاعب ولا تحتاج اسمًا أو إيموجي</p></div>
     ${ui.joinError ? `<div class="card center" style="border-color:var(--red)">${esc(ui.joinError)}</div>` : ''}
@@ -4717,7 +4789,7 @@ function homeHtml() {
   const sv = savedRoom(), bak = hostBackup();
   return `<div class="wrap home-wrap home-simple">
     <div class="home-hero-compact">
-      <img class="app-icon home-hero-icon" src="icons/icon-192.png?v=64" alt="أيقونة ألعاب المجلس الجماعية" decoding="async" fetchpriority="high">
+      <img class="app-icon home-hero-icon" src="icons/icon-192.png?v=65" alt="أيقونة ألعاب المجلس الجماعية" decoding="async" fetchpriority="high">
       <div class="home-hero-text">
         <h1>ألعاب المجلس الجماعية</h1>
         <p class="hero-sub">17 لعبة جماعية · بدون تسجيل ${seasonBadgeHtml()}</p>
@@ -5101,7 +5173,7 @@ function hotPotatoSettingsHtml(where) {
     return `<div class="card letters-settings"><h3>💣 إعدادات «العدّاد العكسي»</h3>
       <p class="muted">الجولات: <span class="num">${S.rounds}</span> · مؤقت كل دور: <span class="num">${cfg.dur}</span> ثانية ·
       العقوبة: ${cfg.penalty === 'points' ? `خصم <span class="num">${cfg.points}</span> نقاط` : 'خروج من الجولة'}</p>
-      <p class="muted small">كل إجابة مقبولة +١ وتمرر العدّاد فورًا للي بعده داخل الموقع. الإجابة المكررة بعد التطبيع العربي تُرفض دون تمرير ولا عقوبة. ${rule}.</p></div>`;
+      <p class="muted small">كل إجابة مقبولة +١ وتمرر العدّاد فورًا للي بعده داخل الموقع. الإجابة المكررة أو الشاطحة عن الفئة تُرفض دون تمرير ولا عقوبة. ${rule}.</p></div>`;
   return `<div class="card letters-settings"><h3>💣 إعدادات «العدّاد العكسي»</h3>
     ${roundsSegHtml(where)}
     <label class="lbl">مدة مؤقت كل دور</label>
@@ -5113,7 +5185,7 @@ function hotPotatoSettingsHtml(where) {
     </div>
     ${cfg.penalty === 'points' ? `<label class="lbl">نقاط الخصم عند الانفجار</label>
     <div class="seg">${[2,3,5].map(n => `<button class="${cfg.points === n ? 'sel' : ''}" onclick="MG.setHotPotato({points:${n}})"><span class="num">${n}</span> نقاط</button>`).join('')}</div>` : ''}
-    <p class="muted small">كل إجابة مقبولة +١ وتمرر العدّاد فورًا للي بعده «داخل الموقع» فقط بترتيب ثابت. المكررة بعد التطبيع (القهوة = قهوة) تُرفض دون تمرير ولا عقوبة. ${rule}. صاحب الدور إن صار برا الموقع يُتخطى دون عقوبة.</p>
+    <p class="muted small">كل إجابة مقبولة +١ وتمرر العدّاد فورًا للي بعده «داخل الموقع» فقط بترتيب ثابت. المكررة بعد التطبيع (القهوة = قهوة) والشاطحة عن الفئة تُرفض دون تمرير ولا عقوبة. ${rule}. صاحب الدور إن صار برا الموقع يُتخطى دون عقوبة.</p>
   </div>`;
 }
 function hiveMindSettingsHtml(where) {
@@ -5149,7 +5221,7 @@ function hotAnswersHtml(g) {
   return `<div class="card hot-answers"><h3>الإجابات المقبولة (${list.length})</h3>
     <div class="row" style="flex-wrap:wrap;gap:6px">${list.map(a =>
       `<span class="chip">${a.emoji} ${esc(a.text)}</span>`).join('')}</div>
-    <p class="muted small">المكررة بعد التطبيع العربي تُرفض ولا تمرر العدّاد</p></div>`;
+    <p class="muted small">المكررة والشاطحة عن الفئة تُرفض ولا تمرر العدّاد</p></div>`;
 }
 function hotBoomHtml(g) {
   const ex = g.hot && g.hot.exploded;
@@ -5441,7 +5513,6 @@ function lettersReviewHtml(g) {
     ${g.revealNote ? `<div class="letters-stop-banner" data-letters-stop-banner role="status">${esc(g.revealNote)}</div>` : ''}
     <p class="muted center small">التصحيح تلقائي: معروفة ✅ · مو من الفئة ❌ · غير معروفة ❓ يراجعها المضيف. فريدة +10 · مكررة 🔁 +5 · غلط 0${mult === 2 ? ' (وتُضاعف في المجموع ×٢)' : ''}</p>
     ${pendingN ? `<div class="letters-stop-banner" role="status">❓ فيه ${pendingN} إجابة بانتظار تصحيح المضيف — نقاطها ما انحسمت، ولا انتقال للجولة التالية حتى يحسمها</div>` : ''}
-    ${reactionBarHtml(true)}
     <div class="letters-review-cards" data-letters-review>
       ${pids.map(pid => { const p = playerById(pid) || { emoji: '🙂', name: 'لاعب' };
         return `<section class="card letters-review-card" aria-label="إجابات ${esc(p.name)}">
@@ -6265,8 +6336,9 @@ const BOT_FIVE = [
   [/شنطة|حقيبة/, ['محفظة', 'مفاتيح', 'جوال', 'عطر', 'مناديل', 'قلم']],
 ];
 function botListItems(prompt, n) {
+  const bankItems = catBankItems(prompt);
   const hit = BOT_FIVE.find(([re]) => re.test(prompt || ''));
-  const pool = hit ? [...hit[1]] : ['قهوة', 'كبسة', 'جمل', 'باب', 'شمس', 'كتاب'];
+  const pool = bankItems && bankItems.length ? [...bankItems] : hit ? [...hit[1]] : ['قهوة', 'كبسة', 'جمل', 'باب', 'شمس', 'كتاب'];
   const out = [];
   while (out.length < Math.min(n, pool.length))
     out.push(pool.splice(Math.floor(Math.random() * pool.length), 1)[0]);
@@ -6565,7 +6637,7 @@ function botTick() {
     if (!botDue(inst + ':hot:' + g.hot.turnId, botDelay(c.lv === 'easy' ? 0.75 : 0.45))) return;
     const used = new Set((g.hot.answers || []).map(a => a.key));
     const items = botListItems(g.prompt, 6).concat(botCommonAnswer(g.prompt));
-    const answer = items.find(x => !used.has(hiveKey(x))) || botPick(items) + ' ' + Math.floor(Math.random() * 90 + 10);
+    const answer = items.find(x => !used.has(hiveKey(x)) && catAnswerOk(g.prompt, x)) || (catBankItems(g.prompt) || items).find(x => !used.has(hiveKey(x))); if (!answer) return;
     botAct(bot, 'hot-answer', { text: answer, turnId: g.hot.turnId, roundId: g.roundId || inst });
     return;
   }
@@ -6741,7 +6813,7 @@ function normalizeAvatar(id) {
 }
 function avatarImg(id) {
   const a = AVATARS.find(x => x.id === normalizeAvatar(id)); if (!a) return '';
-  return `<img class="avatar-img" src="avatars/${a.id}.webp?v=64" alt="" width="256" height="256" decoding="async" loading="lazy" onerror="this.remove()">`;
+  return `<img class="avatar-img" src="avatars/${a.id}.webp?v=65" alt="" width="256" height="256" decoding="async" loading="lazy" onerror="this.remove()">`;
 }
 me.avatar = normalizeAvatar(me.avatar);
 function playerAvatarHtml(p, cls) {
@@ -6760,18 +6832,14 @@ function fxLayer() {
   if (!el) { el = document.createElement('div'); el.id = 'fx-layer'; el.setAttribute('aria-hidden', 'true'); document.body.appendChild(el); }
   return el;
 }
-function reactionBarHtml(inline) {
-  // في اللوبي التفاعلات تبويب/شاشة في الشريط فلا زر عائم يغطي العجلة؛
-  // أثناء الجولة والتتويج يبقى الزر العائم واضحًا، إلا مراجعة «اسم حيوان جماد»:
-  // هناك الزر داخل تدفق الصفحة أعلى الكروت فلا يحجب خلية ولا زر حسم للمضيف.
+function reactionBarHtml() {
+  // v65: داخل تدفق الصفحة أعلى المحتوى دائمًا — لا عائم يغطي حقلًا أو كرتًا.
   if (!S || isSpectator() || ui.tv || ui.screen === 'home' || S.phase === 'lobby') return '';
-  const lettersReview = !!(S.game && S.game.mech === 'letters' && S.game.sub === 'reveal');
-  if (lettersReview !== !!inline) return '';
   const open = !!ui.reactOpen;
-  return `<div class="react-dock ${inline ? 'react-dock-inline' : ''} ${open ? 'open' : ''}" data-react-dock>
+  return `<div class="react-dock react-dock-inline ${open ? 'open' : ''}" data-react-dock>
+    <button type="button" class="react-toggle" data-react-toggle onclick="MG.toggleReactions()" aria-expanded="${open}" aria-label="${open ? 'إغلاق التفاعلات' : 'فتح التفاعلات'}"><img class="react-toggle-img" src="icons/tab-reactions.webp?v=65" alt="" width="192" height="192" decoding="async" onerror="this.outerHTML='😂'"> تفاعلات <span class="react-chev" aria-hidden="true">${open ? '▾' : '▴'}</span></button>
     <div class="react-panel" data-react-panel role="group" aria-label="اختر تفاعلًا" ${open ? '' : 'hidden'}>${REACTIONS.map(e =>
       `<button type="button" class="react-btn" onclick="MG.react('${e}')" aria-label="إرسال تفاعل ${e}">${e}</button>`).join('')}</div>
-    <button type="button" class="react-toggle" data-react-toggle onclick="MG.toggleReactions()" aria-expanded="${open}" aria-label="${open ? 'إغلاق التفاعلات' : 'فتح التفاعلات'}"><img class="react-toggle-img" src="icons/tab-reactions.webp?v=64" alt="" width="192" height="192" decoding="async" onerror="this.outerHTML='😂'"> تفاعلات <span class="react-chev" aria-hidden="true">${open ? '▾' : '▴'}</span></button>
   </div>`;
 }
 function setReactionsOpen(open) {
@@ -7899,7 +7967,7 @@ if (location.hostname === 'localhost' || new URLSearchParams(location.search).ha
   get channelState() { return channel ? channel.state : null; }, cloudStatusText,
   render, renderSheet, syncWakeLock, cleanupRoomRuntime, AnswerInputBar, answerLocal, sendActReliable,
   drawState, drawRemote, applyDrawEvent, requestDrawSnapshot, paintDrawView, queueDrawFlush,
-  lettersLocal, spotLocal, letterTrapCfg, spotLieCfg, hotPotatoCfg, hiveMindCfg, hiveKey, trapJudgeText, trapNorm, rebuildScoresFromLedger, ensureScoreLedger, ensureGameLedgers, computeScoreBreakdown, applyScores, recordTournamentGame, requestRoundWord, ensureRoundWord, applyWordPriv, myWordReady, hostWordPayload, deliverRoundWord,
+  lettersLocal, spotLocal, catAnswerOk, catBankItems, letterTrapCfg, spotLieCfg, hotPotatoCfg, hiveMindCfg, hiveKey, trapJudgeText, trapNorm, rebuildScoresFromLedger, ensureScoreLedger, ensureGameLedgers, computeScoreBreakdown, applyScores, recordTournamentGame, requestRoundWord, ensureRoundWord, applyWordPriv, myWordReady, hostWordPayload, deliverRoundWord,
   get priv() { return priv; }, playerInSite, presenceGroups, notePresence, featuredGame, absentSince, get shadowHost() { return shadowHost; }, coHostIds, hostIds, amAnyHost, promoteSelf, modAction, scheduleHostSync, get privPendingWord() { return privPendingWord; }, get wordReq() { return wordReq; }, lettersKey, lettersValid, normLetters, lettersCfg, recomputeLettersJudge, applyLettersStop, flushLettersSubmit, hostAction,
   get renderError() { return renderError; },
   get wakeLockHeld() { return !!wakeLock; },

@@ -2154,3 +2154,31 @@ body.kb-open:has(.bottom-bar) .react-dock-inline{bottom:auto}
   grid-template-columns:repeat(auto-fit,minmax(min(190px,100%),1fr))}
 .tv .letters-review-cell,.display-stage .letters-review-cell{font-size:1.25rem;padding:14px}
 .tv .letters-review-cell .letters-cell-answer,.display-stage .letters-review-cell .letters-cell-answer{font-size:1.45rem}
+
+/* ===== v65: تفاعلات داخل التدفق + كيبورد لا يخفي الرسمة/الحقول + تنبيه لا يغطي الإجابات ===== */
+.react-dock,.react-dock-inline{position:static!important;inset:auto!important;bottom:auto!important;z-index:auto;
+  display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:8px;
+  width:100%;max-width:100%;margin:2px 0 10px}
+.react-dock .react-panel{order:2;flex:1 1 100%;justify-content:end;max-width:100%}
+body.kb-open .react-dock{display:none} /* أثناء الكتابة لا زر فوق الحقل أصلًا */
+.toast{top:calc(var(--safe-t,0px) + 118px);bottom:auto!important;max-width:min(92vw,430px);pointer-events:none}
+.notice{pointer-events:none}
+/* ألعاب الكتابة: السؤال يبقى، وحقل الإجابة وزر الإرسال ملتصقان فوق الكيبورد */
+body.kb-open .answer-bar{position:sticky;bottom:calc(var(--kb,0px) + 8px);z-index:30;
+  background:var(--bg,#171E6B);padding:8px 0;border-radius:16px}
+body.kb-open .prompt{scroll-margin-top:8px}
+@media(max-width:820px){
+  /* خمّن الرسمة مع الكيبورد: بلا هيدر/أزرار مضيف/جرس، الرسمة تنكمش فوق الحقل */
+  body.kb-open.draw-lock .draw-shell{overflow:hidden}
+  body.kb-open .draw-shell .header{display:none}
+  body.kb-open .draw-top .mod-bar,body.kb-open .draw-top [data-buzzer],
+  body.kb-open .draw-top .now-hint{display:none}
+  body.kb-open .draw-layout{height:100%;min-height:0}
+  body.kb-open .draw-body{min-height:0}
+  body.kb-open .draw-canvas-wrap{flex:1 1 0;min-height:0;max-height:none}
+  body.kb-open canvas.draw{max-height:100%}
+  body.kb-open .draw-guesses{max-height:3.2rem;margin-top:6px;padding:6px 12px}
+  body.kb-open .draw-answer{position:static;flex:0 0 auto;margin-top:6px;padding-bottom:6px}
+  body.kb-open .draw-prompt{font-size:1.1rem}
+  body.kb-open .draw-top .timer{font-size:1.3rem;margin-bottom:2px}
+}
