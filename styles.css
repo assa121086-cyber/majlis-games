@@ -2468,3 +2468,29 @@ button:focus-visible,input:focus-visible{outline:3px solid #FFC531;outline-offse
 .reveal-count.pop{animation:countPop74 .26s ease-out}
 @keyframes countPop74{0%{transform:translateX(-50%) scale(1.35)}100%{transform:translateX(-50%) scale(1)}}
 @media(prefers-reduced-motion:reduce){.reveal-count.pop{animation:none}}
+
+/* ===== v75: كل الإجابات ظاهرة + كيبورد لا يغطي المهم ===== */
+.guesses-scroll{max-height:11rem;overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch}
+.draw-stage-guesses .guesses-scroll{max-height:none;overflow:visible}
+.draw-stage-guesses.guesses-expanded .guesses-scroll{max-height:34dvh;overflow-y:auto}
+.guesses-toggle{min-height:36px;padding:4px 12px;font-size:.85rem;margin-inline-start:auto}
+.draw-guesses-head{display:flex;align-items:center;gap:8px}
+.hot-answers .row{max-height:9rem;overflow-y:auto;overscroll-behavior:contain}
+/* مع الكيبورد: عنوان اللعبة يختفي، المؤقت والسؤال مدمجان وباقيان فوق الحقل.
+   حساب 390×844 كيبورد 340 (مرئي 504): مؤقت ~44 + سؤال سطرين ~76 +
+   بطاقة شرح مدمجة ~64 + حقل 52 + زر 58 + حالة 24 + فجوات ~40 = ~358،
+   فيبقى السؤال والحقل والزر كلها فوق الكيبورد دون تمرير. */
+body.kb-open.play-screen .game-head{display:none}
+body.kb-open.play-screen .timer{font-size:1.35rem;margin:2px auto;padding:2px 14px}
+body.kb-open.play-screen .prompt{font-size:1.15rem;line-height:1.45;margin:4px 0;padding:10px 12px;max-height:7.5rem;overflow-y:auto}
+body.kb-open.play-screen .card{margin:8px 0;padding:12px}
+body.kb-open.play-screen .letter-big.trap-letter{font-size:2.6rem}
+body.kb-open.play-screen .hot-turn .hot-current{font-size:1.2rem}
+body.kb-open.play-screen .spot-form{gap:8px}
+body.kb-open.play-screen .spot-form .letter-field{flex-wrap:wrap}
+body.kb-open.play-screen .spot-input{min-height:48px}
+body.kb-open.play-screen .field{scroll-margin-top:8px}
+body.kb-open.play-screen .answer-bar{margin-top:6px}
+body.kb-open.play-screen .sent-status{margin-top:4px;min-height:0}
+body.kb-open.play-screen .letters-status{margin-top:8px}
+body.kb-open.play-screen .guesses-scroll{max-height:6.5rem}
