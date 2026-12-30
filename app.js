@@ -2932,7 +2932,7 @@ function gameIconHtml(g, cls) {
   if (!g) return '🎲';
   const id = g.mech || g.id;
   if (!GAME_ICON_IDS.has(id)) return g.icon || '🎲';
-  return `<img class="${cls || 'game-ic-img'}" src="games/${id}.webp?v=69" alt="" width="256" height="256" decoding="async" loading="lazy" onerror="this.outerHTML='${g.icon || '🎲'}'">`;
+  return `<img class="${cls || 'game-ic-img'}" src="games/${id}.webp?v=70" alt="" width="256" height="256" decoding="async" loading="lazy" onerror="this.outerHTML='${g.icon || '🎲'}'">`;
 }
 function mechOf(g) { return g.mech || g.id; }
 function pickPrompt(gameId, bank) {
@@ -4406,7 +4406,7 @@ function gameCatChips() {
     k === 'all' ? D.GAMES.length : D.GAMES.filter(g => (g.filter || []).includes(k)).length, em, ic]);
 }
 const catChipHtml = (k, t, n, sel, attr, fn, em, ic) =>
-  `<button class="filter-btn cat-chip ${sel ? 'sel' : ''}" ${attr}="${k}" aria-pressed="${!!sel}" onclick="MG.${fn}('${k}')"><img class="cat-chip-img" src="icons/${ic}.webp?v=69" alt="" width="192" height="192" decoding="async" onerror="this.outerHTML='<span class=\'cat-chip-em\' aria-hidden=\'true\'>${em}</span>'"><span>${t}</span> <span class="filter-count num">(${n})</span></button>`;
+  `<button class="filter-btn cat-chip ${sel ? 'sel' : ''}" ${attr}="${k}" aria-pressed="${!!sel}" onclick="MG.${fn}('${k}')"><img class="cat-chip-img" src="icons/${ic}.webp?v=70" alt="" width="192" height="192" decoding="async" onerror="this.outerHTML='<span class=\'cat-chip-em\' aria-hidden=\'true\'>${em}</span>'"><span>${t}</span> <span class="filter-count num">(${n})</span></button>`;
 // قائمة الألعاب المعروضة: فلتر تصنيف + بحث فوري + تثبيت آخر لعبة
 function shownGames() {
   const all = [...D.GAMES, ...((S && S.generated) || [])];
@@ -4425,7 +4425,7 @@ function navHtml() {
   if (!S || isSpectator() || ui.tv || ui.screen === 'home') return '';
   if (!['lobby', 'podium', 'board-podium', 'tournament-podium'].includes(S.phase)) return '';
   const tab = (id, icon, label) => {
-    const ic = `<img class="app-nav-img" src="icons/tab-${id === 'react' ? 'reactions' : id}.webp?v=69" alt="" width="192" height="192" decoding="async" onerror="this.outerHTML='<span class=\'app-nav-ic\'>${icon}</span>'">`;
+    const ic = `<img class="app-nav-img" src="icons/tab-${id === 'react' ? 'reactions' : id}.webp?v=70" alt="" width="192" height="192" decoding="async" onerror="this.outerHTML='<span class=\'app-nav-ic\'>${icon}</span>'">`;
     const on = S.phase === 'lobby' ? ui.navTab === id
       : id === 'react' ? !!ui.reactOpen
       : id === 'more' ? !!ui.moreOpen
@@ -4470,12 +4470,12 @@ function headerHtml() {
     ? `<button type="button" class="chip code-chip num" onclick="MG.openRoomCode()" title="كود الغرفة — اضغط لفتح بطاقة الدعوة" aria-label="كود الغرفة ${esc(S.code)}، افتح بطاقة الدعوة">${esc(S.code)}${metaIcon('copy')}</button>`
     : `<button type="button" class="chip code-chip code-chip-masked" onclick="MG.openRoomCode()" title="إظهار كود الغرفة" aria-label="كود الغرفة مخفي، اضغط للإظهار"><span aria-hidden="true">••••</span><span class="code-eye" aria-hidden="true">👁️</span></button>`;
   if (isSpectator()) return `<div class="header tv display-header"><div class="header-in">
-    <span class="header-start"><img class="app-icon sm" width="36" height="36" src="icons/icon-192.png?v=69" alt="" aria-hidden="true" decoding="async">${codeBtn}</span>
+    <span class="header-start"><img class="app-icon sm" width="36" height="36" src="icons/icon-192.png?v=70" alt="" aria-hidden="true" decoding="async">${codeBtn}</span>
     <span class="header-mid">${conn}<span class="chip display-chip">شاشة عرض فقط</span></span>
     <span class="header-end">${presenceBarHtml()}<button class="tool-btn fullscreen-btn" onclick="MG.fullscreen()">ملء الشاشة</button></span>
   </div></div>`;
   return `<div class="header ${ui.tv ? 'tv' : ''}"><div class="header-in">
-    <span class="header-start"><img class="app-icon sm" width="36" height="36" src="icons/icon-192.png?v=69" alt="" aria-hidden="true" decoding="async">${codeBtn}</span>
+    <span class="header-start"><img class="app-icon sm" width="36" height="36" src="icons/icon-192.png?v=70" alt="" aria-hidden="true" decoding="async">${codeBtn}</span>
     <span class="header-mid header-status">${conn}${presenceBarHtml()}</span>
     <span class="header-end">
       ${amAnyHost() ? `<button class="tool-btn games-btn ${S.phase === 'lobby' ? 'on' : ''}" onclick="MG.goToLobby()" title="العودة لاختيار الألعاب دون تفكيك الغرفة أو فقدان الجولة">الألعاب</button>` : ''}
@@ -4791,7 +4791,7 @@ function renderInner() {
   document.body.classList.toggle('play-screen', S.phase === 'game' || S.phase === 'board');
   syncHotPending();
   const wrapHtml = `<div class="wrap ${ui.tv ? 'tv stage' : 'remote'} ${isSpectator() ? 'display-stage' : ''} ${S.phase === 'lobby' ? 'lobby-wrap' : ''}">${alertSlotHtml()}${reactionBarHtml()}${body}</div>`;
-  // v69: أثناء جولة الرسم لا يُرسم أي شيء آخر إطلاقًا — الشاشة المستقلة فقط
+  // v69/v70: أثناء جولة الرسم لا يُرسم أي شيء آخر إطلاقًا — الشاشة المستقلة فقط
   const fullHtml = drawPlay ? body : headerHtml() + wrapHtml + bottomBarHtml() + navHtml();
   // نفس HTML = لا لمس DOM (لا تخطيط/صور/تركيز)؛ afterRender يعالج نسخة الرسمة فقط
   if (fullHtml !== lastAppHtml) { lastAppHtml = fullHtml; setAppHtml(fullHtml); }
@@ -4864,7 +4864,7 @@ function homePreviewSheetHtml() {
 }
 function homeHtml() {
   if (isSpectator()) return `<div class="wrap tv display-stage display-home">${alertSlotHtml()}
-    <div class="hero"><img class="app-icon lg" src="icons/icon-192.png?v=69" alt="أيقونة ألعاب المجلس الجماعية" decoding="async" fetchpriority="high">
+    <div class="hero"><img class="app-icon lg" src="icons/icon-192.png?v=70" alt="أيقونة ألعاب المجلس الجماعية" decoding="async" fetchpriority="high">
       <h1>شاشة التلفزيون</h1>
       <p class="muted">شاشة عرض فقط — ما تنحسب كلاعب ولا تحتاج اسمًا أو إيموجي</p></div>
     ${ui.joinError ? `<div class="card center" style="border-color:var(--red)">${esc(ui.joinError)}</div>` : ''}
@@ -4880,7 +4880,7 @@ function homeHtml() {
   const sv = savedRoom(), bak = hostBackup();
   return `<div class="wrap home-wrap home-simple">${alertSlotHtml()}
     <div class="home-hero-compact">
-      <img class="app-icon home-hero-icon" src="icons/icon-192.png?v=69" alt="أيقونة ألعاب المجلس الجماعية" decoding="async" fetchpriority="high">
+      <img class="app-icon home-hero-icon" src="icons/icon-192.png?v=70" alt="أيقونة ألعاب المجلس الجماعية" decoding="async" fetchpriority="high">
       <div class="home-hero-text">
         <h1>ألعاب المجلس الجماعية</h1>
         <p class="hero-sub">17 لعبة جماعية · بدون تسجيل ${seasonBadgeHtml()}</p>
@@ -5667,7 +5667,7 @@ function nowHintHtml(g) {
   return t ? `<div class="now-hint" role="status">👈 ${t}</div>` : '';
 }
 
-// v69 حل جذري: جولة الرسم شاشة مستقلة ملء المنطقة المرئية، لا صفحة طويلة.
+// v69/v70 حل جذري: جولة الرسم شاشة مستقلة ملء المنطقة المرئية، لا صفحة طويلة.
 // لا هيدر ولا بانر ولا أزرار مضيف ولا تفاعلات عائمة في طريق اللوحة؛
 // شريط علوي واحد + لوحة مرنة + أدوات/حقل أسفل المرئي، بلا تمرير إطلاقًا.
 function drawStageHtml(g) {
@@ -5705,7 +5705,8 @@ function drawStageHtml(g) {
       ? AnswerInputBar({ id: 'guess-in', placeholder: 'اكتب تخمينك', label: 'تخمين', rowCls: 'draw-stage-answer' })
       : '<div class="draw-stage-watch">👀 تتفرج هذه الجولة وتدخل من التالية</div>';
   const more = ui.moreOpen
-    ? `<div class="draw-stage-more" role="menu">
+    ? `<div class="draw-stage-more-backdrop" onclick="MG.toggleMore()" aria-hidden="true"></div>
+       <div class="draw-stage-more" role="menu">
          <button type="button" class="tool-btn" onclick="MG.toggleMore()">✕ إغلاق</button>
          ${buzzerToggleHtml()}
          ${amAnyHost() ? '<button type="button" class="tool-btn" onclick="MG.skipTurn()">⏭️ تجاوز دور عالق</button>' : ''}
@@ -6308,13 +6309,25 @@ function initDrawCanvas() {
   paintStrokes(drawCtx, drawState.strokes, cv.width, cv.height);
   const pos = e => { const r = cv.getBoundingClientRect();
     return { x: (e.clientX - r.left) / r.width * cv.width, y: (e.clientY - r.top) / r.height * cv.height }; };
-  cv.onpointerdown = e => { if (drawState.drawing || !myWordReady(currentDrawGame())) return; // لا رسم قبل وصول الكلمة drawState.pointerId = e.pointerId; try { cv.setPointerCapture(e.pointerId); } catch (err) {}
+  cv.onpointerdown = e => {
+    if (drawState.drawing || !myWordReady(currentDrawGame())) return; // لا رسم قبل وصول الكلمة
+    e.preventDefault();
+    drawState.pointerId = e.pointerId;
+    try { cv.setPointerCapture(e.pointerId); } catch (err) {}
     drawState.cur = { id: uid() + '-' + (drawState.nextStroke++), color: drawState.color, size: drawState.size, pts: [pos(e)], sent: 0 };
-    drawState.drawing = true; queueDrawFlush(); };
+    drawState.drawing = true;
+    drawStroke(drawCtx, drawState.cur); // نقطة البداية تظهر فورًا حتى بلا حركة
+    queueDrawFlush();
+  };
   cv.onpointermove = e => { const cur = drawState.cur; if (!cur || e.pointerId !== drawState.pointerId) return;
-    const last = cur.pts[cur.pts.length - 1]; const p = pos(e);
-    if (last && Math.hypot(p.x - last.x, p.y - last.y) < 2) return;
-    cur.pts.push(p); drawStroke(drawCtx, cur, true); queueDrawFlush(); };
+    e.preventDefault();
+    const evs = (e.getCoalescedEvents && e.getCoalescedEvents().length) ? e.getCoalescedEvents() : [e];
+    evs.forEach(ev => {
+      const last = cur.pts[cur.pts.length - 1]; const p = pos(ev);
+      if (last && Math.hypot(p.x - last.x, p.y - last.y) < 2) return;
+      cur.pts.push(p); drawStroke(drawCtx, cur, true);
+    });
+    queueDrawFlush(); };
   const endStroke = e => { if (e && drawState.pointerId != null && e.pointerId !== drawState.pointerId) return; const cur = drawState.cur; if (!cur) return; drawState.pointerId = null;
     queueDrawFlush(true);
     drawState.strokes.push(cur); drawState.cur = null; drawState.drawing = false;
@@ -6886,10 +6899,15 @@ function botTick() {
       const word = (H.secret && H.secret.word) || '';
       const bank = g.mech === 'draw' ? (D.BANKS.draw || []) : Object.keys(BOT_FORBIDDEN_CLUES);
       const wrongs = bank.filter(w => norm(w) !== norm(word));
-      if (botDue(inst + ':guess1:' + bot.id, botDelay(1.1))) {
+      // لا تخمين كمبيوتر على لوحة فارغة: ينتظر خطوطًا مرئية فعلًا عند المضيف
+      const drawPts = g.mech === 'draw'
+        ? ((H.drawSync && H.drawSync.key === g.drawKey ? H.drawSync.strokes : []) || [])
+            .reduce((n, st) => n + ((st.p || []).length / 2), 0)
+        : 999;
+      if (drawPts >= 14 && botDue(inst + ':guess1:' + bot.id, botDelay(1.1))) {
         const hit = botRoll(c.acc * 0.75);
         botAct(bot, 'answer', { text: hit ? word : botPick(wrongs) });
-      } else if (botDue(inst + ':guess2:' + bot.id, botDelay(2.2))) {
+      } else if (drawPts >= 30 && botDue(inst + ':guess2:' + bot.id, botDelay(2.2))) {
         const hit = botRoll(c.acc);
         botAct(bot, 'answer', { text: hit ? word : botPick(wrongs) });
       }
@@ -6976,7 +6994,7 @@ function normalizeAvatar(id) {
 }
 function avatarImg(id) {
   const a = AVATARS.find(x => x.id === normalizeAvatar(id)); if (!a) return '';
-  return `<img class="avatar-img" src="avatars/${a.id}.webp?v=69" alt="" width="256" height="256" decoding="async" loading="lazy" onerror="this.remove()">`;
+  return `<img class="avatar-img" src="avatars/${a.id}.webp?v=70" alt="" width="256" height="256" decoding="async" loading="lazy" onerror="this.remove()">`;
 }
 me.avatar = normalizeAvatar(me.avatar);
 function playerAvatarHtml(p, cls) {
@@ -7000,7 +7018,7 @@ function reactionBarHtml() {
   if (!S || isSpectator() || ui.tv || ui.screen === 'home' || S.phase === 'lobby') return '';
   const open = !!ui.reactOpen;
   return `<div class="react-dock react-dock-inline ${open ? 'open' : ''}" data-react-dock>
-    <button type="button" class="react-toggle" data-react-toggle onclick="MG.toggleReactions()" aria-expanded="${open}" aria-label="${open ? 'إغلاق التفاعلات' : 'فتح التفاعلات'}"><img class="react-toggle-img" src="icons/tab-reactions.webp?v=69" alt="" width="192" height="192" decoding="async" onerror="this.outerHTML='😂'"> تفاعلات <span class="react-chev" aria-hidden="true">${open ? '▾' : '▴'}</span></button>
+    <button type="button" class="react-toggle" data-react-toggle onclick="MG.toggleReactions()" aria-expanded="${open}" aria-label="${open ? 'إغلاق التفاعلات' : 'فتح التفاعلات'}"><img class="react-toggle-img" src="icons/tab-reactions.webp?v=70" alt="" width="192" height="192" decoding="async" onerror="this.outerHTML='😂'"> تفاعلات <span class="react-chev" aria-hidden="true">${open ? '▾' : '▴'}</span></button>
     <div class="react-panel" data-react-panel role="group" aria-label="اختر تفاعلًا" ${open ? '' : 'hidden'}>${REACTIONS.map(e =>
       `<button type="button" class="react-btn" onclick="MG.react('${e}')" aria-label="إرسال تفاعل ${e}">${e}</button>`).join('')}</div>
   </div>`;
@@ -7008,7 +7026,7 @@ function reactionBarHtml() {
 function setReactionsOpen(open) {
   ui.reactOpen = !!open;
   const dock = document.querySelector('[data-react-dock]');
-  // شاشة الرسم v69: صف التفاعلات يُرسم شرطيًا، فالفتح/الإغلاق يحتاج إعادة رسم
+  // شاشة الرسم v70: صف التفاعلات يُرسم شرطيًا، فالفتح/الإغلاق يحتاج إعادة رسم
   if (!dock || dock.classList.contains('draw-stage-react') || document.querySelector('[data-draw-stage]')) { render(); return; }
   dock.classList.toggle('open', ui.reactOpen);
   const panel = dock.querySelector('[data-react-panel]');

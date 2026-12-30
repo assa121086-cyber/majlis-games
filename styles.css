@@ -2226,7 +2226,7 @@ body.kb-open .alert-slot{min-height:0} /* أثناء الكتابة لا فرا�
 }
 
 
-/* ===== v69: شاشة رسم مستقلة ملء المنطقة المرئية — حل جذري لا ترقيع =====
+/* ===== v69/v70: شاشة رسم مستقلة ملء المنطقة المرئية — حل جذري لا ترقيع =====
    الحاوية ثابتة بارتفاع visualViewport الفعلي وإزاحته، بلا تمرير صفحة.
    الشريط 48 + اللوحة مرنة + التخمينات 34 + الحقل/الأدوات 56، وكلها
    داخل المرئي حتى مع كيبورد آيفون (844-340=504: تبقى للوحة ~350). */
@@ -2271,18 +2271,23 @@ body.kb-open .draw-stage-react{display:none}
   text-overflow:ellipsis;background:var(--card);border:2px solid var(--line);
   border-radius:999px;padding:4px 10px;font-size:.88rem}
 .draw-accept{border:0;background:none;font-size:.95rem;padding:0 2px}
-.draw-stage-bottom{flex:0 0 auto}
+.draw-stage-bottom{flex:0 0 auto;min-height:54px}
 .draw-stage-tools{height:52px;display:flex;align-items:center;justify-content:center;
   gap:6px;flex-wrap:nowrap;overflow:hidden;margin:0}
 .draw-stage-tools .color-dot{width:36px;height:36px;flex:none}
 .draw-stage-tools .tool-btn{flex:none;min-height:44px;padding:8px 10px;white-space:nowrap}
-.draw-stage-answer{margin:0}
-.draw-stage-answer .answer-row{height:54px;display:flex;gap:8px;padding:0;margin:0}
-.draw-stage-answer .field{flex:1 1 auto;min-width:0;height:54px;font-size:16px;padding:10px 14px}
-.draw-stage-answer .answer-send{flex:none;height:54px;min-width:86px;padding:10px 16px;font-size:1.05rem}
-.draw-stage-answer .sent-status{margin:4px 0 0;font-size:.88rem}
+.draw-stage-answer{margin:0;position:relative;height:54px;flex:0 0 54px}
+/* الحقل والزر سطر واحد دائمًا: flex-wrap العام وwidth:100% للحقل كانا يلفّان الزر أسفل الشاشة */
+.draw-stage-answer .answer-row{height:54px;display:flex;flex-wrap:nowrap;gap:8px;padding:0;margin:0}
+.draw-stage-answer .field{flex:1 1 0;width:auto;min-width:0;height:54px;font-size:16px;padding:10px 14px}
+.draw-stage-answer .answer-send{flex:0 0 auto;height:54px;min-width:86px;padding:10px 16px;font-size:1.05rem}
+/* حالة الإرسال طبقة فوق السطر لا تدفع شيئًا ولا تُقص أسفل الشاشة */
+.draw-stage-answer .sent-status{position:absolute;bottom:calc(100% + 6px);inset-inline:0;margin:0;
+  min-height:0;font-size:.88rem;pointer-events:none;text-shadow:0 1px 6px rgba(0,0,0,.65)}
+.draw-stage-answer .sent-status[hidden]{display:none}
 .draw-stage-watch{height:48px;display:flex;align-items:center;justify-content:center;font-weight:700}
-.draw-stage-more{position:absolute;top:58px;inset-inline:10px;z-index:5;
+.draw-stage-more-backdrop{position:absolute;inset:0;z-index:4;background:rgba(5,8,20,.45)}
+.draw-stage-more{position:absolute!important;top:58px;inset-inline:10px;z-index:6;
   max-height:calc(100% - 68px);overflow-y:auto;display:flex;flex-direction:column;gap:8px;
   background:var(--card,#131A2A);border:3px solid var(--ink,#0B0F19);
   border-radius:18px;padding:12px;touch-action:pan-y}
