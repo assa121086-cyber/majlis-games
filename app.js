@@ -1370,7 +1370,7 @@ function hostAction({ type, from, data }) {
     let p = playerById(from);
     const safeEmoji = EMOJIS.includes(data.emoji) ? data.emoji : '🙂';
     const safeName = String(data.name || 'لاعب').replace(/[<>&"']/g, '').trim().slice(0, 24) || 'لاعب';
-    const safeAvatar = AVATARS.some(a => a.id === data.avatar) ? data.avatar : '';
+    const safeAvatar = normalizeAvatar(data.avatar);
     if (!p) { p = { id: from, name: safeName, emoji: safeEmoji, avatar: safeAvatar, score: 0, host: false, online: true }; S.players.push(p); }
     else { p.name = safeName; p.emoji = safeEmoji; p.avatar = safeAvatar; p.online = true; }
     if (S.tournament && S.tournament.active) initTournamentPlayer(from);
@@ -4208,12 +4208,12 @@ function headerHtml() {
     ? `<button type="button" class="chip code-chip num" onclick="MG.openRoomCode()" title="كود الغرفة — اضغط لفتح بطاقة الدعوة" aria-label="كود الغرفة ${esc(S.code)}، افتح بطاقة الدعوة">${esc(S.code)}${metaIcon('copy')}</button>`
     : `<button type="button" class="chip code-chip code-chip-masked" onclick="MG.openRoomCode()" title="إظهار كود الغرفة" aria-label="كود الغرفة مخفي، اضغط للإظهار"><span aria-hidden="true">••••</span><span class="code-eye" aria-hidden="true">👁️</span></button>`;
   if (isSpectator()) return `<div class="header tv display-header"><div class="header-in">
-    <span class="header-start"><img class="app-icon sm" width="36" height="36" src="icons/icon-192.png?v=53" alt="" aria-hidden="true" decoding="async">${codeBtn}</span>
+    <span class="header-start"><img class="app-icon sm" width="36" height="36" src="icons/icon-192.png?v=54" alt="" aria-hidden="true" decoding="async">${codeBtn}</span>
     <span class="header-mid">${conn}<span class="chip display-chip">شاشة عرض فقط</span></span>
     <span class="header-end">${presenceBarHtml()}<button class="tool-btn fullscreen-btn" onclick="MG.fullscreen()">ملء الشاشة</button></span>
   </div></div>`;
   return `<div class="header ${ui.tv ? 'tv' : ''}"><div class="header-in">
-    <span class="header-start"><img class="app-icon sm" width="36" height="36" src="icons/icon-192.png?v=53" alt="" aria-hidden="true" decoding="async">${codeBtn}</span>
+    <span class="header-start"><img class="app-icon sm" width="36" height="36" src="icons/icon-192.png?v=54" alt="" aria-hidden="true" decoding="async">${codeBtn}</span>
     <span class="header-mid header-status">${conn}${presenceBarHtml()}</span>
     <span class="header-end">
       ${amAnyHost() ? `<button class="tool-btn games-btn ${S.phase === 'lobby' ? 'on' : ''}" onclick="MG.goToLobby()" title="العودة لاختيار الألعاب دون تفكيك الغرفة أو فقدان الجولة">الألعاب</button>` : ''}
@@ -4236,7 +4236,7 @@ function moreMenuHtml(inScreen) {
     ${isHost && S.phase === 'lobby' ? item('MG.resetScores()', 'إعادة ضبط النقاط') : ''}
     ${amAnyHost() && S.phase === 'game' && S.game && S.game.sub === 'reveal' ? item('MG.next()', 'الجولة التالية') : ''}
     ${amAnyHost() ? item('MG.resyncRoom()', 'إعادة مزامنة الغرفة') : ''}
-    ${!isSpectator() ? `<div class="more-head">شخصيتي</div><div class="avatar-row">${AVATARS.map(a => `<button type="button" class="avatar-btn ${me.avatar === a.id ? 'sel' : ''}" onclick="MG.setAvatar('${a.id}')" aria-label="اختيار شخصية ${a.name}">${avatarSvg(a.id)}<span>${a.name}</span></button>`).join('')}<button type="button" class="avatar-btn ${!me.avatar ? 'sel' : ''}" onclick="MG.setAvatar('')" aria-label="استخدام الإيموجي فقط">${esc(me.emoji)}<span>إيموجي</span></button></div>` : ''}
+    ${!isSpectator() ? `<div class="more-head">شخصيتي</div><div class="avatar-row">${AVATARS.map(a => `<button type="button" class="avatar-btn ${me.avatar === a.id ? 'sel' : ''}" onclick="MG.setAvatar('${a.id}')" aria-label="اختيار شخصية ${a.name}">${avatarImg(a.id)}<span>${a.name}</span></button>`).join('')}<button type="button" class="avatar-btn ${!me.avatar ? 'sel' : ''}" onclick="MG.setAvatar('')" aria-label="استخدام الإيموجي فقط">${esc(me.emoji)}<span>إيموجي</span></button></div>` : ''}
     <div class="more-head">مظهر المجلس</div>
     ${item("MG.setTheme('majlis')", (ui.theme === 'majlis' ? '✓ ' : '') + 'ليلة المجلس', ui.theme === 'majlis' ? 'sel' : '')}
     ${item("MG.setTheme('oled')", (ui.theme === 'oled' ? '✓ ' : '') + 'أسود التلفزيون', ui.theme === 'oled' ? 'sel' : '')}
@@ -4548,7 +4548,7 @@ function homeGamesHtml() {
 }
 function homeHtml() {
   if (isSpectator()) return `<div class="wrap tv display-stage display-home">
-    <div class="hero"><img class="app-icon lg" src="icons/icon-192.png?v=53" alt="أيقونة ألعاب المجلس الجماعية" decoding="async" fetchpriority="high">
+    <div class="hero"><img class="app-icon lg" src="icons/icon-192.png?v=54" alt="أيقونة ألعاب المجلس الجماعية" decoding="async" fetchpriority="high">
       <h1>شاشة التلفزيون</h1>
       <p class="muted">شاشة عرض فقط — ما تنحسب كلاعب ولا تحتاج اسمًا أو إيموجي</p></div>
     ${ui.joinError ? `<div class="card center" style="border-color:var(--red)">${esc(ui.joinError)}</div>` : ''}
@@ -4563,7 +4563,7 @@ function homeHtml() {
   const homeFilters = gameCatChips();
   return `<div class="wrap home-wrap">
     ${authBarHtml()}
-    <div class="hero home-hero"><img class="app-icon lg" src="icons/icon-192.png?v=53" alt="أيقونة ألعاب المجلس الجماعية" decoding="async" fetchpriority="high">
+    <div class="hero home-hero"><img class="app-icon lg" src="icons/icon-192.png?v=54" alt="أيقونة ألعاب المجلس الجماعية" decoding="async" fetchpriority="high">
       <h1>ألعاب المجلس الجماعية</h1>
       <p class="hero-sub">17 لعبة جماعية · بدون تسجيل</p>${seasonBadgeHtml()}</div>
     ${ui.waiting ? `<div class="card center"><div class="waiting"><span class="dot"></span> جارٍ الاتصال بالغرفة <span class="num">${esc(ui.code.toUpperCase())}</span>...</div></div>` : ''}
@@ -4581,7 +4581,7 @@ function homeHtml() {
       </div>
       <div class="avatar-picker">
         <div class="lbl">شخصيتك في المجلس 🎭</div>
-        <div class="avatar-row">${AVATARS.map(a => `<button type="button" class="avatar-btn ${me.avatar === a.id ? 'sel' : ''}" onclick="MG.setAvatar('${a.id}')" aria-label="اختيار شخصية ${a.name}" aria-pressed="${me.avatar === a.id}">${avatarSvg(a.id)}<span>${a.name}</span></button>`).join('')}
+        <div class="avatar-row">${AVATARS.map(a => `<button type="button" class="avatar-btn ${me.avatar === a.id ? 'sel' : ''}" onclick="MG.setAvatar('${a.id}')" aria-label="اختيار شخصية ${a.name}" aria-pressed="${me.avatar === a.id}">${avatarImg(a.id)}<span>${a.name}</span></button>`).join('')}
         <button type="button" class="avatar-btn ${!me.avatar ? 'sel' : ''}" onclick="MG.setAvatar('')" aria-label="استخدام الإيموجي فقط">${me.emoji}<span>إيموجي</span></button></div>
       </div>
     </div>
@@ -5919,40 +5919,32 @@ function removePlayerData(pid) {
     if (Array.isArray(S.tournament.ledger)) S.tournament.ledger.forEach(e => { if (e.delta) delete e.delta[pid]; }); }
 }
 // ---------- v46: حماس المجلس (تفاعلات، أفاتار، إنجازات، عجلة، تحدي يومي) ----------
+// شخصيات عبدالله الـ16 (v54): صور خفيفة في avatars/، والبث معرّف فقط
 const AVATARS = [
-  { id:'av1', name:'الصقر', bg:'#2E9BFF', skin:'#F2C894', hair:'#2B2118', acc:'cap', cap:'#E83A6B' },
-  { id:'av2', name:'النجمة', bg:'#9B6BFF', skin:'#E8B07D', hair:'#171717', acc:'star', cap:'#FFC61A' },
-  { id:'av3', name:'الذيب', bg:'#10C98D', skin:'#C68642', hair:'#111111', acc:'shades', cap:'#111827' },
-  { id:'av4', name:'الوردة', bg:'#FF5D8F', skin:'#F6D2B3', hair:'#5B2C14', acc:'flower', cap:'#FF8FAB' },
-  { id:'av5', name:'الكابتن', bg:'#FFC61A', skin:'#8D5524', hair:'#000000', acc:'cap', cap:'#1F6FD6' },
-  { id:'av6', name:'الذكية', bg:'#00B8C9', skin:'#F2C894', hair:'#3B2314', acc:'glasses', cap:'#222222' },
-  { id:'av7', name:'البطل', bg:'#E83A6B', skin:'#E8B07D', hair:'#20140B', acc:'crown', cap:'#FFC61A' },
-  { id:'av8', name:'الدي جي', bg:'#5B5BD6', skin:'#C68642', hair:'#0F0F0F', acc:'phones', cap:'#FF5D6C' },
-  { id:'av9', name:'الرسامة', bg:'#7AC74F', skin:'#F6D2B3', hair:'#7A3B12', acc:'beret', cap:'#7A3B12' },
-  { id:'av10', name:'الفضائي', bg:'#26348F', skin:'#A7E8BD', hair:'#26348F', acc:'antenna', cap:'#7CFC9B' },
-  { id:'av11', name:'الشيف', bg:'#FF8A3D', skin:'#8D5524', hair:'#1A120B', acc:'chef', cap:'#F4F7FF' },
-  { id:'av12', name:'القرصان', bg:'#0E7490', skin:'#E8B07D', hair:'#2B2118', acc:'patch', cap:'#111827' },
+  { id:'panda', name:'باندا' }, { id:'dino', name:'ديناصور' },
+  { id:'cat', name:'قطة' }, { id:'owl', name:'بومة' },
+  { id:'fox', name:'ثعلب' }, { id:'robot', name:'روبوت' },
+  { id:'star', name:'نجمة' }, { id:'octopus', name:'أخطبوط' },
+  { id:'boy-blue', name:'ولد أزرق' }, { id:'boy-yellow', name:'ولد أصفر' },
+  { id:'grandpa', name:'جد' }, { id:'grandma', name:'جدة' },
+  { id:'gamer', name:'لاعب' }, { id:'girl-braids', name:'بنت الضفائر' },
+  { id:'woman-glasses', name:'نظارة' }, { id:'girl-gamer', name:'لاعبة' },
 ];
-function avatarSvg(id) {
-  const a = AVATARS.find(x => x.id === id); if (!a) return '';
-  const acc = {
-    cap:`<path d="M14 22a18 14 0 0 1 36 0z" fill="${a.cap}"/><rect x="10" y="21" width="44" height="5" rx="2.5" fill="${a.cap}"/>`,
-    star:`<path d="M46 8l2.2 4.6 5 .7-3.6 3.5.9 5-4.5-2.4-4.5 2.4.9-5-3.6-3.5 5-.7z" fill="${a.cap}" stroke="#7A4D00" stroke-width="1.4"/>`,
-    shades:`<rect x="17" y="29" width="30" height="8" rx="4" fill="#111827"/><path d="M17 31l-5-3M47 31l5-3" stroke="#111827" stroke-width="3"/>`,
-    flower:`<g fill="${a.cap}"><circle cx="47" cy="15" r="5"/><circle cx="53" cy="20" r="5"/><circle cx="41" cy="20" r="5"/></g><circle cx="47" cy="18" r="3.4" fill="#FFC61A"/>`,
-    glasses:`<circle cx="25" cy="33" r="6.5" fill="none" stroke="#222" stroke-width="2.6"/><circle cx="40" cy="33" r="6.5" fill="none" stroke="#222" stroke-width="2.6"/><path d="M31.5 33h2" stroke="#222" stroke-width="2.6"/>`,
-    crown:`<path d="M18 20l4-10 7 7 3-11 4 11 7-7 3 10z" fill="${a.cap}" stroke="#B8860B" stroke-width="1.6"/>`,
-    phones:`<path d="M15 38a17 17 0 0 1 34 0" fill="none" stroke="${a.cap}" stroke-width="5"/><rect x="11" y="36" width="8" height="14" rx="4" fill="${a.cap}"/><rect x="45" y="36" width="8" height="14" rx="4" fill="${a.cap}"/>`,
-    beret:`<ellipse cx="34" cy="17" rx="17" ry="7" fill="${a.cap}"/><rect x="31" y="8" width="5" height="5" rx="2" fill="${a.cap}"/>`,
-    antenna:`<path d="M32 14V6" stroke="${a.cap}" stroke-width="3"/><circle cx="32" cy="5" r="4" fill="${a.cap}"/>`,
-    chef:`<path d="M20 22a7 7 0 0 1 3-13 9 9 0 0 1 18 0 7 7 0 0 1 3 13z" fill="${a.cap}"/><rect x="19" y="20" width="26" height="6" rx="3" fill="${a.cap}"/>`,
-    patch:`<circle cx="40" cy="33" r="7" fill="#111827"/><path d="M16 22l31 14" stroke="#111827" stroke-width="3"/>`,
-  }[a.acc] || '';
-  return `<svg class="avatar-svg" viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="16" fill="${a.bg}"/><circle cx="32" cy="36" r="19" fill="${a.skin}"/><path d="M13 34a19 19 0 0 1 38 0l-4-12a20 13 0 0 0-30 0z" fill="${a.hair}"/><circle cx="25" cy="35" r="2.4" fill="#1B1B1B"/><circle cx="39" cy="35" r="2.4" fill="#1B1B1B"/><path d="M25 44q7 6 14 0" fill="none" stroke="#8A4B2A" stroke-width="3" stroke-linecap="round"/><circle cx="19" cy="42" r="3.4" fill="#FF9DB0" opacity=".75"/><circle cx="45" cy="42" r="3.4" fill="#FF9DB0" opacity=".75"/>${acc}</svg>`;
+// توافق رجعي: أفاتار SVG قديم محفوظ/مبثوث من جهاز قديم يُقابل أقرب شخصية
+const LEGACY_AVATARS = { av1:'owl', av2:'star', av3:'fox', av4:'girl-braids', av5:'boy-blue',
+  av6:'woman-glasses', av7:'dino', av8:'gamer', av9:'cat', av10:'robot', av11:'grandma', av12:'octopus' };
+function normalizeAvatar(id) {
+  if (AVATARS.some(a => a.id === id)) return id;
+  return LEGACY_AVATARS[id] || '';
 }
+function avatarImg(id) {
+  const a = AVATARS.find(x => x.id === normalizeAvatar(id)); if (!a) return '';
+  return `<img class="avatar-img" src="avatars/${a.id}.webp?v=54" alt="" width="256" height="256" decoding="async" loading="lazy" onerror="this.remove()">`;
+}
+me.avatar = normalizeAvatar(me.avatar);
 function playerAvatarHtml(p, cls) {
-  if (p && AVATARS.some(a => a.id === p.avatar))
-    return `<span class="${cls || ''} avatar-ic" aria-hidden="true">${avatarSvg(p.avatar)}</span>`;
+  if (p && normalizeAvatar(p.avatar))
+    return `<span class="${cls || ''} avatar-ic" aria-hidden="true">${avatarImg(p.avatar)}</span>`;
   return `<span class="${cls || ''}" aria-hidden="true">${esc((p && p.emoji) || '🙂')}</span>`;
 }
 function buzz(pattern) { if (ui.muted) return; try { if (navigator.vibrate) navigator.vibrate(pattern); } catch (e) {} }
