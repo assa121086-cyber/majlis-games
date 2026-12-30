@@ -2080,8 +2080,8 @@ body.kb-open:has(.board-start-bar) .react-dock{bottom:calc(176px + var(--kb,0px)
 .bot-controls-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:10px}
 .bot-controls-row{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
 .bot-add{min-height:44px;font-weight:800}
-.bot-level-seg{display:flex;gap:6px;flex:1;min-width:210px}
-.bot-level-seg button{flex:1;min-height:44px;border-radius:12px;border:2px solid rgba(255,255,255,.35);background:rgba(255,255,255,.08);color:#fff;font-weight:800}
+.bot-level-seg{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;flex:1;min-width:210px}
+.bot-level-seg button{width:100%;min-width:0;min-height:44px;padding-inline:6px;white-space:nowrap;border-radius:12px;border:2px solid rgba(255,255,255,.35);background:rgba(255,255,255,.08);color:#fff;font-weight:800}
 .bot-level-seg button.sel{background:#f6c453;color:#241243;border-color:#f6c453}
 .bot-controls-note{margin:10px 2px 0;color:#d8ccff}
 .bot-chat-row{padding:8px 4px;border-bottom:1px dashed rgba(127,127,127,.35);line-height:1.7}
@@ -2339,13 +2339,14 @@ body.kb-open.play-screen .letters-stop{bottom:calc(var(--kb,0px) + 8px)}
   overflow-x:auto;overflow-y:hidden;scrollbar-width:none;-webkit-overflow-scrolling:touch}
 .letters-stage-status::-webkit-scrollbar{display:none}
 .letters-stage-status .letters-status-chip{flex:none;padding:3px 10px;font-size:.82rem;white-space:nowrap}
-.letters-stage-bottom{position:relative;flex:0 0 56px;display:flex;gap:8px;align-items:stretch}
+.letters-stage-bottom{flex:0 0 auto;display:flex;flex-direction:column;gap:6px}
+.letters-stage-actions{display:flex;gap:8px;align-items:stretch;height:56px}
+.letters-stage-sent{flex:0 0 22px;height:22px;margin:0;display:flex;align-items:center;justify-content:center;font-size:.86rem;line-height:1.2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.letters-stage-sent[hidden]{display:flex;visibility:hidden}
 .letters-stage-stop{flex:2 1 0;min-width:0;height:56px;min-height:56px;margin:0;max-width:none;
   position:static;font-size:1.12rem;padding:8px 12px}
 .letters-host-close{flex:1 1 0;min-width:0;height:56px;min-height:44px;font-size:.9rem;padding:8px 6px}
-.letters-stage-bottom .sent-status{position:absolute;bottom:calc(100% + 4px);inset-inline:0;margin:0;
-  min-height:0;font-size:.86rem;pointer-events:none;text-shadow:0 1px 6px rgba(0,0,0,.65)}
-.letters-stage-bottom .sent-status[hidden]{display:none}
+/* v72: حالة الإرسال بسطر محجوز فوق الأزرار، لا طبقة فوق رقائق اللاعبين */
 @media(max-width:430px){.letters-stage-top .draw-stage-round{display:none}
   .letters-stage-field .letter-cat{flex-basis:80px;font-size:.9rem}}
 
@@ -2373,8 +2374,8 @@ button{-webkit-tap-highlight-color:transparent}
   opacity:.45;filter:grayscale(.55);box-shadow:none;cursor:not-allowed;transform:none}
 button:focus-visible,input:focus-visible{outline:3px solid #FFC531;outline-offset:2px}
 .seg button{flex:1 1 0;min-width:0}
-.sheet-actions>.btn,.judge-btns>.tool-btn,.letters-stage-bottom>.btn{flex:1 1 0;min-width:0}
-.letters-stage-bottom>.letters-stage-stop{flex-grow:2}
+.sheet-actions>.btn,.judge-btns>.tool-btn,.letters-stage-actions>.btn{flex:1 1 0;min-width:0}
+.letters-stage-actions>.letters-stage-stop{flex-grow:2}
 .room-actions,.home-sec-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
 .room-actions>.btn,.home-sec-grid>button{width:100%;min-width:0}
 .room-actions-single{grid-template-columns:1fr}
