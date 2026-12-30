@@ -1645,3 +1645,110 @@ body:has(.bottom-bar) .react-dock{bottom:calc(158px + var(--kb,0px) + var(--safe
   .letters-settings .letters-cat-chips{grid-template-columns:repeat(2,minmax(0,1fr))}
   .games-title-row .wheel-btn{padding:8px 12px;font-size:.92rem}
 }
+
+/* ===== v49: شريط سفلي + كرت المجلس الآن + بحث + تركيز + ثيم موسمي ===== */
+/* رقائق التصنيف تلتف لسطرين بدل قصّ عند حافة تمرير أفقي */
+.lobby-wrap .filters,.home-filters{flex-wrap:wrap;overflow:visible}
+.lobby-wrap .filter-btn,.home-filters .filter-btn{flex:0 1 auto;min-height:44px}
+/* زر التفاعلات أصغر قليلًا فلا يغطي عنوان بطاقة أثناء التمرير */
+.react-toggle{min-height:44px;padding:8px 14px;font-size:.92rem;gap:5px}
+
+/* 1) شريط تنقل سفلي كالتطبيقات — التكديس: شريط أسفل، بدء فوقه، تفاعلات فوق البدء */
+.app-nav{position:fixed;left:0;right:0;bottom:0;z-index:50;display:flex;gap:4px;
+  padding:6px 10px calc(6px + var(--safe-b));
+  background:linear-gradient(180deg,#1B2370,#12185C);border-top:3px solid var(--ink);
+  box-shadow:0 -8px 24px rgba(8,10,28,.45)}
+.app-nav-btn{flex:1;min-height:56px;border:2.5px solid transparent;border-radius:16px;background:transparent;
+  color:#C9D4FF;font-weight:900;font-size:.82rem;cursor:pointer;
+  display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;padding:4px 2px}
+.app-nav-ic{font-size:1.3rem;line-height:1.15}
+.app-nav-btn.sel{background:linear-gradient(180deg,#FFD84D,#FFC61A);color:var(--ink);border-color:var(--ink);
+  box-shadow:0 3px 0 var(--ink)}
+.app-nav-btn:active{transform:translateY(2px)}
+body.kb-open .app-nav{display:none} /* الكيبورد مفتوح: لا شريط يحجب الحقول */
+body:has(.app-nav) .bottom-bar{bottom:calc(74px + var(--safe-b) + var(--kb,0px))}
+body.kb-open:has(.app-nav) .bottom-bar{bottom:calc(var(--kb,0px) + 10px)}
+.react-dock{bottom:calc(90px + var(--kb,0px) + var(--safe-b))}
+body:has(.bottom-bar) .react-dock{bottom:calc(188px + var(--kb,0px) + var(--safe-b))}
+body.kb-open .react-dock{bottom:calc(104px + var(--kb,0px) + var(--safe-b))}
+body.kb-open:has(.bottom-bar) .react-dock{bottom:calc(160px + var(--kb,0px) + var(--safe-b))}
+.wrap.lobby-wrap,body:has(.bottom-bar) .wrap:not(.draw-wrap){padding-bottom:calc(304px + var(--safe-b) + var(--kb-offset,0px))}
+body:has(.app-nav) .wrap:not(.lobby-wrap):not(.draw-wrap):not(.home-wrap){padding-bottom:calc(216px + var(--safe-b) + var(--kb,0px))}
+body.play-screen .wrap:not(.draw-wrap){padding-bottom:calc(196px + var(--safe-b) + var(--kb,0px))}
+html{scroll-padding-bottom:calc(304px + var(--safe-b))}
+#sec-majlis,#sec-games,#sec-standings{scroll-margin-top:88px}
+body:has(.app-nav) .toast{bottom:calc(252px + var(--safe-b) + var(--kb,0px))}
+body:has(.app-nav) .notice{bottom:calc(214px + var(--safe-b) + var(--kb,0px))}
+@media(max-width:640px){
+  .app-nav{padding:5px 6px calc(5px + var(--safe-b))}
+  .app-nav-btn{min-height:54px;font-size:.78rem}
+  .react-dock{bottom:calc(88px + var(--kb,0px) + var(--safe-b))}
+  body:has(.bottom-bar) .react-dock{bottom:calc(190px + var(--kb,0px) + var(--safe-b))}
+  body.kb-open .react-dock{bottom:calc(108px + var(--kb,0px) + var(--safe-b))}
+  body.kb-open:has(.bottom-bar) .react-dock{bottom:calc(162px + var(--kb,0px) + var(--safe-b))}
+  .wrap.lobby-wrap,body:has(.bottom-bar) .wrap:not(.draw-wrap){padding-bottom:calc(308px + var(--safe-b) + var(--kb-offset,0px))}
+}
+@media(prefers-reduced-motion:reduce){.app-nav-btn:active{transform:none}}
+
+/* 2) كرت «المجلس الآن»: لاعبون ومضيفون ومزامنة وحالة في كرت واحد */
+.majlis-card{background:linear-gradient(180deg,#2B36A8,#1D2678);padding:14px}
+.majlis-head{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.majlis-head h2{margin:0;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.majlis-status{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:12px 0}
+.majlis-chip{display:inline-flex;align-items:center;gap:7px;min-height:44px;padding:8px 13px;
+  background:var(--panel-dark);border:2.5px solid var(--ink);border-radius:999px;
+  color:#fff;font-weight:800;font-size:.9rem}
+.majlis-status .tool-btn{min-height:44px}
+.majlis-card .players{display:flex;flex-direction:column;gap:7px}
+.focus-toggle.armed{background:linear-gradient(180deg,#FFD84D,#FFC61A);color:var(--ink)}
+
+/* 3) بحث فوري + آخر لعبة */
+.game-search-row{display:flex;gap:8px;margin-top:12px}
+.game-search{flex:1;min-width:0;min-height:52px}
+.game-search-clear{min-height:52px;white-space:nowrap;font-weight:900}
+.game-search-clear[hidden]{display:none}
+.games-empty{grid-column:1/-1;display:flex;flex-direction:column;align-items:center;gap:8px;
+  text-align:center;padding:28px 16px;background:linear-gradient(180deg,#232B7A,#171E5E);
+  border:3px dashed rgba(255,255,255,.45);border-radius:20px;color:#fff}
+.games-empty-ic{font-size:2.2rem}
+.games-empty .btn{min-height:48px}
+.last-badge{background:linear-gradient(180deg,#FFD84D,#FFC61A);color:var(--ink);border:2px solid var(--ink);font-weight:900}
+
+/* 5) ثيم موسمي: شارة + نقشات CSS فقط دون صور خارجية ودون إضعاف تباين */
+.season-badge{display:inline-flex;align-items:center;gap:6px;padding:6px 12px;border-radius:999px;
+  background:linear-gradient(180deg,#FFD84D,#FFC61A);color:var(--ink);border:2.5px solid var(--ink);
+  font-weight:900;font-size:.85rem;box-shadow:0 3px 0 var(--ink)}
+.home-hero .season-badge{margin-top:10px}
+body[data-season="ramadan"]{
+  background:
+    radial-gradient(circle at 88% 6%,rgba(255,214,90,.35) 0 26px,transparent 27px),
+    radial-gradient(circle at 91% 4%,rgba(10,42,52,.9) 0 22px,transparent 23px),
+    radial-gradient(rgba(255,214,90,.28) 1.6px,transparent 1.7px),
+    repeating-linear-gradient(45deg,rgba(255,255,255,.04) 0 2px,transparent 2px 44px),
+    repeating-linear-gradient(-45deg,rgba(255,255,255,.04) 0 2px,transparent 2px 44px),
+    linear-gradient(180deg,#0E3A45,#0A2A34 55%,#0B1E3A);
+  background-size:auto,auto,54px 54px,auto,auto,auto}
+body[data-season="ramadan"] .header{border-bottom-color:#FFC61A}
+body[data-season="ramadan"] .app-nav{background:linear-gradient(180deg,#12414E,#0A2A34)}
+body[data-season="eid"]{
+  background:
+    radial-gradient(rgba(255,214,90,.5) 2.4px,transparent 2.5px),
+    radial-gradient(rgba(255,93,143,.45) 2.4px,transparent 2.5px),
+    radial-gradient(rgba(46,230,200,.4) 2.4px,transparent 2.5px),
+    repeating-linear-gradient(45deg,rgba(255,255,255,.045) 0 2px,transparent 2px 44px),
+    repeating-linear-gradient(-45deg,rgba(255,255,255,.045) 0 2px,transparent 2px 44px),
+    linear-gradient(180deg,#2B1B6B,#171E6B 55%,#3A1454);
+  background-size:72px 72px,96px 96px,120px 120px,auto,auto,auto;
+  background-position:0 0,36px 48px,60px 20px,0 0,0 0,0 0}
+body[data-season="eid"] .header{border-bottom-color:#FF5D8F}
+body[data-season="winter"]{
+  background:
+    radial-gradient(rgba(214,238,255,.4) 2px,transparent 2.1px),
+    radial-gradient(rgba(160,210,255,.3) 1.5px,transparent 1.6px),
+    repeating-linear-gradient(45deg,rgba(255,255,255,.05) 0 2px,transparent 2px 44px),
+    repeating-linear-gradient(-45deg,rgba(255,255,255,.05) 0 2px,transparent 2px 44px),
+    linear-gradient(180deg,#16365E,#10264A 55%,#0B1B38);
+  background-size:64px 64px,44px 44px,auto,auto,auto;
+  background-position:0 0,22px 30px,0 0,0 0,0 0}
+body[data-season="winter"] .header{border-bottom-color:#9FD4FF}
+body[data-season="winter"] .app-nav{background:linear-gradient(180deg,#1B3F6E,#10264A)}
