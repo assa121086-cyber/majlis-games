@@ -43,6 +43,7 @@ const HOST_GRACE_MS = 12000; // مهلة سماح 12 ثانية قبل «برا 
 const absentSince = new Map(), absentTimers = new Map();
 function playerInSite(p) {
   if (!p) return false;
+  if (p.bot) return true; // الكمبيوتر دائمًا داخل الموقع
   if (p.id === me.id && !isSpectator()) return true;
   const present = ui._presentIds;
   if (present && present.has(p.id)) return true;
@@ -61,7 +62,7 @@ function presenceBarHtml() {
   const { inside, outside } = presenceGroups();
   const list = ui.presenceOpen ? `<div class="presence-list" data-presence-list>
       <div class="presence-col"><h4><span class="dot"></span> داخل الموقع (<span class="num">${inside.length}</span>)</h4>
-        ${inside.map(p => `<div class="presence-name">${p.emoji} ${esc(p.name)}${p.id === S.hostId ? ' 👑' : (coHostIds().includes(p.id) ? ' 🛡️' : '')}</div>`).join('') || '<div class="muted small">لا أحد</div>'}</div>
+        ${inside.map(p => `<div class="presence-name">${p.emoji} ${esc(p.name)}${botBadge(p)}${p.id === S.hostId ? ' 👑' : (coHostIds().includes(p.id) ? ' 🛡️' : '')}</div>`).join('') || '<div class="muted small">لا أحد</div>'}</div>
       <div class="presence-col"><h4><span class="dot off"></span> برا الموقع (<span class="num">${outside.length}</span>)</h4>
         ${outside.map(p => `<div class="presence-name out-name">${p.emoji} ${esc(p.name)} <span class="badge out-badge">برا</span></div>`).join('') || '<div class="muted small">الكل داخل 🎉</div>'}</div>
     </div>` : '';
@@ -95,6 +96,7 @@ function notePresence(present) {
   });
   if (!S) return false;
   S.players.forEach(p => {
+    if (p.bot) { if (isHost && p.online === false) { p.online = true; hostChanged = true; } return; } // لا حضور حقيقي له فلا يُوسم غائبًا
     if (present.has(p.id) || p.id === me.id) {
       if (isHost && p.online === false) { p.online = true; hostChanged = true; }
       return;
@@ -759,7 +761,7 @@ function newHostSecrets() { return { answers: {}, votes: {}, secret: {}, used: {
 function freshState(code) {
   return { v: 0, code, hostId: me.id, coHosts: [], phase: 'lobby',
     players: [{ id: me.id, name: me.name, emoji: me.emoji, avatar: me.avatar || '', score: 0, host: true, online: true }],
-    selected: 'majority', rounds: 3, generated: [], game: null, board: null, prevRanks: {}, activeRoundSnapshot: null, scoreLedger: [], gameLedgers: {}, scoreBreakdown: [],
+    selected: 'majority', rounds: 3, botLevel: 'medium', generated: [], game: null, board: null, prevRanks: {}, activeRoundSnapshot: null, scoreLedger: [], gameLedgers: {}, scoreBreakdown: [],
     lettersCfg: { dur: 60, stop: false, cats: [...LETTER_CATS_DEFAULT], excludeHard: true }, lettersUsed: [],
     letterTrapCfg: { mode: 'auto', letter: 'م', dur: 20 }, spotLieCfg: { domain: 'self', writeDur: 60, voteDur: 30 },
     hotPotatoCfg: { dur: 10, penalty: 'out', points: 3 }, hiveMindCfg: { cat: 'misc', dur: 30 },
@@ -769,7 +771,7 @@ function freshState(code) {
     stats: { games: {}, cats: {}, players: {}, teams: {} } };
 }
 // ---------- حتى 5 مضيفين: أساسي واحد + حتى 4 مساعدين ----------
-const coHostIds = () => (S && Array.isArray(S.coHosts) ? S.coHosts : []).filter(id => id && id !== S.hostId && S.players.some(p => p.id === id)).slice(0, 4);
+const coHostIds = () => (S && Array.isArray(S.coHosts) ? S.coHosts : []).filter(id => id && id !== S.hostId && S.players.some(p => p.id === id && !p.bot)).slice(0, 4); // الكمبيوتر لا يصير مضيفًا أبدًا
 const hostIds = () => S ? [S.hostId, ...coHostIds()] : [];
 const isAnyHostId = id => !!S && hostIds().includes(id);
 const amAnyHost = () => !isSpectator() && isAnyHostId(me.id);
@@ -1324,13 +1326,14 @@ function sendPriv(to, kind, data) {
   if (to === me.id) { priv[kind] = data; return; }
   if (channel) channel.send({ type: 'broadcast', event: 'priv', payload: { to, kind, data, from: me.id } });
 }
-function createRoom() {
+function createRoom(botCount) {
   myRole = 'player'; me.role = 'player'; me.isSpectator = false; ui.tv = false;
   if (!me.name.trim()) return toast('اكتب اسمك أولًا');
   saveIdentity();
   const chars = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
   const code = Array.from({length: 4}, () => chars[Math.floor(Math.random() * chars.length)]).join('');
   S = freshState(code); H = newHostSecrets(); priv = {}; lastSentView = null; patchesSinceFull = 0;
+  if (botCount) for (let i = 0; i < botCount; i++) addBotPlayer(); // لعب فردي: كمبيوتر جاهز من أول لحظة
   try { localStorage.setItem('mg-room', JSON.stringify({ code, host: true, at: Date.now() })); } catch (e) {}
   ui.screen = 'room'; saveHostBackup(true);
   connect(code, true); render();
@@ -1426,6 +1429,9 @@ async function copyText(t, msg) {
 // ---------- منطق المضيف: الأفعال ----------
 function playerById(id) { return S.players.find(p => p.id === id); }
 function activePlayers() { return S.players.filter(p => p.online !== false); }
+function isBotId(id) { const p = S && S.players.find(x => x.id === id); return !!(p && p.bot); }
+function botPlayers() { return S ? S.players.filter(p => p.bot) : []; }
+function botBadge(p) { return p && p.bot ? '<span class="bot-badge">🤖 كمبيوتر</span>' : ''; }
 function hostAction({ type, from, data }) {
   if (!S) return;
   if (type === 'join') {
@@ -1547,6 +1553,15 @@ function modAction(from, data) {
   switch (data.action) {
     case 'kick': hostKick(data.pid); return;
     case 'cleanup': hostCleanupAbsent(); return;
+    case 'add-bot': {
+      const bot = addBotPlayer();
+      if (!bot) { reject('وصلت حد لاعبي الكمبيوتر (٧) 🤖'); return; }
+      pushState(); scheduleHostSync(true); return;
+    }
+    case 'remove-bot': removeBotPlayer(data.pid); return;
+    case 'set-bot-level':
+      if (['easy','medium','hard'].includes(data.level)) { S.botLevel = data.level; pushState(); scheduleHostSync(true); }
+      return;
     case 'resync':
       scheduleFullPush(); hostDrawSnapshot('*');
       if (g && g.actorId) deliverRoundWord();
@@ -2761,7 +2776,7 @@ function gameIconHtml(g, cls) {
   if (!g) return '🎲';
   const id = g.mech || g.id;
   if (!GAME_ICON_IDS.has(id)) return g.icon || '🎲';
-  return `<img class="${cls || 'game-ic-img'}" src="games/${id}.webp?v=62" alt="" width="256" height="256" decoding="async" loading="lazy" onerror="this.outerHTML='${g.icon || '🎲'}'">`;
+  return `<img class="${cls || 'game-ic-img'}" src="games/${id}.webp?v=63" alt="" width="256" height="256" decoding="async" loading="lazy" onerror="this.outerHTML='${g.icon || '🎲'}'">`;
 }
 function mechOf(g) { return g.mech || g.id; }
 function pickPrompt(gameId, bank) {
@@ -2993,7 +3008,7 @@ function gameAction(type, from, data) {
     if (g.endsAt && Date.now() > g.endsAt + 1500) return; // بعد الوقت بمهلة شبكة قصيرة
     if (['who','truthlie','out'].includes(g.mech)) return; // ألعاب تصويت لا إجابة نصية
     if (g.mech === 'draw' || g.mech === 'forbidden') return guessAction(from, data.text);
-    if (g.mech === 'photo') { if (!/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(String(data.value || '')) || String(data.value).length > 400000) return; }
+    if (g.mech === 'photo') { if (!/^data:image\/(jpeg|png|webp|svg\+xml);base64,[A-Za-z0-9+/=]+$/.test(String(data.value || '')) || String(data.value).length > 400000) return; }
     else if (data.value == null || String(data.value).trim() === '') return; // إجابة فارغة لا تُحسب
     if (g.mech === 'auction' || g.mech === 'closest') {
       const num = Number(String(data.value).replace(/[٠-٩]/g, d => '٠١٢٣٤٥٦٧٨٩'.indexOf(d)));
@@ -3901,6 +3916,7 @@ function hostNext() {
 clearTimerRef('host');
 timers.host = setInterval(() => {
   if (!isHost || !S) return;
+  try { botTick(); } catch (e) { console.error('[majlis] bot', e); }
   const now = Date.now();
   if (S.phase === 'game' && S.game && S.game.mech === 'hotpotato') hotCheckOutside();
   if (S.phase === 'game' && S.game && S.game.endsAt && now >= S.game.endsAt) {
@@ -3983,7 +3999,7 @@ function startBoard() {
     let name = (n || TEAM_SUGGEST[i]).trim() || TEAM_SUGGEST[i];
     if (usedNames.has(name)) name = name + ' ' + (i + 1);
     usedNames.add(name);
-    return { name, emoji: TEAM_EMOJI[i], score: 0, doubleUsed: false, banUsed: false, doubleArmed: false };
+    return { name, emoji: TEAM_EMOJI[i], score: 0, doubleUsed: false, banUsed: false, doubleArmed: false, bot: i > 0 && botPlayers().length > 0 }; // مع الكمبيوتر: فريقك الأول وبقية الفرق كمبيوتر
   });
   cfg.values = [...cfg.values].map(v => Math.max(10, Math.min(1000, Number(v) || 100))).sort((a, b) => a - b);
   H.boardCells = {};
@@ -4227,7 +4243,7 @@ function gameCatChips() {
     k === 'all' ? D.GAMES.length : D.GAMES.filter(g => (g.filter || []).includes(k)).length, em, ic]);
 }
 const catChipHtml = (k, t, n, sel, attr, fn, em, ic) =>
-  `<button class="filter-btn cat-chip ${sel ? 'sel' : ''}" ${attr}="${k}" aria-pressed="${!!sel}" onclick="MG.${fn}('${k}')"><img class="cat-chip-img" src="icons/${ic}.webp?v=62" alt="" width="192" height="192" decoding="async" onerror="this.outerHTML='<span class=\'cat-chip-em\' aria-hidden=\'true\'>${em}</span>'"><span>${t}</span> <span class="filter-count num">(${n})</span></button>`;
+  `<button class="filter-btn cat-chip ${sel ? 'sel' : ''}" ${attr}="${k}" aria-pressed="${!!sel}" onclick="MG.${fn}('${k}')"><img class="cat-chip-img" src="icons/${ic}.webp?v=63" alt="" width="192" height="192" decoding="async" onerror="this.outerHTML='<span class=\'cat-chip-em\' aria-hidden=\'true\'>${em}</span>'"><span>${t}</span> <span class="filter-count num">(${n})</span></button>`;
 // قائمة الألعاب المعروضة: فلتر تصنيف + بحث فوري + تثبيت آخر لعبة
 function shownGames() {
   const all = [...D.GAMES, ...((S && S.generated) || [])];
@@ -4246,7 +4262,7 @@ function navHtml() {
   if (!S || isSpectator() || ui.tv || ui.screen === 'home') return '';
   if (!['lobby', 'podium', 'board-podium', 'tournament-podium'].includes(S.phase)) return '';
   const tab = (id, icon, label) => {
-    const ic = `<img class="app-nav-img" src="icons/tab-${id === 'react' ? 'reactions' : id}.webp?v=62" alt="" width="192" height="192" decoding="async" onerror="this.outerHTML='<span class=\'app-nav-ic\'>${icon}</span>'">`;
+    const ic = `<img class="app-nav-img" src="icons/tab-${id === 'react' ? 'reactions' : id}.webp?v=63" alt="" width="192" height="192" decoding="async" onerror="this.outerHTML='<span class=\'app-nav-ic\'>${icon}</span>'">`;
     const on = S.phase === 'lobby' ? ui.navTab === id
       : id === 'react' ? !!ui.reactOpen
       : id === 'more' ? !!ui.moreOpen
@@ -4291,12 +4307,12 @@ function headerHtml() {
     ? `<button type="button" class="chip code-chip num" onclick="MG.openRoomCode()" title="كود الغرفة — اضغط لفتح بطاقة الدعوة" aria-label="كود الغرفة ${esc(S.code)}، افتح بطاقة الدعوة">${esc(S.code)}${metaIcon('copy')}</button>`
     : `<button type="button" class="chip code-chip code-chip-masked" onclick="MG.openRoomCode()" title="إظهار كود الغرفة" aria-label="كود الغرفة مخفي، اضغط للإظهار"><span aria-hidden="true">••••</span><span class="code-eye" aria-hidden="true">👁️</span></button>`;
   if (isSpectator()) return `<div class="header tv display-header"><div class="header-in">
-    <span class="header-start"><img class="app-icon sm" width="36" height="36" src="icons/icon-192.png?v=62" alt="" aria-hidden="true" decoding="async">${codeBtn}</span>
+    <span class="header-start"><img class="app-icon sm" width="36" height="36" src="icons/icon-192.png?v=63" alt="" aria-hidden="true" decoding="async">${codeBtn}</span>
     <span class="header-mid">${conn}<span class="chip display-chip">شاشة عرض فقط</span></span>
     <span class="header-end">${presenceBarHtml()}<button class="tool-btn fullscreen-btn" onclick="MG.fullscreen()">ملء الشاشة</button></span>
   </div></div>`;
   return `<div class="header ${ui.tv ? 'tv' : ''}"><div class="header-in">
-    <span class="header-start"><img class="app-icon sm" width="36" height="36" src="icons/icon-192.png?v=62" alt="" aria-hidden="true" decoding="async">${codeBtn}</span>
+    <span class="header-start"><img class="app-icon sm" width="36" height="36" src="icons/icon-192.png?v=63" alt="" aria-hidden="true" decoding="async">${codeBtn}</span>
     <span class="header-mid header-status">${conn}${presenceBarHtml()}</span>
     <span class="header-end">
       ${amAnyHost() ? `<button class="tool-btn games-btn ${S.phase === 'lobby' ? 'on' : ''}" onclick="MG.goToLobby()" title="العودة لاختيار الألعاب دون تفكيك الغرفة أو فقدان الجولة">الألعاب</button>` : ''}
@@ -4348,6 +4364,8 @@ function moreMenuHtml(inScreen) {
   return `<div class="more-menu ${inScreen ? 'more-screen-menu' : ''}" role="menu">
     ${profile}
     ${group('الغرفة', roomRows)}
+    ${amAnyHost() ? group('لاعبو الكمبيوتر 🤖', botControlsHtml() + botPlayers().map(b =>
+      row(`MG.removeBot('${b.id}')`, '🤖', 'حذف ' + esc(b.name), 'ينسحب بأمان حتى وسط الجولة')).join('')) : ''}
     ${group('الصوت والمظهر', lookRows)}
     ${group('النتائج والسجل', resultsRows)}
     ${group('شخصيتي' + (selAvatar ? ` — ${selAvatar.name}` : ' — إيموجي'), avatarGrid)}
@@ -4403,7 +4421,7 @@ function leaderboardHtml() {
     const arrow = prev ? (prev > i + 1 ? '<span class="up">⬆️</span>' : prev < i + 1 ? '<span class="down">⬇️</span>' : '<span class="muted">➖</span>') : '';
     const inn = playerInSite(p);
     return `<div class="lb-row ${i === 0 ? 'first' : ''} ${inn ? '' : 'out-player'}" data-lb-row="${p.id}"><span class="rank num">${i + 1}</span>
-      ${playerAvatarHtml(p,'lb-avatar')}<span class="nm">${esc(p.name)}${p.id === me.id ? ' (أنت)' : ''} <span class="badge out-badge" data-out-badge="${p.id}" ${inn ? 'hidden' : ''}>برا الموقع</span></span>
+      ${playerAvatarHtml(p,'lb-avatar')}<span class="nm">${esc(p.name)}${botBadge(p)}${p.id === me.id ? ' (أنت)' : ''} <span class="badge out-badge" data-out-badge="${p.id}" ${inn ? 'hidden' : ''}>برا الموقع</span></span>
       ${arrow}<b class="num player-score">${fmtPts(p.score)}</b></div>`;
   }).join('')}</div>`;
 }
@@ -4683,7 +4701,7 @@ function homePreviewSheetHtml() {
 }
 function homeHtml() {
   if (isSpectator()) return `<div class="wrap tv display-stage display-home">
-    <div class="hero"><img class="app-icon lg" src="icons/icon-192.png?v=62" alt="أيقونة ألعاب المجلس الجماعية" decoding="async" fetchpriority="high">
+    <div class="hero"><img class="app-icon lg" src="icons/icon-192.png?v=63" alt="أيقونة ألعاب المجلس الجماعية" decoding="async" fetchpriority="high">
       <h1>شاشة التلفزيون</h1>
       <p class="muted">شاشة عرض فقط — ما تنحسب كلاعب ولا تحتاج اسمًا أو إيموجي</p></div>
     ${ui.joinError ? `<div class="card center" style="border-color:var(--red)">${esc(ui.joinError)}</div>` : ''}
@@ -4699,7 +4717,7 @@ function homeHtml() {
   const sv = savedRoom(), bak = hostBackup();
   return `<div class="wrap home-wrap home-simple">
     <div class="home-hero-compact">
-      <img class="app-icon home-hero-icon" src="icons/icon-192.png?v=62" alt="أيقونة ألعاب المجلس الجماعية" decoding="async" fetchpriority="high">
+      <img class="app-icon home-hero-icon" src="icons/icon-192.png?v=63" alt="أيقونة ألعاب المجلس الجماعية" decoding="async" fetchpriority="high">
       <div class="home-hero-text">
         <h1>ألعاب المجلس الجماعية</h1>
         <p class="hero-sub">17 لعبة جماعية · بدون تسجيل ${seasonBadgeHtml()}</p>
@@ -4723,6 +4741,8 @@ function homeHtml() {
         </div>
       </div>
       <button class="btn big create-btn home-create" onclick="MG.create()">أنشئ غرفة جديدة 🎲</button>
+      <button class="btn big bot-room-btn" onclick="MG.createBots()">🤖 العب ضد الكمبيوتر</button>
+      <p class="muted small center bot-room-note">لحالك؟ يدخل معك ٣ لاعبين كمبيوتر فورًا — وتقدر تدعو أهلك لنفس الغرفة بعدين</p>
       <div class="home-join">
         <label class="home-join-lbl" for="code-in">عندك كود غرفة؟ انضم به</label>
         <div class="join-row home-join-row">
@@ -4809,6 +4829,22 @@ function lobbyHtml() {
   </div>`;
   return lobbyRestHtml(ready, filters, shown, roomCard);
 }
+function botControlsHtml() {
+  const bots = botPlayers();
+  const lv = S.botLevel || 'medium';
+  const levels = [['easy','😊 سهل'],['medium','😐 متوسط'],['hard','🔥 صعب']];
+  if (!amAnyHost() && !bots.length) return '';
+  return `<div class="bot-controls" data-bot-controls>
+    <div class="bot-controls-head"><b>🤖 لاعبو الكمبيوتر</b><span class="badge amber"><span class="num">${bots.length}</span> من <span class="num">7</span></span></div>
+    ${amAnyHost() ? `<div class="bot-controls-row">
+      <button type="button" class="tool-btn bot-add" onclick="MG.addBot()" ${bots.length >= 7 ? 'disabled' : ''}>➕ أضف كمبيوتر</button>
+      <div class="seg bot-level-seg" role="group" aria-label="صعوبة الكمبيوتر">${levels.map(([k,t]) =>
+        `<button type="button" class="${lv === k ? 'sel' : ''}" aria-pressed="${lv === k}" onclick="MG.setBotLevel('${k}')">${t}</button>`).join('')}</div>
+    </div>
+    <p class="muted small bot-controls-note">الصعوبة تغيّر سرعة إجابتهم ودقتها — والبشر يقدرون ينضمون لنفس الغرفة ويكمل الكمبيوتر العدد.</p>`
+    : `<p class="muted small bot-controls-note">يلعب معكم كمبيوتر بمستوى ${lv === 'easy' ? 'سهل 😊' : lv === 'hard' ? 'صعب 🔥' : 'متوسط 😐'}</p>`}
+  </div>`;
+}
 function lobbyRestHtml(ready, filters, shown, roomCard) {
   const focus = !!ui.focusMode;
   const { inside, outside } = presenceGroups();
@@ -4834,11 +4870,13 @@ function lobbyRestHtml(ready, filters, shown, roomCard) {
     ${playerAvatarHtml(p,'em player-avatar')}<span class="nm player-name">${esc(p.name)}${p.id === S.hostId ? ' 👑' : (coHostIds().includes(p.id) ? ' <span class="badge cohost-badge">🛡️ مساعد</span>' : '')}${p.id === me.id ? ' (أنت)' : ''} <span class="badge out-badge" data-out-badge="${p.id}" ${inn ? 'hidden' : ''}>برا الموقع</span></span>
     <span class="dot ${inn ? '' : 'off'}" data-player-dot="${p.id}"></span>
     <b class="num player-score">${fmtPts(p.score)}</b>
-    ${isHost && p.id !== S.hostId ? (coHostIds().includes(p.id)
+    ${p.bot && amAnyHost() ? `<button class="tool-btn bot-remove" onclick="MG.removeBot('${p.id}')">حذف الكمبيوتر</button>` : ''}
+    ${isHost && !p.bot && p.id !== S.hostId ? (coHostIds().includes(p.id)
       ? `<button class="tool-btn" onclick="MG.toggleCoHost('${p.id}')">إزالة مساعد</button>`
       : (coHostIds().length < 4 ? `<button class="tool-btn" onclick="MG.toggleCoHost('${p.id}')">تعيين مساعد</button>` : '')) : ''}
-    ${amAnyHost() && p.id !== S.hostId && p.id !== me.id ? `<button class="tool-btn" onclick="MG.kick('${p.id}')">طرد</button>` : ''}
+    ${amAnyHost() && !p.bot && p.id !== S.hostId && p.id !== me.id ? `<button class="tool-btn" onclick="MG.kick('${p.id}')">طرد</button>` : ''}
   </div>`; }).join('')}</div>
+    ${botControlsHtml()}
   </section>
   ${!focus && ((S.excludedCount != null ? S.excludedCount : (S.excludedQuestionIds || []).length)) ? `<p class="muted small center excluded-note">${metaIcon('ban')} <span class="num">${S.excludedCount != null ? S.excludedCount : S.excludedQuestionIds.length}</span> سؤال من جولات سابقة مستبعد حتى لا يتكرر</p>` : ''}
   ${S.activeRoundSnapshot ? `<div class="card resume-card" role="region" aria-label="جولة غير مكتملة">
@@ -5618,7 +5656,7 @@ function gameHtml() {
     body = `<div class="prompt">${esc(g.mech === 'who' ? g.prompt : 'مين اللي برا السالفة؟ صوّتوا بسرية')}</div>
       <div class="vote-grid">${S.players.filter(p => !g.participants || g.participants.includes(p.id)).map(p =>
         `<button class="vote-btn ${mine ? 'sel' : ''}" ${mine || p.id === me.id ? 'disabled' : ''} onclick="MG.vote('${p.id}',this)">
-          ${playerAvatarHtml(p,'em vote-avatar')}${esc(p.name)}
+          ${playerAvatarHtml(p,'em vote-avatar')}${esc(p.name)}${botBadge(p)}
           <span class="vote-status" data-vote-status="${p.id}">${g.submitted.includes(p.id) ? 'صوّت ✅' : 'ينتظر ⏳'}</span></button>`).join('')}</div>
       <p class="center" data-vote-done ${mine ? '' : 'hidden'}>✅ وصل تصويتك</p>${submittedNote(g)}`;
   } else if (g.mech === 'truthlie') {
@@ -5636,6 +5674,8 @@ function gameHtml() {
       : `<div class="card center">جارٍ إرسال بطاقتك السرية... نطلبها تلقائيًا
          <div style="margin-top:10px"><button type="button" class="btn amber" onclick="MG.refetchCard()">🔁 إعادة جلب بطاقتي</button></div></div>`;
     if (isHost) body += `<p class="center muted">وصلت البطاقات: ${(g.cardAcks || []).length + 1} من ${g.participants ? g.participants.length : S.players.length} 📩</p>`;
+    if (g.chat && g.chat.length) body += `<div class="card bot-chat" aria-label="نقاش المجلس"><h3>💬 نقاش المجلس</h3>${g.chat.map(m =>
+      `<div class="bot-chat-row"><b>${esc(m.emoji)} ${esc(m.name)}:</b> ${esc(m.text)}</div>`).join('')}</div>`;
     body += `<p class="muted center">وقت النقاش — بعدها التصويت السري</p>
       ${amAnyHost() ? '<button class="btn big amber" onclick="MG.outVoteNow()">🗳️ بدء التصويت الآن</button>' : ''}`;
   } else if (g.mech === 'out' && g.sub === 'rescue') {
@@ -5897,7 +5937,7 @@ function boardHtml() {
     ${amAnyHost() ? '<p class="muted center">اضغط خانة لفتح سؤالها</p>' : '<p class="muted center">المضيف يختار الخانة — جهزوا إجاباتكم من الجوالات</p>'}`;
   }
   html += `<div class="teams pb28">${b.teams.map((t, i) => `<div class="team ${i === b.turn ? 'turn' : ''}">
-    <div class="tn">${t.emoji} ${esc(t.name)} ${b.bannedTeam === i ? '<span class="badge" style="background:#3A1520;color:#FF8A94">محروم 🚫</span>' : ''}
+    <div class="tn">${t.emoji} ${esc(t.name)}${t.bot ? ' <span class="bot-badge">🤖 كمبيوتر</span>' : ''} ${b.bannedTeam === i ? '<span class="badge" style="background:#3A1520;color:#FF8A94">محروم 🚫</span>' : ''}
       ${t.doubleArmed ? '<span class="badge amber">مضاعفة ×٢ مفعّلة</span>' : ''}</div>
     <div class="tp">${fmtPts(t.score)}</div>
     ${isHost && !ui.tv ? `<div class="tools">
@@ -5916,7 +5956,7 @@ function boardQuestionHtml(b) {
       <span class="chip">${o.catEmoji} ${esc(o.catTitle)}</span>
       ${(() => { const t = Math.floor((o.row || 0) / 2); const d = [['سهل','diff-easy'],['متوسط','diff-med'],['تحدي','diff-hard']][t] || ['سهل','diff-easy'];
         return `<span class="badge diff-badge ${d[1]}"><span class="num">${o.value}</span> نقطة · ${d[0]}</span>`; })()}
-      <span class="chip">دور ${b.teams[b.turn].emoji} ${esc(b.teams[b.turn].name)}</span>
+      <span class="chip">دور ${b.teams[b.turn].emoji} ${esc(b.teams[b.turn].name)}${b.teams[b.turn].bot ? ' 🤖' : ''}</span>
     </div>
     ${timerHtml(o.endsAt, o.dur, o.paused, o.remain)}
     ${o.timeUp ? '<p class="center" style="color:var(--red);font-weight:800">⏰ انتهى الوقت!</p>' : ''}
@@ -6088,6 +6128,592 @@ function removePlayerData(pid) {
   if (S.tournament) { delete S.tournament.scores[pid]; delete S.tournament.cards[pid];
     if (Array.isArray(S.tournament.ledger)) S.tournament.ledger.forEach(e => { if (e.delta) delete e.delta[pid]; }); }
 }
+// ---------- v63: لعب فردي ضد الكمبيوتر ----------
+// لاعبو الكمبيوتر لاعبون عاديون في S.players بشارة bot، وأفعالهم يحسمها
+// المضيف الأساسي وحده عبر نفس معالجات الأفعال البشرية، فالنقاط والأسرار
+// واكتمال الجولة كلها بنفس المنطق. مفاتيح الإنجاز في H.bot تُزامن للمساعدين،
+// فبعد الترقية لا يتكرر فعل ولا نقطة.
+const BOT_NAMES = ['روبو', 'فهيم', 'لمّاح', 'حكيم', 'سريع', 'نبيه', 'عبقري'];
+const BOT_AVATARS = ['robot', 'owl', 'fox', 'panda', 'dino', 'cat', 'octopus'];
+const BOT_MAX = 7;
+function addBotPlayer() {
+  if (!S || botPlayers().length >= BOT_MAX) return null;
+  const used = new Set(S.players.map(p => p.name));
+  const i = BOT_NAMES.findIndex(n => !used.has(n));
+  const idx = i >= 0 ? i : botPlayers().length;
+  const bot = { id: 'bot-' + uid(), name: BOT_NAMES[idx % BOT_NAMES.length],
+    emoji: '🤖', avatar: BOT_AVATARS[idx % BOT_AVATARS.length],
+    score: 0, online: true, bot: true };
+  S.players.push(bot);
+  return bot;
+}
+function removeBotPlayer(pid) {
+  const p = playerById(pid);
+  if (!p || !p.bot) return false;
+  const g = S.game;
+  if (g && S.phase === 'game') {
+    if (g.mech === 'hotpotato' && g.hot) {
+      const wasCurrent = g.hot.currentId === pid;
+      g.hot.alive = (g.hot.alive || []).filter(id => id !== pid);
+      g.hot.order = (g.hot.order || []).filter(id => id !== pid);
+      removePlayerData(pid);
+      if (wasCurrent && g.sub === 'play') {
+        const next = hotInsideAlive(g)[0];
+        if (next) hotStartTurn(g, next); else return finishHotRound('one-inside'), true;
+      }
+      if (!maybeCompleteRound()) pushState();
+      scheduleHostSync(true); return true;
+    }
+    const critical = (g.actorId === pid && g.sub === 'play') ||
+      (g.mech === 'out' && H.secret && H.secret.outId === pid && ['secret', 'vote'].includes(g.sub));
+    removePlayerData(pid);
+    if (critical) { revealRound(); scheduleHostSync(true); return true; } // صاحب الدور/البرا انسحب: تُقفل الجولة دون تعليق
+  } else removePlayerData(pid);
+  if (S.board && !botPlayers().length) S.board.teams.forEach(t => { t.bot = false; });
+  if (!maybeCompleteRound()) pushState();
+  scheduleHostSync(true);
+  return true;
+}
+function botCfg() {
+  const lv = (S && S.botLevel) || 'medium';
+  return lv === 'easy' ? { lv, acc: 0.45, min: 3800, max: 8500 }
+    : lv === 'hard' ? { lv, acc: 0.88, min: 1100, max: 3200 }
+    : { lv: 'medium', acc: 0.7, min: 2200, max: 5600 };
+}
+function botState() {
+  H.bot = H.bot || { done: {}, plan: {} };
+  H.bot.done = H.bot.done || {}; H.bot.plan = H.bot.plan || {};
+  return H.bot;
+}
+// جدولة فعل كمبيوتر مرة واحدة: أول مشاهدة تحدد موعدًا بشريًا متغيرًا،
+// والإنجاز يُقفل بالمفتاح قبل التنفيذ فلا يتكرر عند الترقية/إعادة الاتصال.
+function botDue(key, delayMs) {
+  const b = botState();
+  if (b.done[key]) return false;
+  if (!b.plan[key]) { b.plan[key] = Date.now() + delayMs; scheduleHostSync(); return false; }
+  if (Date.now() < b.plan[key]) return false;
+  b.done[key] = Date.now(); delete b.plan[key];
+  return true;
+}
+function botDelay(scale) {
+  const c = botCfg();
+  return Math.round((c.min + Math.random() * (c.max - c.min)) * (scale || 1));
+}
+function botRoll(p) { return Math.random() < p; }
+function botPick(arr) { return arr[Math.floor(Math.random() * arr.length)]; }
+function botHash(str) { let h = 0; for (const ch of String(str || '')) h = (h * 31 + ch.codePointAt(0)) >>> 0; return h; }
+function botAct(bot, type, data) {
+  hostAction({ type, from: bot.id, role: 'player', isSpectator: false,
+    data: { ...(data || {}), _inst: S.game ? S.game.instanceId : undefined } });
+}
+// بنوك إجابات عربية بحسب كلمات السؤال (أشهر إجابة أولًا)
+const BOT_COMMON = [
+  [/فطور/, ['فول', 'بيض', 'جبن', 'شاي']], [/كهرباء|انقطعت/, ['شمعة', 'جوال', 'كشاف', 'نوم']],
+  [/أكلة سعودية|اكلة سعودية/, ['كبسة', 'مندي', 'جريش', 'مطازيز']], [/تمر/, ['قهوة', 'لبن', 'ماء']],
+  [/سفر/, ['شاحن', 'جواز', 'شنطة', 'عطر']], [/طلعة|طلعه/, ['المغرب', 'العصر', 'بعد العشاء']],
+  [/أطفال|اطفال/, ['غميضة', 'كورة', 'مطاردة']], [/تطبيق/, ['واتساب', 'سناب', 'يوتيوب']],
+  [/حلى/, ['كنافة', 'لقيمات', 'بسبوسة', 'تمر']], [/مدينة سعودية|مدينه/, ['أبها', 'جدة', 'الرياض', 'الطائف']],
+  [/رياضة|رياضه/, ['كرة قدم', 'سباحة', 'مشي']], [/يضيع/, ['مفاتيح', 'ريموت', 'شاحن']],
+  [/هدية|هديه/, ['عطر', 'فلوس', 'ورد']], [/صوت/, ['منبه', 'جوال', 'باب']],
+  [/قبل النوم/, ['جوال', 'شاي', 'تلفزيون']], [/فاكهة|فاكهه/, ['بطيخ', 'مانجو', 'عنب', 'برتقال']],
+  [/حيوان أليف|حيوان اليف/, ['قطة', 'كلب', 'عصفور']], [/بقالة|بقاله/, ['حليب', 'خبز', 'بيض']],
+  [/لون سيارة|لون سياره/, ['أبيض', 'أسود', 'فضي']], [/يضحك/, ['مقاطع', 'نكت', 'أصدقاء']],
+  [/عزايم|عزيمة/, ['كبسة', 'مندي', 'ذبيحة']], [/ضيف/, ['قهوة', 'تمر', 'شاي']],
+  [/سهر/, ['قهوة', 'شاي', 'جوال']], [/بلوت|لعبة ورق/, ['بلوت', 'هاند']], [/شاي/, ['بعد العشاء', 'العصر', 'المغرب']],
+  [/رائحة|رائحه/, ['بخور', 'قهوة', 'مطر']], [/قهوة|قهوه/, ['البيت', 'المجلس', 'الكافيه']],
+  [/مجلس/, ['قهوة', 'تمر', 'بخور']], [/هدف|لاعب|نادي|دوري|مباراة/, ['الهلال', 'النصر', 'الاتحاد', 'الأهلي']],
+  [/أكلة|اكلة|طبق|أكل/, ['كبسة', 'برجر', 'مندي', 'بيتزا']], [/مشروب/, ['قهوة', 'شاي', 'عصير']],
+];
+function botCommonAnswer(prompt) {
+  const hit = BOT_COMMON.find(([re]) => re.test(prompt || ''));
+  const opts = hit ? hit[1] : ['قهوة', 'كبسة', 'جوال', 'شاي'];
+  const c = botCfg();
+  // الأشهر باحتمال الصعوبة، وإلا بديل — فيحدث تطابق غالبًا لا دائمًا
+  return botRoll(c.acc) ? opts[0] : botPick(opts.slice(1).length ? opts.slice(1) : opts);
+}
+const BOT_FIVE = [
+  [/أكلات شعبية|اكلات/, ['كبسة', 'مندي', 'جريش', 'مطازيز', 'قرصان', 'مرقوق']],
+  [/مدن سعودية|مدن/, ['الرياض', 'جدة', 'أبها', 'الدمام', 'الطائف', 'تبوك']],
+  [/حيوانات/, ['أسد', 'جمل', 'حصان', 'قطة', 'ذئب', 'غزال']],
+  [/ألوان|الوان/, ['أحمر', 'أزرق', 'أخضر', 'أصفر', 'أبيض', 'أسود']],
+  [/فواكه/, ['تفاح', 'موز', 'عنب', 'بطيخ', 'مانجو', 'برتقال']],
+  [/أندية|اندية/, ['الهلال', 'النصر', 'الاتحاد', 'الأهلي', 'الشباب', 'الاتفاق']],
+  [/مطبخ/, ['قدر', 'ملعقة', 'سكين', 'صحن', 'فرن', 'ثلاجة']],
+  [/مهن/, ['طبيب', 'معلم', 'مهندس', 'نجار', 'خباز', 'سائق']],
+  [/دول عربية|دول/, ['السعودية', 'مصر', 'الأردن', 'الكويت', 'المغرب', 'عمان']],
+  [/سفر/, ['جواز', 'شنطة', 'شاحن', 'تذكرة', 'فندق', 'كاميرا']],
+  [/مشروبات/, ['قهوة', 'شاي', 'عصير', 'لبن', 'ماء', 'ليموناضة']],
+  [/طيور/, ['صقر', 'حمامة', 'بطة', 'نسر', 'عصفور', 'بومة']],
+  [/أجهزة|اجهزة/, ['جوال', 'تلفزيون', 'ثلاجة', 'غسالة', 'مكيف', 'لابتوب']],
+  [/ألعاب أطفال|العاب/, ['غميضة', 'كورة', 'مطاردة', 'بلوت', 'شطرنج', 'نط حبل']],
+  [/أخضر|اخضر/, ['شجرة', 'خيار', 'نعناع', 'ليمون', 'عشب', 'ضفدع']],
+  [/خبز|معجنات/, ['تميس', 'صامولي', 'كرواسون', 'فطيرة', 'مناقيش', 'بريوش']],
+  [/بحار|أنهار|انهار/, ['البحر الأحمر', 'النيل', 'الفرات', 'دجلة', 'الخليج', 'المتوسط']],
+  [/سيارة|سياره/, ['كفر', 'مقود', 'مراية', 'باب', 'محرك', 'فرامل']],
+  [/حلويات/, ['كنافة', 'بسبوسة', 'لقيمات', 'بقلاوة', 'مهلبية', 'كيك']],
+  [/رياضات/, ['كرة قدم', 'سباحة', 'تنس', 'ملاكمة', 'جري', 'سلة']],
+  [/مجلس/, ['قهوة', 'تمر', 'بخور', 'دلة', 'فنجان', 'مسند']],
+  [/بحر/, ['جدة', 'الدمام', 'ينبع', 'الجبيل', 'الخبر', 'جازان']],
+  [/صفراء|أصفر/, ['موز', 'ليمون', 'شمس', 'ذرة', 'أناناس', 'جبن']],
+  [/تمر/, ['سكري', 'خلاص', 'عجوة', 'صفري', 'عنبرة', 'شيشي']],
+  [/شنطة|حقيبة/, ['محفظة', 'مفاتيح', 'جوال', 'عطر', 'مناديل', 'قلم']],
+];
+function botListItems(prompt, n) {
+  const hit = BOT_FIVE.find(([re]) => re.test(prompt || ''));
+  const pool = hit ? [...hit[1]] : ['قهوة', 'كبسة', 'جمل', 'باب', 'شمس', 'كتاب'];
+  const out = [];
+  while (out.length < Math.min(n, pool.length))
+    out.push(pool.splice(Math.floor(Math.random() * pool.length), 1)[0]);
+  return out;
+}
+const BOT_SPOT = {
+  self: [['أحب القهوة العربية كثيرًا', 'أمشي كل يوم نصف ساعة', 'أعرف أطبخ الكبسة بنفسي'],
+    ['سافرت مرة بالقطار', 'أحب الشاي بالنعناع', 'أجيد لعب البلوت']],
+  football: [['أتابع الدوري السعودي كل أسبوع', 'أحب مباريات الديربي', 'ألعب كورة مع أصحابي'],
+    ['أعرف أسماء لاعبين كثيرين', 'أشجع فريقي من زمان', 'أحب ضربات الجزاء']],
+  movies: [['أحب الأفلام الكوميدية', 'أشاهد فيلمًا كل جمعة', 'أحب فشار السينما'],
+    ['أعيد مشاهدة فيلمي المفضل', 'أحب أفلام المغامرات', 'أعرف ممثلين مشهورين']],
+  misc: [['أحب المطر والجو البارد', 'أقرأ قبل النوم أحيانًا', 'أجيد ترتيب المجلس'],
+    ['أحب رائحة البخور', 'أستيقظ بدري غالبًا', 'أحب رحلات البر']],
+};
+const BOT_OUT_CLUES = {
+  'أكلات': ['تنحط على السفرة وتجمع الناس', 'ريحتها تفتح النفس', 'تنوكل وهي حارة غالبًا'],
+  'أماكن': ['نروح له ونقضي فيه وقت', 'له باب وندخله', 'ناس كثير تعرفه'],
+  'أدوات': ['نستعملها بيدنا كل يوم تقريبًا', 'تنحط في البيت غالبًا', 'تفيدنا في شغل معين'],
+  'حيوانات': ['يتحرك وله صوت معروف', 'نشوفه في الطبيعة أو عند الناس', 'له أكل خاص فيه'],
+  'مهن': ['شغلته تفيد الناس', 'يلبس لبس يناسب شغله', 'نحتاجه في مواقف معينة'],
+  'رياضة': ['فيها حركة ومنافسة', 'الناس تتابعها وتتحمس', 'تحتاج لياقة وتركيز'],
+};
+const BOT_OUT_BLUFF = ['أنا أشوفها شيء نتعامل معه كثير', 'معروفة عند الكل تقريبًا',
+  'تفيدنا في وقتها وما نستغني عنها', 'أظن الكل جرّبها مرة على الأقل'];
+const BOT_FORBIDDEN_CLUES = {
+  'قهوة': ['مشروب المجلس الأول مع التمر', 'تُصب من الدلة في فنجان صغير'],
+  'جمل': ['سفينة الصحراء ويتحمل العطش', 'حيوان له سنام ويمشي في البر'],
+  'مطر': ['ينزل من الغيم ويفرح الناس', 'بعده تطلع ريحة الأرض الحلوة'],
+  'بحر': ['ماء واسع فيه سفن وسمك', 'نروح له في جدة ونسبح'],
+  'مدرسة': ['مكان الطلاب والمعلمين والحصص', 'ندخلها الصباح ونتعلم فيها'],
+  'طائرة': ['تطير بنا بين المدن والدول', 'لها جناحان وتقلع من المطار'],
+  'كبسة': ['أشهر أكلة عندنا مع الدجاج', 'رز متبل ينحط في صحن كبير'],
+  'نخلة': ['شجرة طويلة تعطينا التمر', 'رمز في علمنا وتتحمل الحر'],
+  'سوق': ['مكان البيع والشراء والمحلات', 'نروح له نشتري أغراضنا'],
+  'هاتف': ['جهاز في جيبك تكلم به وتتصفح', 'يرن ويوصلك برسائل كثيرة'],
+  'سيارة': ['تمشي بنا في الشوارع بأربع عجلات', 'نعبيها بنزين ونقودها'],
+  'قمر': ['يضوي في السماء بالليل', 'نشوفه هلال ثم يكتمل'],
+  'كتاب': ['صفحات نقرأها ونتعلم منها', 'ينحط في المكتبة وله غلاف'],
+  'باب': ['نفتحه وندخل منه للغرفة', 'له مقبض ومفتاح يقفله'],
+  'شمس': ['تطلع الصباح وتنور الدنيا', 'حرارتها قوية في الصيف'],
+  'مفتاح': ['صغير ويفتح القفل', 'ينحط في الجيب مع السلسلة'],
+  'ثلاجة': ['تحفظ الأكل باردًا في المطبخ', 'نفتحها نلقى الحليب والعصير'],
+  'ساعة': ['تقول لنا الوقت بالعقارب', 'تلبس في اليد أو تعلق بالجدار'],
+  'خيمة': ['نسكنها في البر والكشتات', 'تنصب بالأوتاد والحبال'],
+  'صقر': ['طائر جارح سريع وعينه حادة', 'يستخدم في المقناص والصيد'],
+};
+function botPhotoImage(prompt, bot) {
+  const icons = [[/قهوة|دلة|فنجان/, '☕'], [/أحمر|احمر/, '🔴'], [/أزرق|ازرق/, '🔵'],
+    [/أخضر|اخضر|نبات|شجرة/, '🌳'], [/كتاب/, '📚'], [/باب/, '🚪'], [/سيارة/, '🚗'],
+    [/حيوان|قط|كلب/, '🐱'], [/أكل|طبق|كبسة/, '🍽️'], [/سماء|غيم/, '☁️'], [/ظل/, '🌑'],
+    [/دائري|دائرة/, '⭕'], [/حذاء/, '👟'], [/ماء|كوب/, '💧'], [/نور|مصباح/, '💡']];
+  const hit = icons.find(([re]) => re.test(prompt || ''));
+  const icon = hit ? hit[1] : '📸';
+  const hues = [['#123a6d', '#f6c453'], ['#0d5c46', '#ffd166'], ['#5b2a86', '#ffb703'], ['#7f1d3a', '#ffe08a']];
+  const [bg, fg] = hues[botHash(bot.id) % hues.length];
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="640" height="480">` +
+    `<rect width="640" height="480" fill="${bg}"/>` +
+    `<circle cx="320" cy="205" r="130" fill="${fg}"/>` +
+    `<text x="320" y="255" font-size="150" text-anchor="middle">${icon}</text>` +
+    `<text x="320" y="405" font-size="44" font-family="sans-serif" font-weight="bold" fill="#ffffff" text-anchor="middle">رسمة الكمبيوتر 🤖</text></svg>`;
+  return 'data:image/svg+xml;base64,' + btoa(unescape(encodeURIComponent(svg)));
+}
+// رسم الكمبيوتر: خطوط بسيطة مفهومة تظهر تدريجيًا على نفس لوحة الرسمة
+function botStroke(pts, color, width) {
+  return { color: color || '#1f2937', width: width || 7, pts };
+}
+function botLine(x1, y1, x2, y2, color) { return botStroke([[x1, y1], [x2, y2]], color); }
+function botCircle(cx, cy, r, color) {
+  const pts = [];
+  for (let i = 0; i <= 24; i++) { const a = i / 24 * Math.PI * 2; pts.push([Math.round(cx + r * Math.cos(a)), Math.round(cy + r * Math.sin(a))]); }
+  return botStroke(pts, color);
+}
+function botRect(x, y, w, h, color) {
+  return botStroke([[x, y], [x + w, y], [x + w, y + h], [x, y + h], [x, y]], color);
+}
+function botDrawStrokes(word) {
+  const ink = '#1f2937', sun = () => [botCircle(560, 70, 34, '#f59e0b'),
+    botLine(560, 15, 560, 28, '#f59e0b'), botLine(505, 70, 518, 70, '#f59e0b'), botLine(602, 70, 615, 70, '#f59e0b')];
+  const ground = () => [botLine(40, 430, 600, 430, '#16a34a')];
+  const shapes = {
+    'بيت': [botRect(220, 230, 200, 180, ink), botStroke([[200, 230], [320, 130], [440, 230]], '#dc2626'),
+      botRect(295, 320, 55, 90, '#92400e'), botRect(245, 265, 45, 45, '#38bdf8')],
+    'شجرة': [botRect(300, 300, 42, 130, '#92400e'), botCircle(320, 215, 95, '#16a34a'),
+      botCircle(255, 260, 55, '#16a34a'), botCircle(390, 260, 55, '#16a34a')],
+    'سيارة': [botRect(150, 280, 340, 85, '#2563eb'), botStroke([[215, 280], [270, 205], [390, 205], [445, 280]], '#2563eb'),
+      botCircle(225, 375, 42, ink), botCircle(425, 375, 42, ink)],
+    'سمكة': [botStroke([[140, 240], [260, 150], [430, 150], [520, 240], [430, 330], [260, 330], [140, 240]], '#0284c7'),
+      botStroke([[140, 240], [80, 170], [80, 310], [140, 240]], '#0284c7'), botCircle(450, 220, 12, ink)],
+    'قمر': [botStroke(Array.from({ length: 25 }, (_, i) => { const a = -1.2 + i / 24 * 2.4;
+      return [Math.round(330 + 130 * Math.cos(a)), Math.round(240 + 150 * Math.sin(a))]; }), '#f59e0b'),
+      botStroke(Array.from({ length: 25 }, (_, i) => { const a = 1.2 - i / 24 * 2.4;
+      return [Math.round(395 + 105 * Math.cos(a)), Math.round(240 + 150 * Math.sin(a))]; }), '#f59e0b')],
+    'تفاحة': [botCircle(320, 275, 115, '#dc2626'), botLine(320, 165, 345, 105, '#92400e'),
+      botStroke([[345, 115], [420, 80], [430, 145], [355, 150]], '#16a34a')],
+    'سفينة': [botStroke([[140, 340], [500, 340], [450, 420], [200, 420], [140, 340]], '#92400e'),
+      botLine(320, 340, 320, 130, ink), botStroke([[320, 140], [320, 300], [450, 300], [320, 140]], '#38bdf8')],
+    'جبل': [botStroke([[90, 420], [320, 120], [550, 420]], '#64748b'),
+      botStroke([[275, 185], [320, 120], [368, 185], [340, 165], [320, 190], [298, 165], [275, 185]], '#e2e8f0')],
+    'وردة': [botLine(320, 430, 320, 250, '#16a34a'), botCircle(320, 175, 42, '#ec4899'),
+      botCircle(255, 205, 38, '#ec4899'), botCircle(385, 205, 38, '#ec4899'), botCircle(320, 215, 30, '#f59e0b')],
+    'نجمة': [botStroke([[320, 90], [365, 215], [500, 220], [395, 305], [430, 435], [320, 355],
+      [210, 435], [245, 305], [140, 220], [275, 215], [320, 90]], '#f59e0b')],
+    'باب': [botRect(235, 90, 175, 350, '#92400e'), botCircle(380, 270, 13, '#f59e0b'),
+      botRect(265, 130, 115, 110, '#b45309')],
+    'طائرة': [botStroke([[90, 270], [430, 270], [550, 215], [560, 270], [450, 320], [120, 320], [90, 270]], '#0284c7'),
+      botStroke([[285, 270], [350, 150], [420, 150], [395, 270]], '#38bdf8'),
+      botStroke([[120, 275], [70, 190], [125, 190], [165, 260]], '#dc2626')],
+    'جمل': [botStroke([[150, 300], [210, 225], [285, 225], [330, 180], [395, 225], [470, 225], [505, 300]], '#b45309'),
+      botLine(505, 300, 545, 205, '#b45309'), botLine(545, 205, 590, 215, '#b45309'),
+      botLine(205, 300, 205, 425, '#b45309'), botLine(455, 300, 455, 425, '#b45309')],
+    'سحابة': [botCircle(235, 245, 75, '#38bdf8'), botCircle(330, 205, 95, '#38bdf8'),
+      botCircle(430, 250, 72, '#38bdf8'), botLine(180, 320, 490, 320, '#38bdf8')],
+    'فراشة': [botCircle(225, 205, 80, '#a855f7'), botCircle(420, 205, 80, '#ec4899'),
+      botCircle(240, 320, 62, '#ec4899'), botCircle(405, 320, 62, '#a855f7'),
+      botLine(322, 150, 322, 390, ink)],
+    'خيمة': [botStroke([[110, 425], [320, 140], [530, 425]], '#d97706'),
+      botStroke([[265, 425], [320, 300], [380, 425]], '#92400e')],
+    'مفتاح': [botCircle(210, 240, 85, '#f59e0b'), botLine(280, 240, 520, 240, '#f59e0b'),
+      botLine(455, 240, 455, 320, '#f59e0b'), botLine(520, 240, 520, 300, '#f59e0b')],
+    'كرسي': [botRect(235, 130, 30, 190, '#92400e'), botRect(235, 300, 190, 32, '#b45309'),
+      botLine(255, 332, 255, 435, '#92400e'), botLine(405, 332, 405, 435, '#92400e')],
+    'ساعة': [botCircle(320, 245, 140, ink), botLine(320, 245, 320, 150, ink), botLine(320, 245, 395, 285, '#dc2626')],
+    'نظارة': [botCircle(225, 245, 78, ink), botCircle(420, 245, 78, ink), botLine(303, 235, 342, 235, ink)],
+    'كتاب': [botRect(205, 105, 235, 320, '#2563eb'), botLine(240, 105, 240, 425, '#93c5fd'),
+      botLine(275, 180, 400, 180, '#ffffff'), botLine(275, 235, 400, 235, '#ffffff')],
+    'هاتف': [botRect(255, 80, 135, 330, ink), botLine(300, 370, 350, 370, '#38bdf8')],
+    'ثلاجة': [botRect(235, 75, 175, 365, '#64748b'), botLine(235, 190, 410, 190, '#64748b'),
+      botLine(385, 120, 385, 165, ink), botLine(385, 220, 385, 290, ink)],
+    'برج': [botStroke([[275, 440], [305, 110], [340, 110], [370, 440]], '#64748b'),
+      botLine(292, 250, 355, 250, '#38bdf8'), botLine(285, 350, 362, 350, '#38bdf8')],
+    'قارب': [botStroke([[130, 340], [510, 340], [450, 425], [195, 425], [130, 340]], '#0284c7'),
+      botLine(320, 340, 320, 150, ink), botStroke([[320, 160], [320, 320], [455, 320], [320, 160]], '#f59e0b')],
+    'برتقالة': [botCircle(320, 275, 120, '#f97316'), botLine(320, 160, 350, 105, '#16a34a')],
+    'مروحة': [botCircle(320, 215, 28, ink), botCircle(320, 110, 62, '#38bdf8'),
+      botCircle(215, 280, 62, '#38bdf8'), botCircle(425, 280, 62, '#38bdf8'), botLine(320, 245, 320, 435, ink)],
+    'مصباح': [botStroke([[255, 230], [320, 110], [390, 230]], '#f59e0b'), botLine(320, 230, 320, 400, ink),
+      botLine(255, 425, 390, 425, ink), botCircle(320, 255, 26, '#fde68a')],
+    'مظلة': [botStroke(Array.from({ length: 25 }, (_, i) => { const a = Math.PI + i / 24 * Math.PI;
+      return [Math.round(320 + 190 * Math.cos(a)), Math.round(250 + 150 * Math.sin(a))]; }), '#dc2626'),
+      botLine(320, 105, 320, 390, ink), botStroke([[320, 390], [320, 425], [365, 425]], ink)],
+    'دراجة': [botCircle(190, 350, 72, ink), botCircle(455, 350, 72, ink),
+      botStroke([[190, 350], [300, 235], [455, 350], [330, 350], [300, 235]], '#2563eb')],
+    'مقص': [botCircle(215, 360, 48, ink), botCircle(215, 150, 48, ink),
+      botLine(250, 330, 480, 130, '#64748b'), botLine(250, 180, 480, 380, '#64748b')],
+    'شمعة': [botRect(275, 230, 95, 200, '#fde68a'),
+      botStroke([[322, 110], [355, 175], [322, 215], [292, 175], [322, 110]], '#f97316')],
+  };
+  const main = shapes[word] || [botCircle(320, 240, 110, '#7c3aed'),
+    botLine(320, 130, 320, 350, ink), botLine(210, 240, 430, 240, ink)];
+  return [...sun(), ...main, ...ground()];
+}
+function botLettersAnswer(bot, g) {
+  const letter = g.letter || '';
+  const c = botCfg();
+  const dict = (D.LETTER_DICT || {});
+  const wordsOf = key => String(dict[key] || '').split(/\s+/).filter(w => w && lettersValid(w, letter));
+  return (g.cats || []).map(cat => {
+    const key = lettersCatId(cat);
+    let pool = key ? wordsOf(key) : [];
+    if (!pool.length) pool = ['name','animal','plant','object','place'].flatMap(wordsOf);
+    if (!pool.length) return '';
+    const roll = Math.random();
+    if (roll < (c.lv === 'easy' ? 0.16 : c.lv === 'medium' ? 0.05 : 0.01)) return '';
+    // إزاحة ثابتة لكل كمبيوتر تقلل التكرار، وسهل يكرر أحيانًا
+    const off = c.lv === 'easy' && botRoll(0.3) ? 0 : botHash(bot.id + cat) % Math.min(pool.length, 9);
+    let word = pool[(botHash(g.instanceId + cat) + off) % pool.length];
+    if (roll > 0.94 && c.lv !== 'hard' && key) { // خطأ مقصود أحيانًا: كلمة من فقرة ثانية
+      const other = ['name','animal','plant','object','place','other']
+        .filter(k => k !== key).flatMap(wordsOf);
+      if (other.length) word = botPick(other);
+    }
+    return word;
+  });
+}
+function botTrapSentence(banned) {
+  const pool = ['أحب أجلس في المجلس مع الأهل ونشرب القهوة ونتكلم عن يومنا',
+    'رحنا للبر يوم الجمعة وشوينا العشاء تحت النجوم والجو كان جميلًا',
+    'أمشي في الحديقة كل صباح وأسمع صوت العصافير قبل دوامي',
+    'طبخت أمي كبسة لذيذة وجمعتنا حول السفرة وقت الغداء',
+    'سافرنا إلى أبها واستمتعنا بالجو البارد والمناظر الخضراء',
+    'ألعب كورة مع أصحابي في الحارة بعد صلاة العصر دائمًا',
+    'اشتريت هدية لأخي من السوق وفرح بها كثيرًا عند عودتي',
+    'قرأت كتابًا مفيدًا عن تاريخ بلادنا قبل أن أنام البارحة'];
+  const clean = pool.filter(s => trapJudgeText(s, banned).status === 'clean');
+  if (clean.length) return botPick(clean);
+  const vocab = ['مجلس', 'قهوة', 'أهل', 'بر', 'جو', 'جميل', 'كبسة', 'سفر', 'حديقة',
+    'صباح', 'كتاب', 'سوق', 'هدية', 'لعبة', 'أصحاب', 'عشاء', 'نجوم', 'بحر', 'مدينة'];
+  const words = vocab.filter(w => !trapNorm(w).includes(trapNorm(banned)));
+  return words.slice(0, 7).join(' ') + ' عندنا';
+}
+function botBoardTick() {
+  const b = S.board;
+  if (!b || !b.teams.some(t => t.bot)) return;
+  const keyBase = 'board:' + (b.id || '');
+  if (!b.open) {
+    const turn = b.teams[b.turn];
+    if (!turn || !turn.bot) return;
+    const free = b.cells.filter(c => !c.used);
+    if (!free.length) return;
+    if (!botDue(keyBase + ':pick:' + b.cells.filter(c => c.used).length + ':' + b.turn, botDelay(0.7))) return;
+    const c = botCfg();
+    const sorted = [...free].sort((x, y) => x.value - y.value);
+    const cell = c.lv === 'easy' ? botPick(sorted.slice(0, Math.ceil(sorted.length / 2)))
+      : c.lv === 'hard' ? botPick(sorted.slice(Math.floor(sorted.length / 2))) : botPick(sorted);
+    if (c.lv === 'hard' && cell.value >= Math.max(...b.values) && !turn.doubleUsed && botRoll(0.5))
+      boardAction('arm-double', S.hostId, { team: b.turn });
+    boardAction('open-cell', S.hostId, { cat: cell.cat, row: cell.row });
+    return;
+  }
+  const open = b.open;
+  if (open.revealed) return;
+  const openId = open.openId || (open.cat + ':' + open.row);
+  const secret = (H.boardCells || {})[open.cat + ':' + open.row] || {};
+  const turnBot = b.teams[b.turn] && b.teams[b.turn].bot;
+  // كل كمبيوتر يكتب إجابته سرًا مثل البشر
+  botPlayers().forEach((bot, bi) => {
+    if (!botDue(keyBase + ':ans:' + openId + ':' + bot.id, botDelay(0.8))) return;
+    const c = botCfg();
+    const hardCell = open.value >= Math.max(...b.values);
+    const p = Math.max(0.12, c.acc - (hardCell ? 0.18 : 0));
+    const correct = botRoll(p);
+    H.bot = botState();
+    H.bot.boardRoll = H.bot.boardRoll || {};
+    if (turnBot && bi === 0) H.bot.boardRoll[openId] = correct;
+    boardAction('board-answer', bot.id, { text: correct ? (secret.a || 'إجابة صحيحة') : botPick(['ما أعرف', 'أظنها شيء ثاني', 'نسيتها']) });
+  });
+  if (!turnBot) return; // دور فريقك: أنت تكشف وتمنح
+  if (!botDue(keyBase + ':reveal:' + openId, botDelay(1.5) + 2500)) return;
+  const correct = !!(botState().boardRoll || {})[openId];
+  boardAction('reveal-answer', S.hostId, {});
+  // سرقة: إن أجاب الإنسان صح ولم يصب الكمبيوتر تذهب له النقاط
+  let winner = correct ? b.turn : -1;
+  if (!correct && H.boardOpen && secret.a) {
+    const human = Object.entries(H.boardOpen.answers || {})
+      .find(([pid, txt]) => !isBotId(pid) && norm(txt) === norm(secret.a));
+    if (human) winner = b.teams.findIndex(t => !t.bot);
+  }
+  boardAction('award', S.hostId, { team: winner });
+}
+function botTick() {
+  if (!isHost || !S || !H) return;
+  const bots = botPlayers();
+  if (!bots.length) return;
+  if (S.phase === 'board') return botBoardTick();
+  const g = S.game;
+  if (S.phase !== 'game' || !g) return;
+  const c = botCfg();
+  const inst = g.instanceId || g.roundId || '';
+  const participants = (g.participants || []).filter(id => isBotId(id));
+  const myBots = bots.filter(b => participants.includes(b.id));
+  const submitted = id => (g.submitted || []).includes(id);
+  // الجرس: الكمبيوتر يضغط بعد تأخير بشري
+  if (S.buzzer && S.buzzer.enabled && !S.buzzer.winnerId && g.sub === 'play') {
+    const bot = myBots[0];
+    if (bot && botDue(inst + ':buzz:' + bot.id, botDelay(0.6)))
+      hostAction({ type: 'buzzer', from: bot.id, role: 'player', data: {} });
+  }
+  if (g.mech === 'spotlie') {
+    if (g.sub === 'write') myBots.forEach(bot => {
+      if (submitted(bot.id)) return;
+      if (!botDue(inst + ':spot-write:' + bot.id, botDelay())) return;
+      const domain = g.domain || (g.cfg && g.cfg.domain) || 'misc';
+      const sets = BOT_SPOT[domain] || BOT_SPOT.misc;
+      const sentences = [...sets[botHash(bot.id + inst) % sets.length]];
+      botAct(bot, 'spot-submit', { sentences, lieIndex: Math.floor(Math.random() * 3),
+        roundId: g.roundId || inst });
+    });
+    else if (g.sub === 'vote' && g.spot) myBots.forEach(bot => {
+      if (bot.id === g.spot.ownerId || submitted(bot.id)) return;
+      if (!botDue(inst + ':spot-vote:' + g.spot.turnId + ':' + bot.id, botDelay())) return;
+      const entry = (H.secret && H.secret.spotEntries || {})[g.spot.ownerId];
+      const lie = entry ? entry.lieIndex : 0;
+      const value = botRoll(c.acc) ? lie : botPick([0, 1, 2].filter(i => i !== lie));
+      botAct(bot, 'spot-vote', { value, turnId: g.spot.turnId });
+    });
+    else if (g.sub === 'turn-reveal' && botDue(inst + ':spot-next:' + (g.spot && g.spot.turnId), 2800)) {
+      modAction(S.hostId, { action: 'spot-approve', actionId: 'bot-' + inst + (g.spot && g.spot.turnId),
+        turnId: g.spot && g.spot.turnId });
+      setTimeout(() => { if (isHost && S.game && S.game.mech === 'spotlie' && S.game.sub === 'turn-reveal')
+        modAction(S.hostId, { action: 'spot-next', actionId: 'botn-' + inst + (g.spot && g.spot.turnId),
+          turnId: g.spot && g.spot.turnId }); }, 500);
+    }
+    return;
+  }
+  if (g.mech === 'hotpotato') {
+    if (g.sub !== 'play' || !g.hot) return;
+    const bot = myBots.find(b => b.id === g.hot.currentId);
+    if (!bot) return;
+    const boomChance = c.lv === 'easy' ? 0.18 : c.lv === 'medium' ? 0.07 : 0.02;
+    if (botRoll(boomChance) && !botState().done[inst + ':hot:' + g.hot.turnId]) {
+      // يتباطأ أحيانًا حتى ينفجر العدّاد — يُقفل المفتاح فلا يجيب متأخرًا
+      if (botDue(inst + ':hot:' + g.hot.turnId, 60 * 1000)) return;
+      return;
+    }
+    if (!botDue(inst + ':hot:' + g.hot.turnId, botDelay(c.lv === 'easy' ? 0.75 : 0.45))) return;
+    const used = new Set((g.hot.answers || []).map(a => a.key));
+    const items = botListItems(g.prompt, 6).concat(botCommonAnswer(g.prompt));
+    const answer = items.find(x => !used.has(hiveKey(x))) || botPick(items) + ' ' + Math.floor(Math.random() * 90 + 10);
+    botAct(bot, 'hot-answer', { text: answer, turnId: g.hot.turnId, roundId: g.roundId || inst });
+    return;
+  }
+  if (g.mech === 'letters') {
+    if (g.sub !== 'play') return;
+    myBots.forEach(bot => {
+      if (submitted(bot.id)) return;
+      if (!botDue(inst + ':letters:' + bot.id, botDelay(1.6))) return;
+      botAct(bot, 'letters-submit', { answers: botLettersAnswer(bot, g), roundId: g.roundId || inst });
+    });
+    return;
+  }
+  if (g.mech === 'out') {
+    const secret = H.secret || {};
+    if (g.sub === 'secret') {
+      myBots.forEach((bot, bi) => {
+        if (!botDue(inst + ':out-chat:' + bot.id, 1500 + bi * 2600 + Math.random() * 1500)) return;
+        const isOut = secret.outId === bot.id;
+        const clues = BOT_OUT_CLUES[g.category] || BOT_OUT_BLUFF;
+        const text = isOut ? botPick(BOT_OUT_BLUFF) : clues[bi % clues.length];
+        g.chat = [...(g.chat || []), { pid: bot.id, name: bot.name, emoji: '🤖', text }].slice(-12);
+        pushState();
+      });
+    } else if (g.sub === 'vote') {
+      myBots.forEach(bot => {
+        if (submitted(bot.id)) return;
+        if (!botDue(inst + ':out-vote:' + bot.id, botDelay())) return;
+        const others = (g.participants || []).filter(id => id !== bot.id);
+        let target;
+        if (secret.outId === bot.id) target = botPick(others);
+        else target = botRoll(c.acc) ? secret.outId : botPick(others.filter(id => id !== secret.outId).concat(secret.outId));
+        botAct(bot, 'vote', { value: target });
+      });
+    } else if (g.sub === 'rescue') {
+      const bot = myBots.find(b => b.id === secret.outId);
+      if (bot && botDue(inst + ':out-rescue:' + bot.id, botDelay())) {
+        const opts = ((secret.priv || {})[bot.id] || {}).rescue ? secret.priv[bot.id].rescue.options : [secret.word];
+        const word = secret.word || '';
+        const value = botRoll(c.acc * 0.8) ? word : botPick(opts.filter(o => o !== word).concat(word));
+        botAct(bot, 'rescue', { value });
+      }
+    }
+    return;
+  }
+  if (g.sub === 'vote' && g.mech === 'photo') {
+    myBots.forEach(bot => {
+      if (submitted(bot.id)) return;
+      if (!botDue(inst + ':photo-vote:' + bot.id, botDelay(0.8))) return;
+      const options = (g.photos || []).map(p => p.pid).filter(id => id !== bot.id);
+      if (options.length) botAct(bot, 'vote', { value: botPick(options) });
+    });
+    return;
+  }
+  if (g.sub !== 'play') return;
+  // صاحب الدور كمبيوتر: يرسم / يلمّح
+  if ((g.mech === 'draw' || g.mech === 'forbidden') && isBotId(g.actorId)) {
+    const bot = playerById(g.actorId);
+    const word = (H.secret && H.secret.word) || '';
+    if (g.mech === 'draw') {
+      const strokes = botDrawStrokes(word);
+      const step = Math.ceil(strokes.length / 4);
+      for (let sIdx = 0; sIdx < 4; sIdx++) {
+        if (!botDue(inst + ':draw:' + bot.id + ':' + sIdx, 900 + sIdx * 1700)) continue;
+        strokes.slice(sIdx * step, (sIdx + 1) * step).forEach((st, j) => {
+          hostApplyDrawBatch(bot.id, { key: g.drawKey, strokeId: 'bot-' + (sIdx * step + j),
+            batch: sIdx * step + j + 1, color: st.color, size: st.width, off: 0,
+            pts: st.pts.flatMap(pt => [pt[0], pt[1]]) });
+        });
+      }
+    } else {
+      const clues = BOT_FORBIDDEN_CLUES[word] ||
+        ['شيء معروف نتعامل معه في يومنا', 'فكّر في مكانه واستعماله المعتاد'];
+      clues.forEach((clue, i) => {
+        if (botDue(inst + ':clue:' + bot.id + ':' + i, 1600 + i * 4200))
+          botAct(bot, 'clue', { text: clue });
+      });
+    }
+  }
+  myBots.forEach((bot, bi) => {
+    if (bot.id === g.actorId) return;
+    if (g.mech === 'draw' || g.mech === 'forbidden') {
+      // يخمّن من قائمة كلمات اللعبة، ويصيب باحتمال الصعوبة بعد تأخير
+      const word = (H.secret && H.secret.word) || '';
+      const bank = g.mech === 'draw' ? (D.BANKS.draw || []) : Object.keys(BOT_FORBIDDEN_CLUES);
+      const wrongs = bank.filter(w => norm(w) !== norm(word));
+      if (botDue(inst + ':guess1:' + bot.id, botDelay(1.1))) {
+        const hit = botRoll(c.acc * 0.75);
+        botAct(bot, 'answer', { text: hit ? word : botPick(wrongs) });
+      } else if (botDue(inst + ':guess2:' + bot.id, botDelay(2.2))) {
+        const hit = botRoll(c.acc);
+        botAct(bot, 'answer', { text: hit ? word : botPick(wrongs) });
+      }
+      return;
+    }
+    if (submitted(bot.id)) return;
+    if (!botDue(inst + ':ans:' + bot.id, botDelay())) return;
+    const secret = H.secret || {};
+    switch (g.mech) {
+      case 'majority': case 'hivemind':
+        botAct(bot, 'answer', { value: botCommonAnswer(g.prompt) }); break;
+      case 'who': {
+        const others = (g.participants || []).filter(id => id !== bot.id);
+        const herd = others[botHash(inst) % others.length];
+        botAct(bot, 'vote', { value: botRoll(0.55) ? herd : botPick(others) });
+        break;
+      }
+      case 'truthlie': {
+        const lie = secret.lieIndex != null ? secret.lieIndex : 2;
+        const value = botRoll(c.acc) ? lie : botPick([0, 1, 2].filter(i => i !== lie));
+        botAct(bot, 'vote', { value });
+        break;
+      }
+      case 'five': {
+        const n = c.lv === 'easy' ? (botRoll(0.5) ? 2 : 3) : 3;
+        botAct(bot, 'answer', { value: botListItems(g.prompt, n).join('، ') });
+        break;
+      }
+      case 'closest': {
+        const ans = Number(secret.answer) || 0;
+        const err = c.lv === 'easy' ? 0.6 : c.lv === 'medium' ? 0.28 : 0.09;
+        const value = Math.max(0, Math.round(ans * (1 + (Math.random() * 2 - 1) * err)));
+        botAct(bot, 'answer', { value });
+        break;
+      }
+      case 'auction': {
+        const max = Number(g.auctionMax) || 100;
+        const lo = c.lv === 'easy' ? 0.35 : c.lv === 'medium' ? 0.6 : 0.78;
+        let bid = Math.round(max * (lo + Math.random() * (0.99 - lo)));
+        bid = Math.max(1, Math.min(max, bid - bi * 3)); // إزاحة تقلل إلغاء التكرار
+        botAct(bot, 'answer', { value: bid });
+        break;
+      }
+      case 'emoji': {
+        const ok = botRoll(c.acc);
+        botAct(bot, 'answer', { value: { text: ok ? (secret.answer || '') :
+          botPick(['قهوة', 'كبسة', 'مطر', 'بحر', 'شمس', 'كتاب']) } });
+        break;
+      }
+      case 'photo':
+        botAct(bot, 'answer', { value: botPhotoImage(g.prompt, bot) }); break;
+      case 'lettertrap': {
+        const banned = g.bannedLetter || '';
+        let text = botTrapSentence(banned);
+        if (botRoll(c.lv === 'easy' ? 0.3 : c.lv === 'medium' ? 0.12 : 0.04))
+          text = text + ' ' + banned + banned; // زلة مقصودة أحيانًا بحسب الصعوبة
+        botAct(bot, 'answer', { value: text });
+        break;
+      }
+      default:
+        botAct(bot, 'answer', { value: botCommonAnswer(g.prompt) });
+    }
+  });
+}
+
 // ---------- v46: حماس المجلس (تفاعلات، أفاتار، إنجازات، عجلة، تحدي يومي) ----------
 // شخصيات عبدالله الـ16 (v54): صور خفيفة في avatars/، والبث معرّف فقط
 const AVATARS = [
@@ -6109,7 +6735,7 @@ function normalizeAvatar(id) {
 }
 function avatarImg(id) {
   const a = AVATARS.find(x => x.id === normalizeAvatar(id)); if (!a) return '';
-  return `<img class="avatar-img" src="avatars/${a.id}.webp?v=62" alt="" width="256" height="256" decoding="async" loading="lazy" onerror="this.remove()">`;
+  return `<img class="avatar-img" src="avatars/${a.id}.webp?v=63" alt="" width="256" height="256" decoding="async" loading="lazy" onerror="this.remove()">`;
 }
 me.avatar = normalizeAvatar(me.avatar);
 function playerAvatarHtml(p, cls) {
@@ -6136,7 +6762,7 @@ function reactionBarHtml() {
   return `<div class="react-dock ${open ? 'open' : ''}" data-react-dock>
     <div class="react-panel" data-react-panel role="group" aria-label="اختر تفاعلًا" ${open ? '' : 'hidden'}>${REACTIONS.map(e =>
       `<button type="button" class="react-btn" onclick="MG.react('${e}')" aria-label="إرسال تفاعل ${e}">${e}</button>`).join('')}</div>
-    <button type="button" class="react-toggle" data-react-toggle onclick="MG.toggleReactions()" aria-expanded="${open}" aria-label="${open ? 'إغلاق التفاعلات' : 'فتح التفاعلات'}"><img class="react-toggle-img" src="icons/tab-reactions.webp?v=62" alt="" width="192" height="192" decoding="async" onerror="this.outerHTML='😂'"> تفاعلات <span class="react-chev" aria-hidden="true">${open ? '▾' : '▴'}</span></button>
+    <button type="button" class="react-toggle" data-react-toggle onclick="MG.toggleReactions()" aria-expanded="${open}" aria-label="${open ? 'إغلاق التفاعلات' : 'فتح التفاعلات'}"><img class="react-toggle-img" src="icons/tab-reactions.webp?v=63" alt="" width="192" height="192" decoding="async" onerror="this.outerHTML='😂'"> تفاعلات <span class="react-chev" aria-hidden="true">${open ? '▾' : '▴'}</span></button>
   </div>`;
 }
 function setReactionsOpen(open) {
@@ -6530,7 +7156,10 @@ window.MG = {
       }
     } catch (e) { close(); notice('تعذر فتح الكاميرا — الصق الكود بدلًا منها 📋'); MG.pasteCode(); }
   },
-  create: createRoom, join: joinRoom, joinDisplay() { joinDisplay(); },
+  create: createRoom, createBots() { createRoom(3); }, join: joinRoom,
+  addBot() { if (amAnyHost()) this.modSend('add-bot', {}); },
+  removeBot(pid) { if (amAnyHost()) this.modSend('remove-bot', { pid }); },
+  setBotLevel(level) { if (amAnyHost()) this.modSend('set-bot-level', { level }); }, joinDisplay() { joinDisplay(); },
   leaveDisplay() { leaveRoom(); },
   fullscreen() { toggleFullscreen(); },
   retryRender() { renderError = null; render(); renderSheet(); },
@@ -6708,7 +7337,7 @@ window.MG = {
   startSelected() { if (isHost) startGame(S.selected); else if (amAnyHost()) this.modSend('start-game', { gameId: S.selected }); },
   setRounds(n) { if (isHost) { S.rounds = n; pushState(); } else if (amAnyHost()) this.modSend('set-rounds', { n }); },
   toggleCoHost(pid) {
-    if (!isHost || !S || pid === S.hostId || !playerById(pid)) return;
+    if (!isHost || !S || pid === S.hostId || !playerById(pid) || isBotId(pid)) return;
     S.coHosts = coHostIds();
     if (S.coHosts.includes(pid)) S.coHosts = S.coHosts.filter(id => id !== pid);
     else {
