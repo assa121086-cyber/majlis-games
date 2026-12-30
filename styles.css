@@ -1928,3 +1928,9 @@ body[data-nav-screen="games"] .notice{bottom:calc(224px + var(--safe-b) + var(--
   .more-row{font-size:.94rem;padding-inline:10px}
 }
 @media(prefers-reduced-motion:reduce){.more-switch,.more-knob{transition:none}}
+
+/* v58: أيقونات تصنيف مصوّرة (صور عبدالله) بدل الإيموجي في الرقائق */
+#sec-games .filters .filter-btn.cat-chip,.home-filters .filter-btn.cat-chip{display:flex;align-items:center;justify-content:center;gap:5px}
+.cat-chip-img{width:28px;height:28px;object-fit:contain;flex:none;pointer-events:none}
+.cat-chip-em{font-size:1.05rem;line-height:1}
+@media(max-width:380px){.cat-chip-img{width:24px;height:24px}}

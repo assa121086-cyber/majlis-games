@@ -2696,7 +2696,7 @@ function gameIconHtml(g, cls) {
   if (!g) return '🎲';
   const id = g.mech || g.id;
   if (!GAME_ICON_IDS.has(id)) return g.icon || '🎲';
-  return `<img class="${cls || 'game-ic-img'}" src="games/${id}.webp?v=57" alt="" width="256" height="256" decoding="async" loading="lazy" onerror="this.outerHTML='${g.icon || '🎲'}'">`;
+  return `<img class="${cls || 'game-ic-img'}" src="games/${id}.webp?v=58" alt="" width="256" height="256" decoding="async" loading="lazy" onerror="this.outerHTML='${g.icon || '🎲'}'">`;
 }
 function mechOf(g) { return g.mech || g.id; }
 function pickPrompt(gameId, bank) {
@@ -4145,16 +4145,18 @@ const gameSearchNorm = s => norm(s).replace(/ؤ/g, 'و').replace(/ئ/g, 'ي').re
 // ومجموع عدّادات التصنيفات = عدد ألعاب الكتالوج بالضبط.
 // أسماء الرقائق قصيرة حتى تسع شبكة متساوية بسطرين على الجوال (v53)؛
 // الاسم الكامل للتصنيف باقٍ في cat ببيانات كل لعبة.
-const GAME_CATS = [['all', 'الكل'], ['words', '🔤 كلمات'], ['art', '🎨 رسم'],
-  ['quiz', '🏆 أسئلة'], ['bluff', '🕵️ خداع'], ['speed', '⏱️ سرعة'],
-  ['majlis', '🤝 مجلس']];
+// أيقونات التصنيف صور عبدالله (v58) بدل الإيموجي، والإيموجي بديل عند فشل التحميل
+const GAME_CATS = [['all', 'الكل', '⭐', 'cat-all'], ['words', 'كلمات', '🔤', 'cat-words'],
+  ['art', 'رسم', '🎨', 'cat-draw'], ['quiz', 'أسئلة', '🏆', 'cat-questions'],
+  ['bluff', 'خداع', '🕵️', 'cat-deception'], ['speed', 'سرعة', '⏱️', 'cat-speed'],
+  ['majlis', 'مجلس', '🤝', 'cat-majlis']];
 const gameCatKeys = () => GAME_CATS.map(([k]) => k);
 function gameCatChips() {
-  return GAME_CATS.map(([k, t]) => [k, t,
-    k === 'all' ? D.GAMES.length : D.GAMES.filter(g => (g.filter || []).includes(k)).length]);
+  return GAME_CATS.map(([k, t, em, ic]) => [k, t,
+    k === 'all' ? D.GAMES.length : D.GAMES.filter(g => (g.filter || []).includes(k)).length, em, ic]);
 }
-const catChipHtml = (k, t, n, sel, attr, fn) =>
-  `<button class="filter-btn ${sel ? 'sel' : ''}" ${attr}="${k}" aria-pressed="${!!sel}" onclick="MG.${fn}('${k}')">${t} <span class="filter-count num">(${n})</span></button>`;
+const catChipHtml = (k, t, n, sel, attr, fn, em, ic) =>
+  `<button class="filter-btn cat-chip ${sel ? 'sel' : ''}" ${attr}="${k}" aria-pressed="${!!sel}" onclick="MG.${fn}('${k}')"><img class="cat-chip-img" src="icons/${ic}.webp?v=58" alt="" width="192" height="192" decoding="async" onerror="this.outerHTML='<span class=\'cat-chip-em\' aria-hidden=\'true\'>${em}</span>'"><span>${t}</span> <span class="filter-count num">(${n})</span></button>`;
 // قائمة الألعاب المعروضة: فلتر تصنيف + بحث فوري + تثبيت آخر لعبة
 function shownGames() {
   const all = [...D.GAMES, ...((S && S.generated) || [])];
@@ -4173,7 +4175,7 @@ function navHtml() {
   if (!S || isSpectator() || ui.tv || ui.screen === 'home') return '';
   if (!['lobby', 'podium', 'board-podium', 'tournament-podium'].includes(S.phase)) return '';
   const tab = (id, icon, label) => {
-    const ic = `<img class="app-nav-img" src="icons/tab-${id === 'react' ? 'reactions' : id}.webp?v=57" alt="" width="192" height="192" decoding="async" onerror="this.outerHTML='<span class=\'app-nav-ic\'>${icon}</span>'">`;
+    const ic = `<img class="app-nav-img" src="icons/tab-${id === 'react' ? 'reactions' : id}.webp?v=58" alt="" width="192" height="192" decoding="async" onerror="this.outerHTML='<span class=\'app-nav-ic\'>${icon}</span>'">`;
     const on = S.phase === 'lobby' ? ui.navTab === id
       : id === 'react' ? !!ui.reactOpen
       : id === 'more' ? !!ui.moreOpen
@@ -4218,12 +4220,12 @@ function headerHtml() {
     ? `<button type="button" class="chip code-chip num" onclick="MG.openRoomCode()" title="كود الغرفة — اضغط لفتح بطاقة الدعوة" aria-label="كود الغرفة ${esc(S.code)}، افتح بطاقة الدعوة">${esc(S.code)}${metaIcon('copy')}</button>`
     : `<button type="button" class="chip code-chip code-chip-masked" onclick="MG.openRoomCode()" title="إظهار كود الغرفة" aria-label="كود الغرفة مخفي، اضغط للإظهار"><span aria-hidden="true">••••</span><span class="code-eye" aria-hidden="true">👁️</span></button>`;
   if (isSpectator()) return `<div class="header tv display-header"><div class="header-in">
-    <span class="header-start"><img class="app-icon sm" width="36" height="36" src="icons/icon-192.png?v=57" alt="" aria-hidden="true" decoding="async">${codeBtn}</span>
+    <span class="header-start"><img class="app-icon sm" width="36" height="36" src="icons/icon-192.png?v=58" alt="" aria-hidden="true" decoding="async">${codeBtn}</span>
     <span class="header-mid">${conn}<span class="chip display-chip">شاشة عرض فقط</span></span>
     <span class="header-end">${presenceBarHtml()}<button class="tool-btn fullscreen-btn" onclick="MG.fullscreen()">ملء الشاشة</button></span>
   </div></div>`;
   return `<div class="header ${ui.tv ? 'tv' : ''}"><div class="header-in">
-    <span class="header-start"><img class="app-icon sm" width="36" height="36" src="icons/icon-192.png?v=57" alt="" aria-hidden="true" decoding="async">${codeBtn}</span>
+    <span class="header-start"><img class="app-icon sm" width="36" height="36" src="icons/icon-192.png?v=58" alt="" aria-hidden="true" decoding="async">${codeBtn}</span>
     <span class="header-mid header-status">${conn}${presenceBarHtml()}</span>
     <span class="header-end">
       ${amAnyHost() ? `<button class="tool-btn games-btn ${S.phase === 'lobby' ? 'on' : ''}" onclick="MG.goToLobby()" title="العودة لاختيار الألعاب دون تفكيك الغرفة أو فقدان الجولة">الألعاب</button>` : ''}
@@ -4578,7 +4580,7 @@ function homeGamesHtml() {
 }
 function homeHtml() {
   if (isSpectator()) return `<div class="wrap tv display-stage display-home">
-    <div class="hero"><img class="app-icon lg" src="icons/icon-192.png?v=57" alt="أيقونة ألعاب المجلس الجماعية" decoding="async" fetchpriority="high">
+    <div class="hero"><img class="app-icon lg" src="icons/icon-192.png?v=58" alt="أيقونة ألعاب المجلس الجماعية" decoding="async" fetchpriority="high">
       <h1>شاشة التلفزيون</h1>
       <p class="muted">شاشة عرض فقط — ما تنحسب كلاعب ولا تحتاج اسمًا أو إيموجي</p></div>
     ${ui.joinError ? `<div class="card center" style="border-color:var(--red)">${esc(ui.joinError)}</div>` : ''}
@@ -4593,7 +4595,7 @@ function homeHtml() {
   const homeFilters = gameCatChips();
   return `<div class="wrap home-wrap">
     ${authBarHtml()}
-    <div class="hero home-hero"><img class="app-icon lg" src="icons/icon-192.png?v=57" alt="أيقونة ألعاب المجلس الجماعية" decoding="async" fetchpriority="high">
+    <div class="hero home-hero"><img class="app-icon lg" src="icons/icon-192.png?v=58" alt="أيقونة ألعاب المجلس الجماعية" decoding="async" fetchpriority="high">
       <h1>ألعاب المجلس الجماعية</h1>
       <p class="hero-sub">17 لعبة جماعية · بدون تسجيل</p>${seasonBadgeHtml()}</div>
     ${ui.waiting ? `<div class="card center"><div class="waiting"><span class="dot"></span> جارٍ الاتصال بالغرفة <span class="num">${esc(ui.code.toUpperCase())}</span>...</div></div>` : ''}
@@ -4651,7 +4653,7 @@ function homeHtml() {
     ${ui.showPlayed ? playedRoundsHtml() : ''}
     <section class="home-games" aria-label="معاينة الألعاب">
       <div class="section-head"><h2>ألعاب المجلس</h2><span class="muted small">اختيار اللعبة يكون داخل الغرفة</span></div>
-      <div class="filters home-filters" role="group" aria-label="تصنيفات الألعاب">${homeFilters.map(([k, t, n]) => catChipHtml(k, t, n, (ui.homeFilter || 'all') === k, 'data-home-filter', 'setHomeFilter')).join('')}</div>
+      <div class="filters home-filters" role="group" aria-label="تصنيفات الألعاب">${homeFilters.map(([k, t, n, em, ic]) => catChipHtml(k, t, n, (ui.homeFilter || 'all') === k, 'data-home-filter', 'setHomeFilter', em, ic)).join('')}</div>
       <div class="games home-games-grid" data-home-games>${homeGamesHtml()}</div>
     </section>
   </div>`;
@@ -4751,7 +4753,7 @@ function lobbyRestHtml(ready, filters, shown, roomCard) {
       value="${esc(ui.gameSearch)}" oninput="MG.setGameSearch(this.value)">
     <button type="button" class="btn ghost game-search-clear" data-search-clear onclick="MG.clearGameSearch()" ${ui.gameSearch ? '' : 'hidden'}>مسح ✕</button>
   </div>
-  <div class="filters" role="group" aria-label="تصنيفات الألعاب">${filters.map(([k, t, n]) => catChipHtml(k, t, n, ui.filter === k, 'data-filter', 'setFilter')).join('')}</div>
+  <div class="filters" role="group" aria-label="تصنيفات الألعاب">${filters.map(([k, t, n, em, ic]) => catChipHtml(k, t, n, ui.filter === k, 'data-filter', 'setFilter', em, ic)).join('')}</div>
   <div class="games-tools" role="group" aria-label="أدوات عرض الألعاب">
     <span class="games-tools-label">أدوات</span>
     <button class="filter-btn view-toggle" data-view-toggle onclick="MG.toggleGamesView()" aria-label="تبديل عرض الألعاب">${ui.gamesView === 'list' ? '▦ شبكة 2×2' : '☰ قائمة أفقية'}</button>
@@ -5969,7 +5971,7 @@ function normalizeAvatar(id) {
 }
 function avatarImg(id) {
   const a = AVATARS.find(x => x.id === normalizeAvatar(id)); if (!a) return '';
-  return `<img class="avatar-img" src="avatars/${a.id}.webp?v=57" alt="" width="256" height="256" decoding="async" loading="lazy" onerror="this.remove()">`;
+  return `<img class="avatar-img" src="avatars/${a.id}.webp?v=58" alt="" width="256" height="256" decoding="async" loading="lazy" onerror="this.remove()">`;
 }
 me.avatar = normalizeAvatar(me.avatar);
 function playerAvatarHtml(p, cls) {
@@ -5996,7 +5998,7 @@ function reactionBarHtml() {
   return `<div class="react-dock ${open ? 'open' : ''}" data-react-dock>
     <div class="react-panel" data-react-panel role="group" aria-label="اختر تفاعلًا" ${open ? '' : 'hidden'}>${REACTIONS.map(e =>
       `<button type="button" class="react-btn" onclick="MG.react('${e}')" aria-label="إرسال تفاعل ${e}">${e}</button>`).join('')}</div>
-    <button type="button" class="react-toggle" data-react-toggle onclick="MG.toggleReactions()" aria-expanded="${open}" aria-label="${open ? 'إغلاق التفاعلات' : 'فتح التفاعلات'}"><img class="react-toggle-img" src="icons/tab-reactions.webp?v=57" alt="" width="192" height="192" decoding="async" onerror="this.outerHTML='😂'"> تفاعلات <span class="react-chev" aria-hidden="true">${open ? '▾' : '▴'}</span></button>
+    <button type="button" class="react-toggle" data-react-toggle onclick="MG.toggleReactions()" aria-expanded="${open}" aria-label="${open ? 'إغلاق التفاعلات' : 'فتح التفاعلات'}"><img class="react-toggle-img" src="icons/tab-reactions.webp?v=58" alt="" width="192" height="192" decoding="async" onerror="this.outerHTML='😂'"> تفاعلات <span class="react-chev" aria-hidden="true">${open ? '▾' : '▴'}</span></button>
   </div>`;
 }
 function setReactionsOpen(open) {
