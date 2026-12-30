@@ -1517,3 +1517,48 @@ body[data-theme="oled"] .react-btn{background:#000}
 .wrap.tv .react-emoji{font-size:4.2rem}
 .wrap.tv .reveal-count{font-size:11rem}
 @media (prefers-reduced-motion:reduce){.podium .pod,.podium .pod.p1 .medal{animation:none}}
+
+/* ===== v47: إصلاح حشوة شريط التفاعلات + تباين التلفزيون + شبكة الأفاتار ===== */
+/* 1) شريط تفاعلات مدمج، وحشوة سفلية تكفيه مع زر البدء في كل الشاشات.
+   الشريط: أزرار 44px + حشوة 3px + حد 2.5px = ارتفاع ~55px.
+   بلا زر بدء: أسفله 104px (112 جوال) فيعلو إلى ~167px من أسفل الشاشة.
+   مع زر بدء (لوبي/إعداد لوحة): يُرفع إلى 136px فوق زر البدء فيعلو إلى ~191px.
+   الحشوة 196/224px تترك خلوصًا واضحًا فوقه عند التمرير للنهاية. */
+.react-bar{gap:4px;padding:3px;border-width:2.5px;max-width:calc(100vw - 20px);
+  bottom:calc(104px + var(--kb,0px) + var(--safe-b))}
+.react-btn{width:44px;height:44px;flex:0 0 44px}
+body:has(.bottom-bar) .react-bar{bottom:calc(136px + var(--kb,0px) + var(--safe-b))}
+.wrap{padding-bottom:calc(196px + var(--safe-b) + var(--kb))}
+body.play-screen .wrap:not(.draw-wrap){padding-bottom:calc(196px + var(--safe-b) + var(--kb))}
+.wrap.lobby-wrap,body:has(.bottom-bar) .wrap:not(.draw-wrap){padding-bottom:calc(224px + var(--safe-b) + var(--kb-offset,0px))}
+.wrap.home-wrap{padding-bottom:calc(52px + var(--safe-b))}
+html{scroll-padding-bottom:calc(224px + var(--safe-b))}
+@media(max-width:640px){
+  body:has(.bottom-bar) .react-bar{bottom:calc(140px + var(--kb,0px) + var(--safe-b))}
+  .react-bar{bottom:calc(112px + var(--kb,0px) + var(--safe-b))}
+  .wrap.lobby-wrap,body:has(.bottom-bar) .wrap:not(.draw-wrap){padding-bottom:calc(228px + var(--safe-b) + var(--kb-offset,0px))}
+}
+/* 2) زر التلفزيون بالرئيسية: .btn.ghost الفاتحة اللاحقة كانت تطغى على خلفيته
+   الكحلية فيبقى النص الفرعي الفاتح على فاتح. محدد ثلاثي يعيد الكحلي الداكن
+   ونصًا فرعيًا فاتحًا عريضًا عالي التباين، في كل الثيمات. */
+.btn.ghost.tv-entry{background:linear-gradient(180deg,#232B7A,#171E5E);color:#FFFFFF;
+  border:3px solid var(--ink);box-shadow:var(--shadow-pop)}
+.btn.ghost.tv-entry .muted{color:#DCE6FF;font-weight:800;opacity:1}
+body[data-theme="oled"] .btn.ghost.tv-entry{background:#05070A}
+body[data-theme="derby"] .btn.ghost.tv-entry{background:linear-gradient(180deg,#0B3572,#082A5C)}
+.room-btn-sub{opacity:1;font-weight:700}
+/* 3) صف الأفاتار: شبكة ملفوفة داخل البطاقة بدل تمرير يقص آخر أفاتار.
+   جوال: 5 أعمدة (13 أفاتارًا = 3 صفوف)، والمحدد الذهبي كما هو. */
+.avatar-row{display:grid;grid-template-columns:repeat(auto-fill,minmax(64px,1fr));
+  gap:8px;overflow:visible;padding:4px 2px 8px}
+.avatar-btn{width:auto;min-width:0}
+@media(max-width:640px){
+  .avatar-row{grid-template-columns:repeat(5,minmax(0,1fr));gap:7px}
+  .avatar-btn{min-height:72px;padding:5px 1px;font-size:.68rem}
+  .avatar-btn .avatar-svg{width:38px;height:38px}
+}
+@media(max-width:380px){
+  .avatar-row{gap:6px}
+  .avatar-btn{min-height:68px;font-size:.64rem}
+  .avatar-btn .avatar-svg{width:34px;height:34px}
+}
