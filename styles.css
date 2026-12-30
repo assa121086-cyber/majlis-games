@@ -2224,3 +2224,77 @@ body.kb-open .alert-slot{min-height:0} /* أثناء الكتابة لا فرا�
   .sheet-brief-head .game-ic-big{width:56px;height:56px}
   .sheet-brief-head h2{font-size:1.25rem;margin:2px 0 8px}
 }
+
+
+/* ===== v69: شاشة رسم مستقلة ملء المنطقة المرئية — حل جذري لا ترقيع =====
+   الحاوية ثابتة بارتفاع visualViewport الفعلي وإزاحته، بلا تمرير صفحة.
+   الشريط 48 + اللوحة مرنة + التخمينات 34 + الحقل/الأدوات 56، وكلها
+   داخل المرئي حتى مع كيبورد آيفون (844-340=504: تبقى للوحة ~350). */
+html:has(body.draw-lock),body.draw-lock{overflow:hidden!important;height:100%;overscroll-behavior:none}
+body.draw-lock{position:fixed;inset:0;width:100%}
+.draw-stage{position:fixed;top:0;left:50%;z-index:60;width:min(100%,980px);
+  height:var(--vvh,100dvh);max-height:var(--vvh,100dvh);
+  transform:translate(-50%,var(--vvt,0px));
+  display:flex;flex-direction:column;gap:6px;overflow:hidden;
+  padding:6px 10px calc(env(safe-area-inset-bottom,0px) + 6px);
+  background:var(--bg);touch-action:none}
+.draw-stage-top{flex:0 0 48px;height:48px;display:flex;align-items:center;gap:7px;min-width:0}
+.draw-stage-timer{flex:none;display:flex;align-items:center;justify-content:center;
+  min-width:52px;height:40px;padding:0 8px;border-radius:999px;
+  background:var(--card2,#1A2338);border:2px solid var(--ink,#0B0F19)}
+.draw-stage-timer .timer{font-size:1.35rem;line-height:1;margin:0}
+.draw-stage-round{flex:none;font-weight:800;font-size:.88rem;white-space:nowrap}
+.draw-stage-word{flex:1 1 auto;min-width:0;text-align:center;font-weight:700;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.draw-stage-word b{font-size:1.25rem}
+.draw-stage-icon{flex:none;width:42px;height:42px;border-radius:50%;font-size:1.25rem;
+  background:#FFC531;border:3px solid var(--ink,#0B0F19);color:#111827;
+  display:flex;align-items:center;justify-content:center;padding:0}
+.draw-stage-react{flex:0 0 46px;display:flex;align-items:center;justify-content:center;gap:6px}
+.draw-stage-react .react-btn{width:44px;height:44px;font-size:1.5rem}
+body.kb-open .draw-stage-react{display:none}
+.draw-stage-buzzer{flex:0 0 auto}
+.draw-stage-buzzer .buzzer-btn{width:100%;min-height:44px;padding:8px;font-size:1.15rem;margin:0}
+.draw-stage-buzzer .buzzer-win{margin:0;padding:7px;font-size:.95rem}
+.draw-stage-alert{flex:0 0 auto;min-height:0;margin:0}
+.draw-stage-alert .toast,.draw-stage-alert .notice{padding:7px 10px;font-size:.9rem}
+.draw-stage-canvas{flex:1 1 0;min-height:0;max-height:none;width:100%;
+  display:flex;align-items:center;justify-content:center;overflow:hidden;position:relative}
+.draw-stage-canvas canvas.draw{max-width:100%;max-height:100%;width:auto;height:auto;
+  aspect-ratio:4/3;touch-action:none;margin:0}
+.draw-stage-wait{position:absolute;inset:0;display:flex;flex-direction:column;gap:12px;
+  align-items:center;justify-content:center;text-align:center;font-weight:800;
+  color:#334155;padding:16px}
+.draw-stage-guesses{flex:0 0 34px;height:34px;display:flex;gap:6px;align-items:center;
+  overflow:hidden;min-width:0}
+.draw-guess-chip{flex:0 1 auto;min-width:0;white-space:nowrap;overflow:hidden;
+  text-overflow:ellipsis;background:var(--card);border:2px solid var(--line);
+  border-radius:999px;padding:4px 10px;font-size:.88rem}
+.draw-accept{border:0;background:none;font-size:.95rem;padding:0 2px}
+.draw-stage-bottom{flex:0 0 auto}
+.draw-stage-tools{height:52px;display:flex;align-items:center;justify-content:center;
+  gap:6px;flex-wrap:nowrap;overflow:hidden;margin:0}
+.draw-stage-tools .color-dot{width:36px;height:36px;flex:none}
+.draw-stage-tools .tool-btn{flex:none;min-height:44px;padding:8px 10px;white-space:nowrap}
+.draw-stage-answer{margin:0}
+.draw-stage-answer .answer-row{height:54px;display:flex;gap:8px;padding:0;margin:0}
+.draw-stage-answer .field{flex:1 1 auto;min-width:0;height:54px;font-size:16px;padding:10px 14px}
+.draw-stage-answer .answer-send{flex:none;height:54px;min-width:86px;padding:10px 16px;font-size:1.05rem}
+.draw-stage-answer .sent-status{margin:4px 0 0;font-size:.88rem}
+.draw-stage-watch{height:48px;display:flex;align-items:center;justify-content:center;font-weight:700}
+.draw-stage-more{position:absolute;top:58px;inset-inline:10px;z-index:5;
+  max-height:calc(100% - 68px);overflow-y:auto;display:flex;flex-direction:column;gap:8px;
+  background:var(--card,#131A2A);border:3px solid var(--ink,#0B0F19);
+  border-radius:18px;padding:12px;touch-action:pan-y}
+.draw-stage-more .tool-btn{min-height:46px;width:100%}
+.draw-stage-more .tool-btn.danger{color:var(--red,#FF5D6C)}
+/* ألعاب كتابة أخرى مع الكيبورد: لا هيدر ولا زوائد، السؤال والحقل ظاهرون */
+body.kb-open.play-screen .header{display:none}
+body.kb-open.play-screen .react-dock{display:none}
+body.kb-open.play-screen .mod-bar,body.kb-open.play-screen .now-hint,
+body.kb-open.play-screen [data-buzzer]{display:none}
+body.kb-open.play-screen .wrap{padding-top:8px}
+body.kb-open.play-screen .prompt{font-size:1.25rem;margin:6px 0;padding:12px}
+body.kb-open.play-screen .answer-bar{position:sticky;bottom:calc(var(--kb,0px) + 6px);z-index:30;
+  background:var(--bg,#171E6B);padding:6px 0}
+body.kb-open.play-screen .letters-stop{bottom:calc(var(--kb,0px) + 8px)}
