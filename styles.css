@@ -294,8 +294,8 @@ html{scroll-padding-top:calc(84px + var(--safe-t))}
 .header.tv .more-menu{max-width:1400px}
 .more-head{padding:10px 14px;color:var(--muted);font-weight:700;border-bottom:1px solid var(--line)}
 .more-item{background:transparent;border:0;color:var(--text);text-align:right;font-size:1.05rem;font-weight:700;padding:15px 14px;border-radius:.8rem;min-height:54px}
-.more-item:hover,.more-item:active{background:var(--card2)}
-.more-item.danger{color:#FF8A94}
+.more-menu .more-item:hover,.more-menu .more-item:active{background:var(--card2)}
+.more-menu .more-item.danger{color:#FF8A94}
 /* ريموت الجوال: أهداف لمس كبيرة للإبهام */
 .wrap.remote .btn.big{min-height:66px;font-size:1.3rem;border-radius:1.2rem}
 .wrap.remote .vote-btn{min-height:76px;font-size:1.15rem}
@@ -1184,8 +1184,8 @@ canvas.draw{border:3px solid var(--ink);border-radius:20px;box-shadow:var(--shad
 .more-head{color:#fff;font-weight:800}
 .more-item{background:var(--paper);color:var(--ink);border:2.5px solid var(--ink);border-radius:14px;
   box-shadow:0 3px 0 rgba(8,10,28,.5);margin:6px 0;font-weight:800}
-.more-item:hover,.more-item:active{background:var(--pop-yellow)}
-.more-item.danger{background:#FFD9E4;color:#8F1038}
+.more-menu .more-item:hover,.more-menu .more-item:active{background:var(--pop-yellow)}
+.more-menu .more-item.danger{background:#FFD9E4;color:#8F1038}
 .presence-list{background:var(--pop-blue);border:3px solid var(--ink);border-radius:20px;
   box-shadow:0 8px 0 rgba(8,10,28,.5);color:#fff}
 .presence-name{border-bottom-color:rgba(255,255,255,.25)}
@@ -1322,3 +1322,141 @@ body[data-theme="derby"] .bottom-bar{background:#061A3D}
 .btn.tv-entry .muted{color:#E4ECFF;font-weight:700}
 body[data-theme="oled"] .btn.tv-entry{background:#05070A}
 body[data-theme="derby"] .btn.tv-entry{background:#082A5C}
+
+/* ===== v44: شعار الهيدر اللاصق صغير ثابت في كل العروض =====
+   السبب الجذري للشعار ~130px كان JS: إعادة استخدام عقد الصور بمفتاح src
+   وحده نقلت عقدة هيرو الرئيسية (app-icon lg) إلى الهيدر. أُصلح المفتاح
+   والكلاس في app.js، وهذه القاعدة حماية ثانية: أي app-icon داخل الهيدر
+   (مهما كان كلاس حجمها) محكومة هنا، وهيرو الرئيسية خارج الهيدر لا يمس. */
+.header .header-in{align-items:center;min-height:44px}
+.header .header-in .header-start{align-items:center;height:44px;max-height:44px;flex:none}
+.header .header-in .header-start img.app-icon{
+  width:40px!important;height:40px!important;
+  min-width:40px!important;max-width:40px!important;
+  min-height:40px!important;max-height:40px!important;
+  flex:0 0 40px!important;align-self:center;object-fit:cover;border-radius:11px}
+@media(max-width:640px){
+  .header .header-in .header-start img.app-icon{
+    width:36px!important;height:36px!important;
+    min-width:36px!important;max-width:36px!important;
+    min-height:36px!important;max-height:36px!important;
+    flex-basis:36px!important;border-radius:10px}
+}
+
+/* ===== v44: لا خلفيات بيضاء صريحة — تدرجات كحلية/ملوّنة ناعمة =====
+   بطلب عبدالله من لقطتيه (صف لاعب أبيض + أشرطة قائمة المزيد البيضاء).
+   الأبيض الوحيد الباقي وظيفي: خلفية QR للمسح ولوحة الرسم كورقة. */
+/* صفوف اللاعبين: كحلي/بنفسجي غامق متناوب، نص أبيض عريض، نقاط ذهبية */
+.player{background:linear-gradient(180deg,#2E3AA8,#1D2678);color:#FFFFFF}
+.players .player:nth-child(even){background:linear-gradient(180deg,#4A2E9E,#2C1B6E)}
+.player .player-name{color:#FFFFFF;font-weight:800;text-shadow:0 2px 0 rgba(16,19,31,.45)}
+.player .muted{color:#C9D4FF}
+.player-avatar{background:linear-gradient(180deg,#FFD84D,var(--pop-yellow))}
+.player-score{background:linear-gradient(180deg,#FFE27A,var(--pop-yellow));color:var(--ink)}
+.player .dot{box-shadow:0 0 0 2px rgba(61,255,110,.35),0 0 10px rgba(61,255,110,.8)}
+.player .dot.off,.player .dot.grey{box-shadow:none}
+.player .tool-btn{background:rgba(255,255,255,.16);color:#FFFFFF}
+.player .badge{background:#DCEBFF;color:var(--ink)}
+.player .cohost-badge{background:#BFE3FF;color:#0B4A8F}
+.player .out-badge{background:var(--pop-yellow);color:var(--ink)}
+/* قائمة المزيد: أشرطة كحلية متدرجة بلمسة لون متناوبة، والمختار ذهبي */
+.more-item{background:linear-gradient(180deg,#2E3AA8,#1D2678);color:#FFFFFF;
+  border-inline-start:8px solid var(--pop-teal);text-shadow:0 2px 0 rgba(16,19,31,.4)}
+.more-menu .more-item:nth-child(3n){background:linear-gradient(180deg,#4A2E9E,#2C1B6E);border-inline-start-color:var(--pop-violet)}
+.more-menu .more-item:nth-child(3n+1){border-inline-start-color:var(--pop-yellow)}
+.more-menu .more-item:hover,.more-menu .more-item:active{background:linear-gradient(180deg,#3D4CC4,#27339A);color:#FFFFFF}
+.more-menu .more-item.sel{background:linear-gradient(180deg,#FFD84D,var(--pop-yellow));color:var(--ink);
+  border-inline-start-color:var(--pop-green);text-shadow:none}
+.more-menu .more-item.danger{background:linear-gradient(180deg,#FFD9E4,#FFB9CF);color:#8F1038;
+  border-inline-start-color:var(--pop-pink);text-shadow:none}
+/* أزرار تصويت/إجابة: تدرجات فاتحة ملوّنة متناوبة، والمختار أصفر واضح */
+.vote-btn,.spot-option{background:linear-gradient(180deg,#E3EFFF,#C4DCFF);color:var(--ink)}
+.vote-btn:nth-child(4n+2),.spot-option:nth-child(4n+2){background:linear-gradient(180deg,#E2F9E9,#BDEFCB)}
+.vote-btn:nth-child(4n+3),.spot-option:nth-child(4n+3){background:linear-gradient(180deg,#FFF3D6,#FFE0A1)}
+.vote-btn:nth-child(4n),.spot-option:nth-child(4n){background:linear-gradient(180deg,#EFE8FF,#D8C9FF)}
+.vote-btn.sel,.spot-option.sel{background:linear-gradient(180deg,#FFD84D,var(--pop-yellow));color:var(--ink);
+  box-shadow:0 0 0 3px #FFFFFF,0 5px 0 rgba(8,10,28,.5)}
+.spot-option.is-lie{background:linear-gradient(180deg,#FFD9E4,#FFB9CF)}
+.vote-status{color:#DCE4FF}
+/* صفوف الترتيب والفرق: كحلي غامق، والأول ذهبي كما كان */
+.lb-row{background:linear-gradient(180deg,#2E3AA8,#1D2678);color:#FFFFFF}
+.lb-row .muted{color:#C9D4FF}
+.lb-row.first{background:linear-gradient(180deg,#FFD84D,var(--pop-yellow));color:var(--ink)}
+.lb-row.first .muted{color:#6B5200}
+.team{background:linear-gradient(180deg,#4A2E9E,#2C1B6E);color:#FFFFFF}
+.team .muted{color:#D8C9FF}
+/* صور وتصنيفات وتحكيم: تدرجات ناعمة ملوّنة */
+.photo-card{background:linear-gradient(180deg,#E3EFFF,#C4DCFF);color:var(--ink)}
+.cat-card{background:linear-gradient(180deg,#EFE8FF,#D8C9FF);color:var(--ink)}
+.cat-card .muted{color:#4A3D7A}
+.judge-card,.judge-row{background:linear-gradient(180deg,#FFF3D6,#FFE0A1);color:var(--ink)}
+.judge-card .muted,.judge-row .muted{color:#6B5200}
+.draw-img{background:#E8EEFF}
+/* أزرار ثانوية وفلاتر وتبديلات وإيموجي: سماوي/كريمي ناعم لا أبيض */
+.btn.ghost{background:linear-gradient(180deg,#E3EFFF,#C4DCFF);color:var(--ink)}
+.tool-btn{background:linear-gradient(180deg,#E3EFFF,#C4DCFF);color:var(--ink)}
+.tool-btn.armed{background:var(--pop-yellow)}
+.filter-btn{background:linear-gradient(180deg,#E3EFFF,#C4DCFF);color:var(--ink)}
+.filter-btn.sel{background:var(--pop-pink);color:#FFFFFF}
+.seg button{background:linear-gradient(180deg,#E3EFFF,#C4DCFF);color:var(--ink)}
+.seg button.sel{background:linear-gradient(180deg,#A5EC5E,var(--pop-green));color:var(--ink)}
+.emoji-picker-btn{background:linear-gradient(180deg,#FFF3D6,#FFE0A1);color:var(--ink)}
+.emoji-btn{background:linear-gradient(180deg,#EFE8FF,#D8C9FF)}
+.emoji-btn:nth-child(even){background:linear-gradient(180deg,#E3EFFF,#C4DCFF)}
+.emoji-btn.sel{background:var(--pop-yellow)}
+.create-btn{background:linear-gradient(180deg,#FFF8E6,#FFE9B8);color:var(--ink)}
+.join-tools .btn.ghost{background:linear-gradient(180deg,#E3EFFF,#C4DCFF)}
+.room-actions .btn:nth-child(2){background:linear-gradient(180deg,#E3EFFF,#C4DCFF);color:var(--ink)}
+.resync-btn{background:linear-gradient(180deg,#E3EFFF,#C4DCFF)}
+.auth-logout-btn{background:linear-gradient(180deg,#FFE0E8,#FFC2D4)!important;color:#A1123F!important}
+.badge{background:#E3EFFF;color:var(--ink)}
+.game-card .ic{background:linear-gradient(180deg,#FFF8E6,#FFE9B8)}
+.game-card .badge{background:#EAF1FF;color:var(--ink)}
+/* الحقول: فاتحة مقروءة بتدرج سماوي ناعم، نص حبري واضح */
+.field,.letters-input,.letter-field .field{
+  background:linear-gradient(180deg,#F2F7FF,#DCE9FF);color:var(--ink)}
+.field::placeholder{color:#5A6B96}
+
+/* ===== v45: ترتيب اللوبي — عدد الجولات فوق الشبكة وكروت مدمجة ===== */
+.lobby-wrap h2{margin:16px 2px 8px;font-size:1.25rem}
+.lobby-wrap .room-card{padding:14px}
+.lobby-wrap .bigcode{font-size:clamp(2.2rem,11vw,3rem);margin:0 0 8px}
+.lobby-wrap .room-actions{gap:8px}
+.lobby-wrap .room-actions .btn{min-height:48px;padding:8px 10px}
+.lobby-wrap .waiting{margin-top:8px}
+.lobby-wrap .players{gap:7px}
+.lobby-wrap .player{padding:8px 12px}
+.lobby-wrap .lobby-tools{margin:8px 0 0}
+.lobby-wrap .excluded-note{margin:8px 0 0}
+.games-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 12px;margin-top:18px}
+.games-head h2{margin:0}
+.rounds-bar{display:flex;align-items:center;gap:10px;background:linear-gradient(180deg,#2E3AA8,#1D2678);
+  border:3px solid var(--ink);border-radius:999px;box-shadow:0 5px 0 rgba(8,10,28,.55);padding:5px 6px 5px 14px}
+.rounds-label{color:#FFFFFF;font-weight:800;font-size:.95rem;white-space:nowrap}
+.rounds-label small{color:var(--pop-yellow);font-weight:800;font-size:.78rem}
+.rounds-seg{display:flex;gap:5px}
+.rounds-seg button{min-width:46px;min-height:44px;padding:6px 10px;border-radius:999px;font-size:1.05rem;font-weight:900;
+  background:linear-gradient(180deg,#E3EFFF,#C4DCFF);color:var(--ink);border:2.5px solid var(--ink)}
+.rounds-seg button.sel{background:linear-gradient(180deg,#A5EC5E,var(--pop-green));color:var(--ink);
+  box-shadow:0 0 0 2px #FFFFFF inset}
+.rounds-value{background:linear-gradient(180deg,#FFD84D,var(--pop-yellow));color:var(--ink);font-weight:900;
+  border:2.5px solid var(--ink);border-radius:999px;min-width:46px;min-height:44px;display:inline-flex;align-items:center;justify-content:center;font-size:1.05rem}
+.lobby-wrap .filters{margin:10px 0;gap:7px}
+.lobby-wrap .filter-btn{min-height:44px;padding:8px 14px}
+.lobby-games{grid-auto-rows:auto;padding:4px 2px}
+.lobby-games.view-grid .game-card{height:auto;min-height:136px;padding:12px;gap:5px;justify-content:flex-start}
+.lobby-games .game-card .ic{width:44px;height:44px;font-size:1.45rem}
+.lobby-games .game-card .t{font-size:1rem;line-height:1.35}
+.lobby-games .game-card .game-meta{margin-top:6px;padding-top:0;gap:5px}
+.lobby-games .game-card .badge{margin-top:0;font-size:.72rem;padding:3px 8px}
+.lobby-games.view-list .game-card{min-height:0}
+.host-picks-note{margin:10px 0 0}
+.lobby-wrap .tourney-card{padding:14px;margin-top:14px}
+.lobby-wrap .tourney-card h3{margin:0 0 6px}
+.lobby-wrap .tourney-card p{margin:0 0 10px;line-height:1.7}
+.lobby-wrap .letters-settings{padding:14px;margin-top:12px}
+@media(max-width:380px){
+  .rounds-label{font-size:.88rem}
+  .rounds-seg button{min-width:44px;padding:6px 8px}
+  .lobby-games.view-grid .game-card{min-height:128px;padding:10px}
+}

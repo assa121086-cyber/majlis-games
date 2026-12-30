@@ -1171,6 +1171,7 @@ function updateLightDom() {
     startBtn.disabled = !(g && activePlayers().length >= (g.min || 1));
   }
   qa('[data-rounds] button').forEach(b => b.classList.toggle('sel', Number(b.dataset.roundsVal) === S.rounds));
+  qa('.rounds-value').forEach(el => el.textContent = S.rounds); // قيمة الجولات عند غير المضيف تتحدث لحظيًا
   if (document.querySelector('.vote-grid') && S.phase === 'game' &&
       S.players.some(p => p.online === false)) return false; // شبكة التصويت تتغير بالحضور
   return true;
@@ -4113,9 +4114,9 @@ function moreMenuHtml() {
     ${amAnyHost() && S.phase === 'game' && S.game && S.game.sub === 'reveal' ? item('MG.next()', 'الجولة التالية') : ''}
     ${amAnyHost() ? item('MG.resyncRoom()', 'إعادة مزامنة الغرفة') : ''}
     <div class="more-head">مظهر المجلس</div>
-    ${item("MG.setTheme('majlis')", (ui.theme === 'majlis' ? '✓ ' : '') + 'ليلة المجلس')}
-    ${item("MG.setTheme('oled')", (ui.theme === 'oled' ? '✓ ' : '') + 'أسود التلفزيون')}
-    ${item("MG.setTheme('derby')", (ui.theme === 'derby' ? '✓ ' : '') + 'ديربي ملكي / أزرق')}
+    ${item("MG.setTheme('majlis')", (ui.theme === 'majlis' ? '✓ ' : '') + 'ليلة المجلس', ui.theme === 'majlis' ? 'sel' : '')}
+    ${item("MG.setTheme('oled')", (ui.theme === 'oled' ? '✓ ' : '') + 'أسود التلفزيون', ui.theme === 'oled' ? 'sel' : '')}
+    ${item("MG.setTheme('derby')", (ui.theme === 'derby' ? '✓ ' : '') + 'ديربي ملكي / أزرق', ui.theme === 'derby' ? 'sel' : '')}
     ${amAnyHost() && S.phase === 'board' ? item("MG.boardAct('undo')", 'تراجع عن آخر خانة') : ''}
     ${amAnyHost() && S.phase === 'board' ? item("MG.boardAct('end-board')", 'إنهاء اللوحة') : ''}
     ${isHost && S.buzzer && S.buzzer.enabled ? item('MG.reopenBuzzer()', 'إعادة فتح الجرس') : ''}
@@ -4237,10 +4238,12 @@ function setAppHtml(html) {
   const oldSpotForm = app.querySelector('.spot-form[data-spot-ctx]');
   const focusedSpotId = focusedAnswerField() && String(focusedAnswerField().id).startsWith('spot-in-')
     ? focusedAnswerField().id : null;
-  // إعادة استخدام عقد الصور المحمّلة نفسها بمفتاح ثابت (تصنيف/أيقونة) حتى لا تومض أو تُعاد عند الفلترة وتحديثات الحالة
+  // إعادة استخدام عقد الصور المحمّلة نفسها بمفتاح ثابت (تصنيف/أيقونة) حتى لا تومض أو تُعاد عند الفلترة وتحديثات الحالة.
+  // المفتاح يشمل كلاس الحجم: هيرو الرئيسية (app-icon lg) وشعار الهيدر (app-icon sm)
+  // بنفس src، وبمفتاح src وحده كانت عقدة الهيرو الكبيرة تنتقل للهيدر بحجمها الكبير.
   const keep = new Map();
   app.querySelectorAll('img[data-cat-id], img.app-icon').forEach(im => {
-    const k = im.dataset.catId ? 'cat:' + im.dataset.catId : 'icon:' + im.getAttribute('src');
+    const k = im.dataset.catId ? 'cat:' + im.dataset.catId : 'icon:' + im.getAttribute('src') + '|' + im.className;
     if (im.complete && im.naturalWidth > 0 && !keep.has(k)) keep.set(k, im);
   });
   setHtmlKeepFocus(app, html);
@@ -4281,9 +4284,17 @@ function setAppHtml(html) {
     }
   }
   if (keep.size) app.querySelectorAll('img[data-cat-id], img.app-icon').forEach(im => {
-    const k = im.dataset.catId ? 'cat:' + im.dataset.catId : 'icon:' + im.getAttribute('src');
+    const k = im.dataset.catId ? 'cat:' + im.dataset.catId : 'icon:' + im.getAttribute('src') + '|' + im.className;
     const old = keep.get(k);
-    if (old && old !== im && old.getAttribute('src') === im.getAttribute('src')) { im.replaceWith(old); keep.delete(k); }
+    if (old && old !== im && old.getAttribute('src') === im.getAttribute('src')) {
+      // العقدة المعاد استخدامها تأخذ كلاس وأبعاد موضعها الجديد دائمًا،
+      // حتى لا تحمل حجم موضعها السابق (هيرو/هيدر) إلى الموضع الجديد.
+      old.className = im.className;
+      ['width', 'height'].forEach(a => {
+        if (im.hasAttribute(a)) old.setAttribute(a, im.getAttribute(a)); else old.removeAttribute(a);
+      });
+      im.replaceWith(old); keep.delete(k);
+    }
   });
 }
 // ---------- ErrorBoundary: خطأ عرض واحد لا يسقط الواجهة ولا يفقد الغرفة/النقاط ----------
@@ -4521,9 +4532,6 @@ function lobbyHtml() {
   ${amAnyHost() ? `<div class="row lobby-tools lobby-tools-center"><button class="tool-btn resync-btn" onclick="MG.resyncRoom()">إعادة مزامنة الغرفة</button>
     <span class="muted small hosts-count">المضيفون: <span class="num">${hostIds().length}</span> من <span class="num">5</span></span></div>` : ''}
   ${((S.excludedCount != null ? S.excludedCount : (S.excludedQuestionIds || []).length)) ? `<p class="muted small center excluded-note">${metaIcon('ban')} <span class="num">${S.excludedCount != null ? S.excludedCount : S.excludedQuestionIds.length}</span> سؤال من جولات سابقة مستبعد حتى لا يتكرر</p>` : ''}
-  ${ui.showHistory ? historyHtml() : ''}
-  ${ui.showPlayed ? playedRoundsHtml() : ''}
-  ${tournamentHtml(false)}
   ${S.activeRoundSnapshot ? `<div class="card resume-card" role="region" aria-label="جولة غير مكتملة">
     <div class="resume-text">
       <b>فيه جولة غير مكتملة: ${esc(S.activeRoundSnapshot.title || '')}</b>
@@ -4537,20 +4545,24 @@ function lobbyHtml() {
   ${ui.tv ? `<div class="card center stage-note"><div style="font-size:2.6rem">${(gameDef(S.selected) || {}).icon || '🎲'}</div>
     <h2>${esc((gameDef(S.selected) || {}).title || '')}</h2>
     <p class="muted">شاشة عرض المجلس — المضيف يبدأ من زر البدء، واللاعبون يتحكمون من جوالاتهم 📱</p></div>` : `
-  <h2 style="margin-top:24px">اختر لعبة</h2>
+  <div class="games-head"><h2>اختر لعبة</h2>${isHost ? `<div class="rounds-bar" role="group" aria-label="عدد الجولات">
+    <span class="rounds-label">عدد الجولات <small>الأخيرة ×٢</small></span>
+    <div class="seg rounds-seg" data-rounds>${[3,5,7].map(n => `<button class="${S.rounds === n ? 'sel' : ''}" data-rounds-val="${n}" aria-pressed="${S.rounds === n}" onclick="MG.setRounds(${n})"><span class="num">${n}</span></button>`).join('')}</div>
+  </div>` : `<div class="rounds-bar rounds-readonly"><span class="rounds-label">عدد الجولات <small>الأخيرة ×٢</small></span><span class="rounds-value num">${S.rounds}</span></div>`}</div>
   <div class="filters no-scrollbar">${filters.map(([k, t]) => `<button class="filter-btn ${ui.filter === k ? 'sel' : ''}" onclick="MG.setFilter('${k}')">${t}</button>`).join('')}
     <button class="filter-btn view-toggle" data-view-toggle onclick="MG.toggleGamesView()" aria-label="تبديل عرض الألعاب">${ui.gamesView === 'list' ? '▦ شبكة 2×2' : '☰ قائمة أفقية'}</button>
     ${isHost ? `<button class="filter-btn" style="border-color:var(--violet)" onclick="MG.generate()">لعبة جديدة تلقائيًا</button>` : ''}</div>
   <div class="games lobby-games view-${ui.gamesView}" data-games-grid>${gamesGridHtml(shown)}</div>
-  ${isHost ? `<div class="card"><label class="lbl" style="margin-top:0">عدد الجولات (الجولة الأخيرة ×٢)</label>
-    <div class="seg" data-rounds>${[3,5,7].map(n => `<button class="${S.rounds === n ? 'sel' : ''}" data-rounds-val="${n}" onclick="MG.setRounds(${n})"><span class="num">${n}</span> جولات</button>`).join('')}</div></div>`
-  : `<p class="muted center">المضيف يختار اللعبة ويبدأ — استعدوا 🎉</p>`}
+  ${isHost ? '' : `<p class="muted center host-picks-note">المضيف يختار اللعبة ويبدأ — استعدوا 🎉</p>`}
   ${S.selected === 'letters' ? lettersSettingsHtml('lobby') : ''}
   ${S.selected === 'lettertrap' ? letterTrapSettingsHtml('lobby') : ''}
   ${S.selected === 'spotlie' ? spotLieSettingsHtml('lobby') : ''}
   ${S.selected === 'hotpotato' ? hotPotatoSettingsHtml('lobby') : ''}
   ${S.selected === 'hivemind' ? hiveMindSettingsHtml('lobby') : ''}
   `}
+  ${tournamentHtml(false)}
+  ${ui.showHistory ? historyHtml() : ''}
+  ${ui.showPlayed ? playedRoundsHtml() : ''}
   ${S.players.some(p => p.score > 0) ? `<h2>الترتيب الحالي</h2>${leaderboardHtml()}${scoreDetailHtml()}` : ''}`;
 }
 // شارة اللمسة الخاصة على كرت واحد فقط: الأكثر لعبًا من سجل الجولات المحلي،
@@ -4657,9 +4669,8 @@ function submittedNote(g) {
 // ---------- «اسم حيوان جماد»: إعدادات ولعب وتصحيح ----------
 
 // ---------- إعدادات وشاشات «ممنوع الحرف» و«المعلومة الكاذبة» ----------
-function roundsSegHtml() {
-  return `<label class="lbl" style="margin-top:0">عدد الجولات (الأخيرة ×٢)</label>
-    <div class="seg" data-rounds>${[3,5,7].map(n => `<button class="${S.rounds === n ? 'sel' : ''}" data-rounds-val="${n}" onclick="MG.setRounds(${n})"><span class="num">${n}</span> جولات</button>`).join('')}</div>`;
+function roundsSegHtml(where) {
+  return ''; // المحدد الوحيد هو شريط «عدد الجولات» فوق شبكة الألعاب في اللوبي — لا تكرار في الإعدادات أو النبذة
 }
 function letterTrapSettingsHtml(where) {
   const cfg = letterTrapCfg();
@@ -4669,7 +4680,7 @@ function letterTrapSettingsHtml(where) {
       الحرف: ${cfg.mode === 'manual' ? `يدوي «${esc(cfg.letter)}»` : 'قرعة تلقائية تستبعد ظ ذ ث ض غ'}</p>
       <p class="muted small">جملة كاملة سليمة = ٣ نقاط، وإن زلّ لاعب أخذ كل سليم نقطة إضافية واحدة. الفارغة أو القصيرة جدًا بلا نقاط.</p></div>`;
   return `<div class="card letters-settings"><h3>⛔ إعدادات «ممنوع الحرف»</h3>
-    ${roundsSegHtml()}
+    ${roundsSegHtml(where)}
     <label class="lbl">الحرف الممنوع</label>
     <div class="seg">
       <button class="${cfg.mode === 'auto' ? 'sel' : ''}" onclick="MG.setLetterTrap({mode:'auto'})">🎲 قرعة تلقائية</button>
@@ -4691,7 +4702,7 @@ function spotLieSettingsHtml(where) {
       الكتابة: <span class="num">${cfg.writeDur}</span> ثانية · التصويت: <span class="num">${cfg.voteDur}</span> ثانية</p>
       <p class="muted small">${esc(domain.hint)}. المصيب نقطتان، وصاحب الجمل نقطة خداع عن كل مصوّت غلط.</p></div>`;
   return `<div class="card letters-settings"><h3>🎭 إعدادات «المعلومة الكاذبة»</h3>
-    ${roundsSegHtml()}
+    ${roundsSegHtml(where)}
     <label class="lbl">مجال الجمل</label>
     <div class="row letters-cat-chips">${(D.SPOTLIE_DOMAINS || []).map(d =>
       `<button class="filter-btn ${cfg.domain === d.id ? 'sel' : ''}" onclick="MG.setSpotLie({domain:'${d.id}'})">${esc(d.title)}</button>`).join('')}</div>
@@ -4722,7 +4733,7 @@ function hotPotatoSettingsHtml(where) {
       العقوبة: ${cfg.penalty === 'points' ? `خصم <span class="num">${cfg.points}</span> نقاط` : 'خروج من الجولة'}</p>
       <p class="muted small">كل إجابة مقبولة +١ وتمرر العدّاد فورًا للي بعده داخل الموقع. الإجابة المكررة بعد التطبيع العربي تُرفض دون تمرير ولا عقوبة. ${rule}.</p></div>`;
   return `<div class="card letters-settings"><h3>💣 إعدادات «العدّاد العكسي»</h3>
-    ${roundsSegHtml()}
+    ${roundsSegHtml(where)}
     <label class="lbl">مدة مؤقت كل دور</label>
     <div class="seg">${[10,15,20].map(n => `<button class="${cfg.dur === n ? 'sel' : ''}" onclick="MG.setHotPotato({dur:${n}})"><span class="num">${n}</span> ثوانٍ</button>`).join('')}</div>
     <label class="lbl">عقوبة الانفجار</label>
@@ -4743,7 +4754,7 @@ function hiveMindSettingsHtml(where) {
       مدة الكتابة: <span class="num">${cfg.dur}</span> ثانية</p>
       <p class="muted small">اكتب أول جواب يخطر ببال الكل سرًا. التطابق (٢+) = ٣ نقاط لكل عضو، وأكبر مجموعة +١، والفردية صفر.</p></div>`;
   return `<div class="card letters-settings"><h3>🧠 إعدادات «نفس التفكير»</h3>
-    ${roundsSegHtml()}
+    ${roundsSegHtml(where)}
     <label class="lbl">فئة الأسئلة</label>
     <div class="row letters-cat-chips">${(D.HIVEMIND_CATS || []).map(c =>
       `<button class="filter-btn ${cfg.cat === c.id ? 'sel' : ''}" onclick="MG.setHiveMind({cat:'${c.id}'})">${esc(c.title)}</button>`).join('')}</div>
@@ -4960,9 +4971,8 @@ function lettersSettingsHtml(where) {
     return `<div class="card letters-settings"><h3>🔤 إعدادات الجولة</h3>
       <p class="muted">الجولات: <span class="num">${S.rounds}</span> · ${cfg.stop ? '🛑 ستوب! أول من يخلص يوقف الجولة' : `${metaIcon('clock')} <span class="num">${cfg.dur}</span> ثانية`} · الفئات: ${cfg.cats.map(esc).join('، ')}</p></div>`;
   return `<div class="card letters-settings"><h3>🔤 إعدادات «اسم حيوان جماد»</h3>
-    <label class="lbl" style="margin-top:0">عدد الجولات (الأخيرة ×٢)</label>
-    <div class="seg" data-rounds>${[3,5,7].map(n => `<button class="${S.rounds === n ? 'sel' : ''}" data-rounds-val="${n}" onclick="MG.setRounds(${n})"><span class="num">${n}</span> جولات</button>`).join('')}</div>
-    <label class="lbl">مدة الجولة</label>
+    ${roundsSegHtml(where)}
+    <label class="lbl" style="margin-top:0">مدة الجولة</label>
     <div class="seg">${[45,60,90].map(n => `<button class="${!cfg.stop && cfg.dur === n ? 'sel' : ''}" onclick="MG.setLettersDur(${n})"><span class="num">${n}</span> ثانية</button>`).join('')}
       <button class="${cfg.stop ? 'sel' : ''}" onclick="MG.setLettersDur('stop')">🛑 ستوب! (أول من يخلص)</button></div>
     <label class="lbl">الفئات (اختر فئتين على الأقل)</label>
