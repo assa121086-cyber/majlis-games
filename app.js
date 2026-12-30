@@ -313,7 +313,7 @@ const ANSWER_FIELDS = new Set(['ans-in', 'board-ans', 'guess-in', 'clue-in']);
 // AnswerInputBar موحّد لكل ألعاب الكتابة/التخمين: النص حالة محلية خاصة بالمكوّن
 // فقط، لا يرتبط بحالة الصفحة أو المؤقت أو Realtime أثناء الكتابة، وعقدته
 // المركّزة ثابتة فلا إعادة رسم عند timer ticks أو تحديثات الحضور/المتصلين.
-const answerLocal = { ctx: '', values: {}, sent: {}, inFlight: new Map(), lastKey: {} };
+const answerLocal = { ctx: '', values: {}, sent: {}, inFlight: new Map(), lastKey: {}, pending: {} };
 // «اسم حيوان جماد»: حقول معزولة بحالة محلية لكل فئة — المؤقت/Realtime لا يعيدان
 // رسمها ولا يسرقان تركيزها، والإجابات عند المضيف فقط حتى مرحلة التصحيح.
 const LETTER_POOL = 'ابتثجحخدذرزسشصضطظعغفقكلمنهوي'.split('');
@@ -612,13 +612,40 @@ function answerContext() {
 }
 function syncAnswerContext() {
   const c = answerContext();
-  if (answerLocal.ctx !== c) { answerLocal.ctx = c; answerLocal.values = {}; answerLocal.sent = {}; answerLocal.lastKey = {}; ui.draft = ''; }
+  if (answerLocal.ctx !== c) { answerLocal.ctx = c; answerLocal.values = {}; answerLocal.sent = {}; answerLocal.lastKey = {}; answerLocal.pending = {}; ui.draft = ''; }
   return c;
 }
 function setAnswerSent(id, msg) {
   answerLocal.sent[id] = msg || '';
   const el = document.querySelector(`[data-sent-for="${id}"]`);
-  if (el) { el.textContent = msg || ''; el.hidden = !msg; }
+  if (el) { el.textContent = msg || ''; el.hidden = !msg;
+    el.classList.toggle('is-error', !!msg && !msg.startsWith('تم الإرسال') && !msg.startsWith('جارٍ')); }
+}
+// رفض المضيف لإجابة: يمسح «تم الإرسال» المتفائلة وحارس التكرار، ورسالة الرفض
+// وحدها تظهر داخل التدفق أسفل زر الإرسال (مساحة محجوزة) — لا تنبيه عائم فوق الرقائق.
+function applyAnswerReject(id, msg) {
+  delete answerLocal.lastKey[id]; delete answerLocal.pending[id];
+  setAnswerSent(id, msg || '');
+}
+function rejectAnswer(from, msg, id = 'ans-in') {
+  if (from !== me.id) sendPriv(from, 'card-msg', { msg, answerReject: id });
+  else applyAnswerReject(id, msg);
+}
+// قبول العدّاد يُعرف من الحالة نفسها: إجابتي ظهرت بالمقبولة بعد إرسالي.
+// قبلها الحالة «جارٍ التحقق» فقط — «تم الإرسال» لا تسبق قبول المضيف أبدًا.
+function syncHotPending() {
+  const p = answerLocal.pending['ans-in']; if (!p) return;
+  const g = S && S.game;
+  if (!g || g.mech !== 'hotpotato' || !g.hot) { delete answerLocal.pending['ans-in']; return; }
+  const answers = g.hot.answers || [];
+  if (answers.length > p.baseCount && answers.slice(p.baseCount).some(a => a.pid === me.id && norm(a.text) === norm(p.text))) {
+    delete answerLocal.pending['ans-in'];
+    setAnswerSent('ans-in', 'تم الإرسال ✅');
+  } else if (g.sub !== 'play' || g.hot.currentId !== me.id) {
+    // مرّ الدور/انفجر دون قبول إجابتي: لا «تم الإرسال» كاذبة
+    delete answerLocal.pending['ans-in']; delete answerLocal.lastKey['ans-in'];
+    if ((answerLocal.sent['ans-in'] || '').startsWith('جارٍ')) setAnswerSent('ans-in', '');
+  }
 }
 function AnswerInputBar(o) {
   const ctx = syncAnswerContext();
@@ -631,7 +658,7 @@ function AnswerInputBar(o) {
         onkeydown="if(event.key==='Enter'){event.preventDefault();MG.submitAnswerBar('${o.id}')}">
       <button type="button" class="btn answer-send${o.big ? ' big' : ''}" onclick="MG.submitAnswerBar('${o.id}')">${o.label}</button>
     </div>
-    <div class="sent-status" data-sent-for="${o.id}" role="status" ${sent ? '' : 'hidden'}>${esc(sent)}</div>
+    <div class="sent-status${sent && !sent.startsWith('تم الإرسال') && !sent.startsWith('جارٍ') ? ' is-error' : ''}" data-sent-for="${o.id}" role="status" ${sent ? '' : 'hidden'}>${esc(sent)}</div>
   </div>`;
 }
 let lastInputAt = 0, deferredRenderTimer = null, lastRenderSig = '';
@@ -731,10 +758,26 @@ function cleanupRoomRuntime() {
   releaseWakeLock();
 }
 
-function toast(msg) { const t = $('#toast'); t.textContent = msg; t.hidden = false; clearTimeout(t._h); t._h = setTimeout(() => t.hidden = true, 2600); }
-// شريط خفيف أعلى الشاشة لرسائل الحساب/السحابة — يختفي بعد ٣ ثوانٍ ولا يحجب منتصف الشاشة
-function notice(msg, ms = 3000) { const t = $('#notice'); if (!t) return toast(msg);
-  t.textContent = msg; t.hidden = false; clearTimeout(t._h); t._h = setTimeout(() => t.hidden = true, ms); }
+// v67: التنبيهات داخل تدفق الصفحة في خانة محجوزة أعلى المحتوى (لوبي/ألعاب/رئيسية)
+// — لا عائمة فوق رقائق اللاعبين أو المؤقت أو السؤال أو الحقل، وظهورها لا يزيح شيئًا.
+const alertState = { toast: '', notice: '' };
+const alertTimers = { toast: null, notice: null };
+function paintAlerts() {
+  document.querySelectorAll('[data-alert-toast]').forEach(el => { el.textContent = alertState.toast; el.hidden = !alertState.toast; });
+  document.querySelectorAll('[data-alert-notice]').forEach(el => { el.textContent = alertState.notice; el.hidden = !alertState.notice; });
+}
+function showAlert(kind, msg, ms) {
+  alertState[kind] = String(msg || ''); paintAlerts();
+  clearTimeout(alertTimers[kind]);
+  alertTimers[kind] = setTimeout(() => { alertState[kind] = ''; paintAlerts(); }, ms);
+}
+function toast(msg) { showAlert('toast', msg, 2600); }
+function notice(msg, ms = 3000) { showAlert('notice', msg, ms); }
+function alertSlotHtml() {
+  return `<div class="alert-slot" data-alert-slot>` +
+    `<div class="notice" data-alert-notice role="status" ${alertState.notice ? '' : 'hidden'}>${esc(alertState.notice)}</div>` +
+    `<div class="toast" data-alert-toast role="alert" ${alertState.toast ? '' : 'hidden'}>${esc(alertState.toast)}</div></div>`;
+}
 // مهلة ٢.٥ ثانية قبل إظهار «إعادة اتصال» حتى لا يرمش المؤشر عند انقطاعات لحظية/إعادة اشتراك
 function setConnected(raw) {
   connected = raw;
@@ -1114,7 +1157,14 @@ function connect(code, asHost) {
       }
       priv[payload.kind] = payload.data;
       if (payload.kind === 'rescue') ackSecret('card');
-      if (payload.kind === 'card-msg' && payload.data && payload.data.msg) toast(payload.data.msg);
+      if (payload.kind === 'card-msg' && payload.data && payload.data.msg) {
+        // رفض إجابة: رسالته وحدها مكان حالة الإرسال، بلا «تم الإرسال» ولا تنبيه عائم.
+        // التوافق مع مضيف أقدم لا يوسم الرفض: أثناء تحقق العدّاد تُعامل كرفض.
+        if (payload.data.answerReject) applyAnswerReject(payload.data.answerReject, payload.data.msg);
+        else if (answerLocal.pending['ans-in']) applyAnswerReject('ans-in', payload.data.msg);
+        else toast(payload.data.msg);
+      }
+      if (payload.kind === 'clue-error') applyAnswerReject('clue-in', ''); // الخطأ يظهر بسطره داخل التدفق
       if (payload.kind === 'kicked') { toast('أخرجك المضيف من الغرفة 🚪'); setTimeout(() => { try { localStorage.removeItem('mg-room'); } catch (e) {} location.href = location.pathname; }, 1200); }
       render(); }
   });
@@ -2379,7 +2429,7 @@ function authBarHtml() {
   </span></div>`;
 }
 function authSheetHtml() {
-  if (ui.authRecovery) return `<div class="sheet-back"><div class="sheet auth-sheet">
+  if (ui.authRecovery) return `<div class="sheet-back"><div class="sheet auth-sheet">${alertSlotHtml()}
     <div class="center"><div style="font-size:2.6rem">🔑</div><h2>كلمة مرور جديدة</h2>
     <p class="muted">اكتب كلمة مرور جديدة (٦ أحرف على الأقل) لحسابك.</p></div>
     <label class="lbl">كلمة المرور الجديدة</label>
@@ -2390,7 +2440,7 @@ function authSheetHtml() {
     </div></div>`;
   const signup = ui.authTab === 'signup';
   return `<div class="sheet-back" onclick="if(event.target===this)MG.closeAuth()">
-   <div class="sheet auth-sheet">
+   <div class="sheet auth-sheet">${alertSlotHtml()}
     <div class="center"><div style="font-size:2.6rem">☁️</div>
     <h2>تسجيل الدخول لحفظ جولاتك</h2>
     <p class="muted">اختياري تمامًا — اللعب كضيف متاح دائمًا. بحسابك تُحفظ جولاتك وحزم أسئلتك واسمك، فلا تتكرر الأسئلة عليك من أي جهاز.</p></div>
@@ -2851,7 +2901,7 @@ function gameIconHtml(g, cls) {
   if (!g) return '🎲';
   const id = g.mech || g.id;
   if (!GAME_ICON_IDS.has(id)) return g.icon || '🎲';
-  return `<img class="${cls || 'game-ic-img'}" src="games/${id}.webp?v=66" alt="" width="256" height="256" decoding="async" loading="lazy" onerror="this.outerHTML='${g.icon || '🎲'}'">`;
+  return `<img class="${cls || 'game-ic-img'}" src="games/${id}.webp?v=67" alt="" width="256" height="256" decoding="async" loading="lazy" onerror="this.outerHTML='${g.icon || '🎲'}'">`;
 }
 function mechOf(g) { return g.mech || g.id; }
 function pickPrompt(gameId, bank) {
@@ -3090,7 +3140,7 @@ function gameAction(type, from, data) {
       const bad = !Number.isInteger(num) || (g.mech === 'auction' && (num < 1 || num > (g.auctionMax || 100))) || Math.abs(num) > 1000000;
       if (bad) {
         const msg = g.mech === 'auction' ? `العرض لازم رقم صحيح من ١ إلى ${g.auctionMax || 100} 💰` : 'اكتب رقمًا صحيحًا كاملًا 🎯';
-        if (from !== me.id) sendPriv(from, 'card-msg', { msg }); else toast(msg);
+        rejectAnswer(from, msg, 'ans-in');
         return;
       }
       data = { ...data, value: num };
@@ -3140,13 +3190,16 @@ function gameAction(type, from, data) {
   }
   if (type === 'clue' && from === g.actorId) {
     const t = String(data.text || '').trim().slice(0, 120); if (!t) return;
-    if ((g.clues || []).length >= 12) { sendPriv(from, 'card-msg', { msg: 'وصلت حد التلميحات — خَلّ المجلس يخمّن 💬' }); return; }
+    if ((g.clues || []).length >= 12) { rejectAnswer(from, 'وصلت حد التلميحات — خَلّ المجلس يخمّن 💬', 'clue-in'); return; }
     const toks = norm(t).split(' ').map(w => w.replace(/^ال/,''));
     const stemHit = (tok, f) => { const ff = norm(f).replace(/^ال/,'');
       return tok === ff || (ff.length >= 3 && tok.startsWith(ff)) || (tok.length >= 3 && ff.startsWith(tok) && tok.length >= ff.length - 1); };
     const bad = [H.secret.word, ...(H.secret.forb || [])].filter(Boolean)
       .find(f => toks.some(tok => stemHit(tok, f)) || norm(t).replace(/ /g,'') === norm(f).replace(/^ال/,''));
-    if (bad) { sendPriv(from, 'clue-error', { msg: `فيه كلمة ممنوعة: ${bad}` }); return; }
+    if (bad) { const msg = `فيه كلمة ممنوعة: ${bad}`;
+      if (from === me.id) { priv['clue-error'] = { msg }; applyAnswerReject('clue-in', ''); render(); }
+      else sendPriv(from, 'clue-error', { msg });
+      return; }
     g.clues.push(t); return pushState();
   }
   if (type === 'rescue' && g.sub === 'rescue' && from === H.secret.outId) {
@@ -3562,7 +3615,7 @@ function hotAnswerAction(from, data) {
   if (!g.participants || !g.participants.includes(from)) return; // متأخر يتفرج
   if (from !== g.hot.currentId) return; // الدور لغيرك
   if (data.turnId && data.turnId !== g.hot.turnId) return; // إجابة دور سابق/مكررة
-  const reject = msg => { if (from !== me.id) sendPriv(from, 'card-msg', { msg }); else toast(msg); };
+  const reject = msg => rejectAnswer(from, msg, 'ans-in');
   if (g.endsAt && Date.now() > g.endsAt + 500) return explodeHot(from); // وصلت بعد الانفجار
   const text = String(data.text || '').trim().slice(0, 60);
   const key = hiveKey(text);
@@ -4322,7 +4375,7 @@ function gameCatChips() {
     k === 'all' ? D.GAMES.length : D.GAMES.filter(g => (g.filter || []).includes(k)).length, em, ic]);
 }
 const catChipHtml = (k, t, n, sel, attr, fn, em, ic) =>
-  `<button class="filter-btn cat-chip ${sel ? 'sel' : ''}" ${attr}="${k}" aria-pressed="${!!sel}" onclick="MG.${fn}('${k}')"><img class="cat-chip-img" src="icons/${ic}.webp?v=66" alt="" width="192" height="192" decoding="async" onerror="this.outerHTML='<span class=\'cat-chip-em\' aria-hidden=\'true\'>${em}</span>'"><span>${t}</span> <span class="filter-count num">(${n})</span></button>`;
+  `<button class="filter-btn cat-chip ${sel ? 'sel' : ''}" ${attr}="${k}" aria-pressed="${!!sel}" onclick="MG.${fn}('${k}')"><img class="cat-chip-img" src="icons/${ic}.webp?v=67" alt="" width="192" height="192" decoding="async" onerror="this.outerHTML='<span class=\'cat-chip-em\' aria-hidden=\'true\'>${em}</span>'"><span>${t}</span> <span class="filter-count num">(${n})</span></button>`;
 // قائمة الألعاب المعروضة: فلتر تصنيف + بحث فوري + تثبيت آخر لعبة
 function shownGames() {
   const all = [...D.GAMES, ...((S && S.generated) || [])];
@@ -4341,7 +4394,7 @@ function navHtml() {
   if (!S || isSpectator() || ui.tv || ui.screen === 'home') return '';
   if (!['lobby', 'podium', 'board-podium', 'tournament-podium'].includes(S.phase)) return '';
   const tab = (id, icon, label) => {
-    const ic = `<img class="app-nav-img" src="icons/tab-${id === 'react' ? 'reactions' : id}.webp?v=66" alt="" width="192" height="192" decoding="async" onerror="this.outerHTML='<span class=\'app-nav-ic\'>${icon}</span>'">`;
+    const ic = `<img class="app-nav-img" src="icons/tab-${id === 'react' ? 'reactions' : id}.webp?v=67" alt="" width="192" height="192" decoding="async" onerror="this.outerHTML='<span class=\'app-nav-ic\'>${icon}</span>'">`;
     const on = S.phase === 'lobby' ? ui.navTab === id
       : id === 'react' ? !!ui.reactOpen
       : id === 'more' ? !!ui.moreOpen
@@ -4386,12 +4439,12 @@ function headerHtml() {
     ? `<button type="button" class="chip code-chip num" onclick="MG.openRoomCode()" title="كود الغرفة — اضغط لفتح بطاقة الدعوة" aria-label="كود الغرفة ${esc(S.code)}، افتح بطاقة الدعوة">${esc(S.code)}${metaIcon('copy')}</button>`
     : `<button type="button" class="chip code-chip code-chip-masked" onclick="MG.openRoomCode()" title="إظهار كود الغرفة" aria-label="كود الغرفة مخفي، اضغط للإظهار"><span aria-hidden="true">••••</span><span class="code-eye" aria-hidden="true">👁️</span></button>`;
   if (isSpectator()) return `<div class="header tv display-header"><div class="header-in">
-    <span class="header-start"><img class="app-icon sm" width="36" height="36" src="icons/icon-192.png?v=66" alt="" aria-hidden="true" decoding="async">${codeBtn}</span>
+    <span class="header-start"><img class="app-icon sm" width="36" height="36" src="icons/icon-192.png?v=67" alt="" aria-hidden="true" decoding="async">${codeBtn}</span>
     <span class="header-mid">${conn}<span class="chip display-chip">شاشة عرض فقط</span></span>
     <span class="header-end">${presenceBarHtml()}<button class="tool-btn fullscreen-btn" onclick="MG.fullscreen()">ملء الشاشة</button></span>
   </div></div>`;
   return `<div class="header ${ui.tv ? 'tv' : ''}"><div class="header-in">
-    <span class="header-start"><img class="app-icon sm" width="36" height="36" src="icons/icon-192.png?v=66" alt="" aria-hidden="true" decoding="async">${codeBtn}</span>
+    <span class="header-start"><img class="app-icon sm" width="36" height="36" src="icons/icon-192.png?v=67" alt="" aria-hidden="true" decoding="async">${codeBtn}</span>
     <span class="header-mid header-status">${conn}${presenceBarHtml()}</span>
     <span class="header-end">
       ${amAnyHost() ? `<button class="tool-btn games-btn ${S.phase === 'lobby' ? 'on' : ''}" onclick="MG.goToLobby()" title="العودة لاختيار الألعاب دون تفكيك الغرفة أو فقدان الجولة">الألعاب</button>` : ''}
@@ -4624,7 +4677,7 @@ function setAppHtml(html) {
 // ---------- ErrorBoundary: خطأ عرض واحد لا يسقط الواجهة ولا يفقد الغرفة/النقاط ----------
 let renderError = null, renderingNow = false, renderQueued = false, lastGlobalErrAt = 0, lastAppHtml = '';
 function renderErrorHtml() {
-  return `<div class="wrap"><div class="card center error-card" role="alert">
+  return `<div class="wrap">${alertSlotHtml()}<div class="card center error-card" role="alert">
     <div style="font-size:2.6rem">🛟</div>
     <h2>صار خطأ بالعرض</h2>
     <p class="muted">الغرفة ونقاطكم محفوظة — جرّب إعادة تحميل الواجهة، وإن تكرر ارجع للوبي.</p>
@@ -4705,7 +4758,8 @@ function renderInner() {
   document.body.classList.toggle('draw-lock', !!drawPlay);
   // أداء شاشة اللعب: إلغاء الظلال/البلور الثقيل أثناء الألعاب واللوحة فقط
   document.body.classList.toggle('play-screen', S.phase === 'game' || S.phase === 'board');
-  const wrapHtml = `<div class="wrap ${ui.tv ? 'tv stage' : 'remote'} ${isSpectator() ? 'display-stage' : ''} ${S.phase === 'lobby' ? 'lobby-wrap' : ''} ${drawPlay ? 'draw-wrap' : ''}">${reactionBarHtml()}${body}</div>`;
+  syncHotPending();
+  const wrapHtml = `<div class="wrap ${ui.tv ? 'tv stage' : 'remote'} ${isSpectator() ? 'display-stage' : ''} ${S.phase === 'lobby' ? 'lobby-wrap' : ''} ${drawPlay ? 'draw-wrap' : ''}">${alertSlotHtml()}${reactionBarHtml()}${body}</div>`;
   const fullHtml = (drawPlay
     ? `<div class="draw-shell">${headerHtml()}${wrapHtml}</div>` + bottomBarHtml()
     : headerHtml() + wrapHtml + bottomBarHtml()) + navHtml();
@@ -4748,7 +4802,7 @@ function homeGamesHtml() {
 }
 function identitySheetHtml() {
   return `<div class="sheet-back" onclick="if(event.target===this)MG.closeIdentity()">
-   <div class="sheet identity-sheet" role="dialog" aria-modal="true" aria-label="اختيار شخصيتك">
+   <div class="sheet identity-sheet" role="dialog" aria-modal="true" aria-label="اختيار شخصيتك">${alertSlotHtml()}
     <div class="sheet-head"><h2>شخصيتك في المجلس 🎭</h2>
       <button type="button" class="sheet-close" onclick="MG.closeIdentity()" aria-label="إغلاق">✕</button></div>
     <p class="muted small sheet-sub">اختر شخصية أو إيموجي — ينحفظ اختيارك على جهازك، وتقدر تغيّره أي وقت.</p>
@@ -4761,7 +4815,7 @@ function identitySheetHtml() {
 function homePreviewSheetHtml() {
   const g = gameDef(ui.homePreview); if (!g) return '';
   return `<div class="sheet-back" onclick="if(event.target===this)MG.closeHomePreview()">
-   <div class="sheet home-preview-sheet" role="dialog" aria-modal="true" aria-label="نبذة لعبة ${esc(g.title)}">
+   <div class="sheet home-preview-sheet" role="dialog" aria-modal="true" aria-label="نبذة لعبة ${esc(g.title)}">${alertSlotHtml()}
     <div class="sheet-head"><span></span>
       <button type="button" class="sheet-close" onclick="MG.closeHomePreview()" aria-label="إغلاق">✕</button></div>
     <div class="center"><div>${gameIconHtml(g, 'game-ic-big')}</div>
@@ -4779,8 +4833,8 @@ function homePreviewSheetHtml() {
    </div></div>`;
 }
 function homeHtml() {
-  if (isSpectator()) return `<div class="wrap tv display-stage display-home">
-    <div class="hero"><img class="app-icon lg" src="icons/icon-192.png?v=66" alt="أيقونة ألعاب المجلس الجماعية" decoding="async" fetchpriority="high">
+  if (isSpectator()) return `<div class="wrap tv display-stage display-home">${alertSlotHtml()}
+    <div class="hero"><img class="app-icon lg" src="icons/icon-192.png?v=67" alt="أيقونة ألعاب المجلس الجماعية" decoding="async" fetchpriority="high">
       <h1>شاشة التلفزيون</h1>
       <p class="muted">شاشة عرض فقط — ما تنحسب كلاعب ولا تحتاج اسمًا أو إيموجي</p></div>
     ${ui.joinError ? `<div class="card center" style="border-color:var(--red)">${esc(ui.joinError)}</div>` : ''}
@@ -4794,9 +4848,9 @@ function homeHtml() {
   const homeFilters = gameCatChips();
   const myAvatar = AVATARS.find(a => a.id === me.avatar);
   const sv = savedRoom(), bak = hostBackup();
-  return `<div class="wrap home-wrap home-simple">
+  return `<div class="wrap home-wrap home-simple">${alertSlotHtml()}
     <div class="home-hero-compact">
-      <img class="app-icon home-hero-icon" src="icons/icon-192.png?v=66" alt="أيقونة ألعاب المجلس الجماعية" decoding="async" fetchpriority="high">
+      <img class="app-icon home-hero-icon" src="icons/icon-192.png?v=67" alt="أيقونة ألعاب المجلس الجماعية" decoding="async" fetchpriority="high">
       <div class="home-hero-text">
         <h1>ألعاب المجلس الجماعية</h1>
         <p class="hero-sub">17 لعبة جماعية · بدون تسجيل ${seasonBadgeHtml()}</p>
@@ -5049,7 +5103,7 @@ function bottomBarHtml() {
 function customSheetHtml() {
   const vals = [100,100,300,300,500,500];
   return `<div class="sheet-back" onclick="if(event.target===this)MG.closeCustom()">
-   <div class="sheet">
+   <div class="sheet">${alertSlotHtml()}
     <h2>أضف سؤالك الخاص</h2>
     <p class="muted">حزمة من ٦ أسئلة (قيمتان لكل قيمة) تظهر كتصنيف في لوحة الأسئلة ${authUser ? 'وتُحفظ في حسابك ☁️' : 'وتُحفظ على جهازك (سجّل دخولك لحفظها عبر أجهزتك)'}</p>
     <label class="lbl">اسم التصنيف</label>
@@ -5083,7 +5137,7 @@ function renderSheetInner() {
   const g = gameDef(ui.briefFor); if (!g) { root.innerHTML = ''; return; }
   const ready = activePlayers().length, enough = ready >= (g.min || 1);
   root.innerHTML = `<div class="sheet-back" onclick="if(event.target===this)MG.closeBrief()">
-   <div class="sheet">
+   <div class="sheet">${alertSlotHtml()}
     <div class="center"><div>${gameIconHtml(g, 'game-ic-big')}</div>
     <h2>${esc(g.title)} ${g.generated ? '<span class="badge violet">مُولّدة</span>' : ''}</h2>
     <span class="badge">${esc(g.cat)}</span></div>
@@ -6820,7 +6874,7 @@ function normalizeAvatar(id) {
 }
 function avatarImg(id) {
   const a = AVATARS.find(x => x.id === normalizeAvatar(id)); if (!a) return '';
-  return `<img class="avatar-img" src="avatars/${a.id}.webp?v=66" alt="" width="256" height="256" decoding="async" loading="lazy" onerror="this.remove()">`;
+  return `<img class="avatar-img" src="avatars/${a.id}.webp?v=67" alt="" width="256" height="256" decoding="async" loading="lazy" onerror="this.remove()">`;
 }
 me.avatar = normalizeAvatar(me.avatar);
 function playerAvatarHtml(p, cls) {
@@ -6844,7 +6898,7 @@ function reactionBarHtml() {
   if (!S || isSpectator() || ui.tv || ui.screen === 'home' || S.phase === 'lobby') return '';
   const open = !!ui.reactOpen;
   return `<div class="react-dock react-dock-inline ${open ? 'open' : ''}" data-react-dock>
-    <button type="button" class="react-toggle" data-react-toggle onclick="MG.toggleReactions()" aria-expanded="${open}" aria-label="${open ? 'إغلاق التفاعلات' : 'فتح التفاعلات'}"><img class="react-toggle-img" src="icons/tab-reactions.webp?v=66" alt="" width="192" height="192" decoding="async" onerror="this.outerHTML='😂'"> تفاعلات <span class="react-chev" aria-hidden="true">${open ? '▾' : '▴'}</span></button>
+    <button type="button" class="react-toggle" data-react-toggle onclick="MG.toggleReactions()" aria-expanded="${open}" aria-label="${open ? 'إغلاق التفاعلات' : 'فتح التفاعلات'}"><img class="react-toggle-img" src="icons/tab-reactions.webp?v=67" alt="" width="192" height="192" decoding="async" onerror="this.outerHTML='😂'"> تفاعلات <span class="react-chev" aria-hidden="true">${open ? '▾' : '▴'}</span></button>
     <div class="react-panel" data-react-panel role="group" aria-label="اختر تفاعلًا" ${open ? '' : 'hidden'}>${REACTIONS.map(e =>
       `<button type="button" class="react-btn" onclick="MG.react('${e}')" aria-label="إرسال تفاعل ${e}">${e}</button>`).join('')}</div>
   </div>`;
@@ -7505,17 +7559,23 @@ window.MG = {
       if (!Number.isInteger(num) || (S.game.mech === 'auction' && (num < 1 || num > (S.game.auctionMax || 100))))
         return toast(S.game.mech === 'auction' ? `العرض لازم رقم صحيح من ١ إلى ${S.game.auctionMax || 100} 💰` : 'اكتب رقمًا صحيحًا كاملًا 🎯');
     }
-    const dedupeKey = answerLocal.ctx + '|' + id + '|' + norm(raw);
-    if (answerLocal.lastKey[id] === dedupeKey) { // نفس النص/الجولة: لا تكرار
-      setAnswerSent(id, 'تم الإرسال ✅');
+    const isHot = id === 'ans-in' && S.game && S.game.mech === 'hotpotato';
+    // العدّاد: الحارس مربوط بالدور — نفس الكلمة بدور لاحق تصل المضيف ليحكم (مكررة تُرفض)
+    const dedupeKey = answerLocal.ctx + '|' + id + '|' + (isHot && S.game.hot ? S.game.hot.turnId + '|' : '') + norm(raw);
+    if (answerLocal.lastKey[id] === dedupeKey) { // نفس النص/الدور: لا تكرار
+      if (!isHot) setAnswerSent(id, 'تم الإرسال ✅'); // العدّاد: الحالة الحالية (تحقق/قبول) كما هي
       if (el) { el.value = ''; el.focus({ preventScroll: true }); }
       return;
     }
     answerLocal.lastKey[id] = dedupeKey; answerLocal.sentAt = Date.now();
-    // تفاؤليًا فورًا قبل أي شبكة
+    // تفاؤليًا فورًا قبل أي شبكة — إلا العدّاد: قبوله عند المضيف، فلا «تم الإرسال» قبله
     answerLocal.values[id] = ''; ui.draft = '';
     if (el) { el.value = ''; el.focus({ preventScroll: true }); }
-    setAnswerSent(id, id === 'board-ans' ? 'تم الإرسال سرًا ✅🔒' : 'تم الإرسال ✅');
+    if (isHot) {
+      answerLocal.pending[id] = { text: raw, turnId: S.game.hot ? S.game.hot.turnId : '',
+        baseCount: ((S.game.hot && S.game.hot.answers) || []).length };
+      setAnswerSent(id, 'جارٍ التحقق من إجابتك… ⏳');
+    } else setAnswerSent(id, id === 'board-ans' ? 'تم الإرسال سرًا ✅🔒' : 'تم الإرسال ✅');
     let type, data;
     if (id === 'ans-in') {
       const g = S.game; if (!g) return;
@@ -7531,6 +7591,7 @@ window.MG = {
       if (ok) return;
       // فشل بعد كل المحاولات: أعد النص للحقل حتى لا تضيع الإجابة، واسمح بإعادة الإرسال
       if (answerLocal.lastKey[id] === dedupeKey) delete answerLocal.lastKey[id];
+      delete answerLocal.pending[id];
       const el2 = document.getElementById(id);
       if (el2 && !el2.value) { el2.value = raw; answerLocal.values[id] = raw; }
       setAnswerSent(id, 'تعذر الإرسال — نصك محفوظ، تحقق من الاتصال وحاول مجددًا');

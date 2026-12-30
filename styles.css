@@ -2191,3 +2191,14 @@ body:has(.app-nav) .toast{bottom:calc(var(--kb,0px) + var(--safe-b,0px) + 196px)
 body:has(.app-nav) .notice{bottom:calc(var(--kb,0px) + var(--safe-b,0px) + 260px)!important}
 body[data-nav-screen="games"] .toast{bottom:calc(var(--kb,0px) + var(--safe-b,0px) + 224px)!important}
 body[data-nav-screen="games"] .notice{bottom:calc(var(--kb,0px) + var(--safe-b,0px) + 288px)!important}
+
+/* ===== v67: التنبيهات داخل التدفق بمساحة محجوزة — لا تغطي أي عنصر ===== */
+.alert-slot{min-height:52px;display:flex;flex-direction:column;justify-content:center;gap:6px;margin:0 0 8px}
+.alert-slot .toast,.alert-slot .notice{position:static!important;inset:auto!important;top:auto!important;
+  bottom:auto!important;left:auto!important;right:auto!important;transform:none!important;
+  width:100%;max-width:100%;margin:0;pointer-events:none}
+body.kb-open .alert-slot{min-height:0} /* أثناء الكتابة لا فراغ محجوز يضغط الحقل/الرسمة؛ التنبيه يبقى بالتدفق */
+/* حالة الإرسال/الرفض أسفل الزر بمساحة محجوزة: لا إزاحة لرقائق اللاعبين تحتها */
+.sent-status{min-height:1.5em}
+.sent-status[hidden]{display:block;visibility:hidden}
+.sent-status.is-error{color:#FF8A94}
