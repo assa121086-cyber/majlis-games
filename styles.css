@@ -861,3 +861,17 @@ html{scroll-padding-bottom:calc(196px + var(--safe-b))}
   .lobby-games.view-grid,.home-games-grid{grid-template-columns:repeat(auto-fill,minmax(min(190px,100%),1fr))}
   .header.tv .app-icon.sm{width:36px;height:36px}
 }
+
+/* متعة: إرشاد لحظي + كشف متدرج + نبض مؤقت */
+.now-hint{margin:8px auto 2px;max-width:560px;text-align:center;background:rgba(245,181,68,.12);border:1px solid rgba(245,181,68,.35);color:var(--text);border-radius:999px;padding:7px 14px;font-weight:700;font-size:.95rem}
+@keyframes revealUp{from{opacity:0;transform:translateY(14px) scale(.98)}to{opacity:1;transform:none}}
+.reveal-row{animation:revealUp .45s ease both}
+.timer.low{animation:timerPulse .5s ease-in-out infinite alternate}
+@keyframes timerPulse{from{transform:scale(1)}to{transform:scale(1.12)}}
+@media (prefers-reduced-motion: reduce){.reveal-row,.timer.low{animation:none}}
+
+.field::placeholder{opacity:.45}
+body[data-theme="derby"]{--bg:#071426;--card:#0D1E38;--card2:#12294A;background:linear-gradient(180deg,#071426,#0A1B33)}
+body[data-theme="derby"] .header{background:rgba(7,20,38,.97)}
+
+body.play-screen .wrap{padding-bottom:2.5rem}
