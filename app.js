@@ -4086,7 +4086,7 @@ function generateGame() {
   const t = D.GEN_TEMPLATES[ti];
   const flavor = D.GEN_FLAVOR[Math.floor(Math.random() * D.GEN_FLAVOR.length)];
   const gen = { id: 'gen-' + uid(), mech: t.mech, title: `${t.name} ${flavor}`, icon: '✨', cat: t.cat,
-    filter: ['family'], desc: 'لعبة مولّدة تلقائيًا لهذا المجلس', generated: true,
+    filter: ((D.GAMES.find(g => g.id === t.mech) || {}).filter || ['majlis']).slice(), desc: 'لعبة مولّدة تلقائيًا لهذا المجلس', generated: true,
     brief: `لو سؤال واحد: ${t.name}؟ العبوا بنفس فكرة اللعبة الأصلية بأسئلة جديدة`,
     example: 'مثال: أول جولة تجريبية تكشف الفكرة بسرعة', points: 'حسب طريقة اللعب', players: '٢+ لاعبين',
     time: 30, min: 2, prompts: t.prompts, saved: false };
@@ -4132,13 +4132,23 @@ function saveLastGame(id) {
   try { if (lsGet('mg-last-game') !== id) localStorage.setItem('mg-last-game', id); } catch (e) {}
 }
 const gameSearchNorm = s => norm(s).replace(/ؤ/g, 'و').replace(/ئ/g, 'ي').replace(/ـ/g, '');
+// تصنيفات الألعاب: كل لعبة لها تصنيف أساسي واحد فقط (filter بمفتاح واحد)،
+// ومجموع عدّادات التصنيفات = عدد ألعاب الكتالوج بالضبط.
+const GAME_CATS = [['all', 'الكل'], ['words', '🔤 كلمات'], ['art', '🎨 رسم وصورة'],
+  ['quiz', '🏆 أسئلة ومعلومات'], ['bluff', '🕵️ خداع وتصويت'], ['speed', '⏱️ سرعة'],
+  ['majlis', '🤝 مجلس وتطابق']];
+const gameCatKeys = () => GAME_CATS.map(([k]) => k);
+function gameCatChips() {
+  return GAME_CATS.map(([k, t]) => [k, t,
+    k === 'all' ? D.GAMES.length : D.GAMES.filter(g => (g.filter || []).includes(k)).length]);
+}
+const catChipHtml = (k, t, n, sel, attr, fn) =>
+  `<button class="filter-btn ${sel ? 'sel' : ''}" ${attr}="${k}" aria-pressed="${!!sel}" onclick="MG.${fn}('${k}')">${t} <span class="filter-count num">(${n})</span></button>`;
 // قائمة الألعاب المعروضة: فلتر تصنيف + بحث فوري + تثبيت آخر لعبة
 function shownGames() {
   const all = [...D.GAMES, ...((S && S.generated) || [])];
-  const f = ui.filter, q = gameSearchNorm(ui.gameSearch);
-  let list = all.filter(g => (f === 'all' ? true
-    : f === 'family-kids' ? ((g.filter || []).includes('kids') || g.id === 'board')
-    : (g.filter || []).includes(f))
+  const f = gameCatKeys().includes(ui.filter) ? ui.filter : 'all', q = gameSearchNorm(ui.gameSearch);
+  let list = all.filter(g => (f === 'all' ? true : (g.filter || []).includes(f))
     && (!q || q.split(' ').every(w => gameSearchNorm(g.title + ' ' + (g.desc || '') + ' ' + (g.cat || '')).includes(w))));
   if (!q && f === 'all') {
     const last = lastGameId(), i = list.findIndex(g => g.id === last);
@@ -4196,12 +4206,12 @@ function headerHtml() {
     ? `<button type="button" class="chip code-chip num" onclick="MG.openRoomCode()" title="كود الغرفة — اضغط لفتح بطاقة الدعوة" aria-label="كود الغرفة ${esc(S.code)}، افتح بطاقة الدعوة">${esc(S.code)}${metaIcon('copy')}</button>`
     : `<button type="button" class="chip code-chip code-chip-masked" onclick="MG.openRoomCode()" title="إظهار كود الغرفة" aria-label="كود الغرفة مخفي، اضغط للإظهار"><span aria-hidden="true">••••</span><span class="code-eye" aria-hidden="true">👁️</span></button>`;
   if (isSpectator()) return `<div class="header tv display-header"><div class="header-in">
-    <span class="header-start"><img class="app-icon sm" width="36" height="36" src="icons/icon-192.png?v=51" alt="" aria-hidden="true" decoding="async">${codeBtn}</span>
+    <span class="header-start"><img class="app-icon sm" width="36" height="36" src="icons/icon-192.png?v=52" alt="" aria-hidden="true" decoding="async">${codeBtn}</span>
     <span class="header-mid">${conn}<span class="chip display-chip">شاشة عرض فقط</span></span>
     <span class="header-end">${presenceBarHtml()}<button class="tool-btn fullscreen-btn" onclick="MG.fullscreen()">ملء الشاشة</button></span>
   </div></div>`;
   return `<div class="header ${ui.tv ? 'tv' : ''}"><div class="header-in">
-    <span class="header-start"><img class="app-icon sm" width="36" height="36" src="icons/icon-192.png?v=51" alt="" aria-hidden="true" decoding="async">${codeBtn}</span>
+    <span class="header-start"><img class="app-icon sm" width="36" height="36" src="icons/icon-192.png?v=52" alt="" aria-hidden="true" decoding="async">${codeBtn}</span>
     <span class="header-mid header-status">${conn}${presenceBarHtml()}</span>
     <span class="header-end">
       ${amAnyHost() ? `<button class="tool-btn games-btn ${S.phase === 'lobby' ? 'on' : ''}" onclick="MG.goToLobby()" title="العودة لاختيار الألعاب دون تفكيك الغرفة أو فقدان الجولة">الألعاب</button>` : ''}
@@ -4536,7 +4546,7 @@ function homeGamesHtml() {
 }
 function homeHtml() {
   if (isSpectator()) return `<div class="wrap tv display-stage display-home">
-    <div class="hero"><img class="app-icon lg" src="icons/icon-192.png?v=51" alt="أيقونة ألعاب المجلس الجماعية" decoding="async" fetchpriority="high">
+    <div class="hero"><img class="app-icon lg" src="icons/icon-192.png?v=52" alt="أيقونة ألعاب المجلس الجماعية" decoding="async" fetchpriority="high">
       <h1>شاشة التلفزيون</h1>
       <p class="muted">شاشة عرض فقط — ما تنحسب كلاعب ولا تحتاج اسمًا أو إيموجي</p></div>
     ${ui.joinError ? `<div class="card center" style="border-color:var(--red)">${esc(ui.joinError)}</div>` : ''}
@@ -4548,10 +4558,10 @@ function homeHtml() {
       </div>
     </div></div>`;
   const joinMode = ui.mode === 'join' || ui.code;
-  const homeFilters = [['all','الكل'],['family','عائلي'],['kids','أطفال'],['fast','سريع'],['football','⚽ كورة']];
+  const homeFilters = gameCatChips();
   return `<div class="wrap home-wrap">
     ${authBarHtml()}
-    <div class="hero home-hero"><img class="app-icon lg" src="icons/icon-192.png?v=51" alt="أيقونة ألعاب المجلس الجماعية" decoding="async" fetchpriority="high">
+    <div class="hero home-hero"><img class="app-icon lg" src="icons/icon-192.png?v=52" alt="أيقونة ألعاب المجلس الجماعية" decoding="async" fetchpriority="high">
       <h1>ألعاب المجلس الجماعية</h1>
       <p class="hero-sub">17 لعبة جماعية · بدون تسجيل</p>${seasonBadgeHtml()}</div>
     ${ui.waiting ? `<div class="card center"><div class="waiting"><span class="dot"></span> جارٍ الاتصال بالغرفة <span class="num">${esc(ui.code.toUpperCase())}</span>...</div></div>` : ''}
@@ -4609,7 +4619,7 @@ function homeHtml() {
     ${ui.showPlayed ? playedRoundsHtml() : ''}
     <section class="home-games" aria-label="معاينة الألعاب">
       <div class="section-head"><h2>ألعاب المجلس</h2><span class="muted small">اختيار اللعبة يكون داخل الغرفة</span></div>
-      <div class="filters no-scrollbar home-filters">${homeFilters.map(([k, t]) => `<button class="filter-btn ${ui.homeFilter === k ? 'sel' : ''}" data-home-filter="${k}" onclick="MG.setHomeFilter('${k}')">${t}</button>`).join('')}</div>
+      <div class="filters home-filters" role="group" aria-label="تصنيفات الألعاب">${homeFilters.map(([k, t, n]) => catChipHtml(k, t, n, (ui.homeFilter || 'all') === k, 'data-home-filter', 'setHomeFilter')).join('')}</div>
       <div class="games home-games-grid" data-home-games>${homeGamesHtml()}</div>
     </section>
   </div>`;
@@ -4617,7 +4627,7 @@ function homeHtml() {
 function qrVisible() { return ui.showQr != null ? !!ui.showQr : (isSpectator() || !!ui.tv); }
 function lobbyHtml() {
   const ready = activePlayers().length;
-  const filters = [['all','الكل'],['family','عائلي'],['kids','أطفال'],['fast','سريع'],['football','⚽ كورة'],['family-kids','عائلي / صغار']];
+  const filters = gameCatChips();
   const shown = shownGames();
   const codeVisible = isSpectator() || ui.tv || ui.codeShownFor === S.code;
   const roomCard = !codeVisible ? `
@@ -4709,9 +4719,11 @@ function lobbyRestHtml(ready, filters, shown, roomCard) {
       value="${esc(ui.gameSearch)}" oninput="MG.setGameSearch(this.value)">
     <button type="button" class="btn ghost game-search-clear" data-search-clear onclick="MG.clearGameSearch()" ${ui.gameSearch ? '' : 'hidden'}>مسح ✕</button>
   </div>
-  <div class="filters">${filters.map(([k, t]) => `<button class="filter-btn ${ui.filter === k ? 'sel' : ''}" data-filter="${k}" onclick="MG.setFilter('${k}')">${t}</button>`).join('')}
+  <div class="filters" role="group" aria-label="تصنيفات الألعاب">${filters.map(([k, t, n]) => catChipHtml(k, t, n, ui.filter === k, 'data-filter', 'setFilter')).join('')}</div>
+  <div class="games-tools" role="group" aria-label="أدوات عرض الألعاب">
+    <span class="games-tools-label">أدوات</span>
     <button class="filter-btn view-toggle" data-view-toggle onclick="MG.toggleGamesView()" aria-label="تبديل عرض الألعاب">${ui.gamesView === 'list' ? '▦ شبكة 2×2' : '☰ قائمة أفقية'}</button>
-    ${isHost ? `<button class="filter-btn" style="border-color:var(--violet)" onclick="MG.generate()">لعبة جديدة تلقائيًا</button>` : ''}</div>
+    ${isHost ? `<button class="filter-btn generate-btn" onclick="MG.generate()">✨ لعبة جديدة تلقائيًا</button>` : ''}</div>
   <div class="games lobby-games view-${ui.gamesView}" data-games-grid>${gamesGridHtml(shown)}</div>
   ${isHost ? '' : `<p class="muted center host-picks-note">المضيف يختار اللعبة ويبدأ — استعدوا 🎉</p>`}
   ${S.selected === 'letters' ? lettersSettingsHtml('lobby') : ''}
@@ -6066,9 +6078,7 @@ function availableGames(excludeId) {
   const all = [...D.GAMES, ...(S.generated || [])];
   const f = ui.filter;
   const q = gameSearchNorm(ui.gameSearch);
-  let list = all.filter(g => (f === 'all' ? true
-    : f === 'family-kids' ? ((g.filter || []).includes('kids') || g.id === 'board')
-    : (g.filter || []).includes(f))
+  let list = all.filter(g => (f === 'all' ? true : (g.filter || []).includes(f))
     && (!q || q.split(' ').every(w => gameSearchNorm(g.title + ' ' + (g.desc || '') + ' ' + (g.cat || '')).includes(w)))
     && ready >= (g.min || 1));
   if (excludeId && list.length > 1) list = list.filter(g => g.id !== excludeId);
@@ -6299,8 +6309,11 @@ window.MG = {
   dailyAnswer(i, k) { answerDaily(i, k); },
   setCode(v) { ui.code = String(v || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 4); },
   setHomeFilter(f) {
-    ui.homeFilter = f;
-    document.querySelectorAll('[data-home-filter]').forEach(b => b.classList.toggle('sel', b.dataset.homeFilter === f));
+    ui.homeFilter = gameCatKeys().includes(f) ? f : 'all';
+    document.querySelectorAll('[data-home-filter]').forEach(b => {
+      const on = b.dataset.homeFilter === ui.homeFilter;
+      b.classList.toggle('sel', on); b.setAttribute('aria-pressed', String(on));
+    });
     const grid = document.querySelector('[data-home-games]');
     if (grid) grid.innerHTML = homeGamesHtml(); else render();
   },
@@ -6500,11 +6513,13 @@ window.MG = {
   restoreHost() { restoreHostRoom(); },
   dropConnection() { if (channel) channel.unsubscribe(); },
   setFilter(f) {
-    ui.filter = f;
+    ui.filter = gameCatKeys().includes(f) ? f : 'all';
     const grid = document.querySelector('[data-games-grid]');
     if (!grid || !S) { render(); return; }
-    document.querySelectorAll('[data-filter]').forEach(b =>
-      b.classList.toggle('sel', b.dataset.filter === f));
+    document.querySelectorAll('[data-filter]').forEach(b => {
+      const on = b.dataset.filter === ui.filter;
+      b.classList.toggle('sel', on); b.setAttribute('aria-pressed', String(on));
+    });
     grid.innerHTML = gamesGridHtml(shownGames());
   },
   selectGame(id) {

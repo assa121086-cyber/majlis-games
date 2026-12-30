@@ -1782,3 +1782,10 @@ body[data-nav-screen]:not([data-nav-screen="games"]) .notice{bottom:calc(150px +
   .react-screen-btn{min-height:70px;font-size:2rem}
 }
 @media(prefers-reduced-motion:reduce){.react-screen-btn:active{transform:none}}
+
+/* v52: تصنيفات ألعاب بعدّادات + سطر أدوات منفصل عن التصنيفات */
+.filter-count{opacity:.75;font-size:.85em;font-weight:800}
+.games-tools{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:2px 0 12px;padding:8px 10px;border:1.5px dashed rgba(167,139,250,.55);border-radius:14px;background:rgba(124,58,237,.10)}
+.games-tools-label{font-weight:800;font-size:.85rem;opacity:.8}
+.games-tools .filter-btn{min-height:44px;border-style:dashed}
+.games-tools .generate-btn{border-color:var(--violet,#8b5cf6)}
