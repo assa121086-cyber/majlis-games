@@ -1357,7 +1357,9 @@ function updateLightDom() {
     const sst = q('[data-spot-status]');
     if (sst && S.game.mech === 'spotlie') sst.innerHTML = spotStatusHtml();
     const gz = q('[data-guesses]');
-    if (gz) { const tmp = document.createElement('div'); tmp.innerHTML = guessesHtml(S.game, gz.className.replace('card','').trim());
+    if (gz) { const tmp = document.createElement('div');
+      tmp.innerHTML = gz.hasAttribute('data-draw-guesses') ? drawGuessesHtml(S.game)
+        : guessesHtml(S.game, gz.className.replace('card','').replace('guesses-card','').trim());
       if (tmp.firstElementChild) gz.replaceWith(tmp.firstElementChild); }
     const cl = q('[data-clues]');
     if (cl) {
@@ -2932,7 +2934,7 @@ function gameIconHtml(g, cls) {
   if (!g) return '🎲';
   const id = g.mech || g.id;
   if (!GAME_ICON_IDS.has(id)) return g.icon || '🎲';
-  return `<img class="${cls || 'game-ic-img'}" src="games/${id}.webp?v=72" alt="" width="256" height="256" decoding="async" loading="lazy" onerror="this.outerHTML='${g.icon || '🎲'}'">`;
+  return `<img class="${cls || 'game-ic-img'}" src="games/${id}.webp?v=73" alt="" width="256" height="256" decoding="async" loading="lazy" onerror="this.outerHTML='${g.icon || '🎲'}'">`;
 }
 function mechOf(g) { return g.mech || g.id; }
 function pickPrompt(gameId, bank) {
@@ -4414,7 +4416,7 @@ function gameSearchText(g) {
   return _gameSearchText.get(k);
 }
 const catChipHtml = (k, t, n, sel, attr, fn, em, ic) =>
-  `<button class="filter-btn cat-chip ${sel ? 'sel' : ''}" ${attr}="${k}" aria-pressed="${!!sel}" onclick="MG.${fn}('${k}')"><img class="cat-chip-img" src="icons/${ic}.webp?v=72" alt="" width="192" height="192" decoding="async" onerror="this.outerHTML='<span class=\'cat-chip-em\' aria-hidden=\'true\'>${em}</span>'"><span>${t}</span> <span class="filter-count num">(${n})</span></button>`;
+  `<button class="filter-btn cat-chip ${sel ? 'sel' : ''}" ${attr}="${k}" aria-pressed="${!!sel}" onclick="MG.${fn}('${k}')"><img class="cat-chip-img" src="icons/${ic}.webp?v=73" alt="" width="192" height="192" decoding="async" onerror="this.outerHTML='<span class=\'cat-chip-em\' aria-hidden=\'true\'>${em}</span>'"><span>${t}</span> <span class="filter-count num">(${n})</span></button>`;
 // قائمة الألعاب المعروضة: فلتر تصنيف + بحث فوري + تثبيت آخر لعبة
 function shownGames() {
   const all = [...D.GAMES, ...((S && S.generated) || [])];
@@ -4433,7 +4435,7 @@ function navHtml() {
   if (!S || isSpectator() || ui.tv || ui.screen === 'home') return '';
   if (!['lobby', 'podium', 'board-podium', 'tournament-podium'].includes(S.phase)) return '';
   const tab = (id, icon, label) => {
-    const ic = `<img class="app-nav-img" src="icons/tab-${id === 'react' ? 'reactions' : id}.webp?v=72" alt="" width="192" height="192" decoding="async" onerror="this.outerHTML='<span class=\'app-nav-ic\'>${icon}</span>'">`;
+    const ic = `<img class="app-nav-img" src="icons/tab-${id === 'react' ? 'reactions' : id}.webp?v=73" alt="" width="192" height="192" decoding="async" onerror="this.outerHTML='<span class=\'app-nav-ic\'>${icon}</span>'">`;
     const on = S.phase === 'lobby' ? ui.navTab === id
       : id === 'react' ? !!ui.reactOpen
       : id === 'more' ? !!ui.moreOpen
@@ -4478,12 +4480,12 @@ function headerHtml() {
     ? `<button type="button" class="chip code-chip num" onclick="MG.openRoomCode()" title="كود الغرفة — اضغط لفتح بطاقة الدعوة" aria-label="كود الغرفة ${esc(S.code)}، افتح بطاقة الدعوة">${esc(S.code)}${metaIcon('copy')}</button>`
     : `<button type="button" class="chip code-chip code-chip-masked" onclick="MG.openRoomCode()" title="إظهار كود الغرفة" aria-label="كود الغرفة مخفي، اضغط للإظهار"><span aria-hidden="true">••••</span><span class="code-eye" aria-hidden="true">👁️</span></button>`;
   if (isSpectator()) return `<div class="header tv display-header"><div class="header-in">
-    <span class="header-start"><img class="app-icon sm" width="36" height="36" src="icons/icon-192.png?v=72" alt="" aria-hidden="true" decoding="async">${codeBtn}</span>
+    <span class="header-start"><img class="app-icon sm" width="36" height="36" src="icons/icon-192.png?v=73" alt="" aria-hidden="true" decoding="async">${codeBtn}</span>
     <span class="header-mid">${conn}<span class="chip display-chip">شاشة عرض فقط</span></span>
     <span class="header-end">${presenceBarHtml()}<button class="tool-btn fullscreen-btn" onclick="MG.fullscreen()">ملء الشاشة</button></span>
   </div></div>`;
   return `<div class="header ${ui.tv ? 'tv' : ''}"><div class="header-in">
-    <span class="header-start"><img class="app-icon sm" width="36" height="36" src="icons/icon-192.png?v=72" alt="" aria-hidden="true" decoding="async">${codeBtn}</span>
+    <span class="header-start"><img class="app-icon sm" width="36" height="36" src="icons/icon-192.png?v=73" alt="" aria-hidden="true" decoding="async">${codeBtn}</span>
     <span class="header-mid header-status">${conn}${presenceBarHtml()}</span>
     <span class="header-end">
       ${amAnyHost() ? `<button class="tool-btn games-btn ${S.phase === 'lobby' ? 'on' : ''}" onclick="MG.goToLobby()" title="العودة لاختيار الألعاب دون تفكيك الغرفة أو فقدان الجولة">الألعاب</button>` : ''}
@@ -4599,7 +4601,7 @@ function leaderboardHtml() {
 // تفصيل نقاط كل لعبة عند الطلب: أرقام المضيف المبثوثة كما هي، لا حساب عند الضيف.
 function scoreDetailHtml() {
   const rows = Array.isArray(S.scoreBreakdown) ? S.scoreBreakdown : [];
-  const btn = `<div class="center" style="margin-top:12px"><button class="btn ghost" onclick="MG.toggleScoreDetail()">تفصيل نقاط كل لعبة ${ui.showScoreDetail ? '▲' : '▼'}</button></div>`;
+  const btn = `<div class="center" style="margin-top:12px"><button class="btn ghost sm" onclick="MG.toggleScoreDetail()">تفصيل نقاط كل لعبة ${ui.showScoreDetail ? '▲' : '▼'}</button></div>`;
   if (!ui.showScoreDetail) return btn;
   if (!rows.length) return btn + '<p class="muted center small">لسا ما انحسبت نقاط أي لعبة في هذه الغرفة.</p>';
   const players = [...S.players].sort((a, b) => b.score - a.score);
@@ -4874,7 +4876,7 @@ function homePreviewSheetHtml() {
 }
 function homeHtml() {
   if (isSpectator()) return `<div class="wrap tv display-stage display-home">${alertSlotHtml()}
-    <div class="hero"><img class="app-icon lg" src="icons/icon-192.png?v=72" alt="أيقونة ألعاب المجلس الجماعية" decoding="async" fetchpriority="high">
+    <div class="hero"><img class="app-icon lg" src="icons/icon-192.png?v=73" alt="أيقونة ألعاب المجلس الجماعية" decoding="async" fetchpriority="high">
       <h1>شاشة التلفزيون</h1>
       <p class="muted">شاشة عرض فقط — ما تنحسب كلاعب ولا تحتاج اسمًا أو إيموجي</p></div>
     ${ui.joinError ? `<div class="card center" style="border-color:var(--red)">${esc(ui.joinError)}</div>` : ''}
@@ -4890,7 +4892,7 @@ function homeHtml() {
   const sv = savedRoom(), bak = hostBackup();
   return `<div class="wrap home-wrap home-simple">${alertSlotHtml()}
     <div class="home-hero-compact">
-      <img class="app-icon home-hero-icon" src="icons/icon-192.png?v=72" alt="أيقونة ألعاب المجلس الجماعية" decoding="async" fetchpriority="high">
+      <img class="app-icon home-hero-icon" src="icons/icon-192.png?v=73" alt="أيقونة ألعاب المجلس الجماعية" decoding="async" fetchpriority="high">
       <div class="home-hero-text">
         <h1>ألعاب المجلس الجماعية</h1>
         <p class="hero-sub">17 لعبة جماعية · بدون تسجيل ${seasonBadgeHtml()}</p>
@@ -5375,8 +5377,7 @@ function hotRevealHtml(g) {
   const ex = g.hot && g.hot.exploded;
   const canCancel = amAnyHost() && !ui.tv && !isSpectator() && ex && !ex.cancelled &&
     !(g.hot.decisions || {})[ex.turnId];
-  return `<div class="prompt">النتيجة 🎉${mult === 2 ? ' <span class="badge amber">مضاعفة ×٢</span>' : ''}</div>
-    ${g.revealNote ? `<p class="center" style="font-size:1.15rem">${esc(g.revealNote)}</p>` : ''}
+  return `<div class="review-head"><span>النتيجة 🎉</span>${mult === 2 ? '<span class="badge amber">مضاعفة ×٢</span>' : ''}${g.revealNote ? `<span class="review-stop-note">${esc(g.revealNote)}</span>` : ''}</div>
     ${ex && !ex.cancelled ? hotBoomHtml(g) : ''}
     ${canCancel ? `<div class="center" style="margin:10px 0"><button type="button" class="btn amber" onclick="MG.hotDecision('cancel-boom')">↩️ إلغاء الانفجار وتعديل النقاط (للمضيفين)</button></div>` : ''}
     <div class="card">${hotRows(g).map(row => `<div class="result-row">
@@ -5384,8 +5385,8 @@ function hotRevealHtml(g) {
       <span class="badge">${row.pts >= 0 ? '+' : ''}<span class="num">${fmtPts(row.pts * mult)}</span></span>
     </div>`).join('')}</div>
     ${hotAnswersHtml(g)}
-    <h2>لوحة الصدارة</h2>${leaderboardHtml()}
-    ${amAnyHost() && !ui.tv && !isSpectator() ? `<button class="btn big" style="margin-top:16px" onclick="MG.next()">${g.round >= g.rounds ? 'شاشة التتويج' : 'الجولة التالية'}</button>`
+    <h3 class="section-title-sm">لوحة الصدارة</h3>${leaderboardHtml()}
+    ${amAnyHost() && !ui.tv && !isSpectator() ? `<button class="btn review-next" style="margin-top:12px" onclick="MG.next()">${g.round >= g.rounds ? 'شاشة التتويج' : 'الجولة التالية'}</button>`
       : '<p class="muted center">بانتظار المضيف للجولة التالية...</p>'}`;
 }
 function hiveStatusHtml(g) {
@@ -5401,8 +5402,7 @@ function hiveRevealHtml(g) {
     .sort((a, b) => b.pids.length - a.pids.length || b.ptsEach - a.ptsEach);
   const canMerge = amAnyHost() && !ui.tv && !isSpectator() && groups.length >= 2;
   const sel = ui.hiveMergeSel || '';
-  return `<div class="prompt">🧠 نفس التفكير — النتيجة 🎉${mult === 2 ? ' <span class="badge amber">مضاعفة ×٢</span>' : ''}</div>
-    ${g.revealNote ? `<p class="center" style="font-size:1.15rem">${esc(g.revealNote)}</p>` : ''}
+  return `<div class="review-head"><span>🧠 نفس التفكير — النتيجة 🎉</span>${mult === 2 ? '<span class="badge amber">مضاعفة ×٢</span>' : ''}${g.revealNote ? `<span class="review-stop-note">${esc(g.revealNote)}</span>` : ''}</div>
     <div class="card">${groups.map(gr => `<div class="result-row hive-group ${gr.biggest ? 'hive-biggest' : ''}">
       <div style="flex:1"><b>${esc(gr.label)}</b>
         ${gr.pids.length >= 2 ? `<span class="badge">تطابق <span class="num">${gr.pids.length}</span></span>` : '<span class="badge amber">فردية</span>'}
@@ -5421,15 +5421,15 @@ function hiveRevealHtml(g) {
       <span class="badge">+<span class="num">${fmtPts(gr.ptsEach * mult)}</span> لكل عضو</span>
     </div>`).join('') || '<p class="muted center">ما وصلت إجابات هذه الجولة</p>'}</div>
     ${canMerge ? '<p class="muted center small">🔀 دمج مرادف قريب (للمضيفين فقط): اختر مجموعتين فيُعاد حساب النقاط فورًا</p>' : ''}
-    <h2>لوحة الصدارة</h2>${leaderboardHtml()}
-    ${amAnyHost() && !ui.tv && !isSpectator() ? `<button class="btn big" style="margin-top:16px" onclick="MG.next()">${g.round >= g.rounds ? 'شاشة التتويج' : 'الجولة التالية'}</button>`
+    <h3 class="section-title-sm">لوحة الصدارة</h3>${leaderboardHtml()}
+    ${amAnyHost() && !ui.tv && !isSpectator() ? `<button class="btn review-next" style="margin-top:12px" onclick="MG.next()">${g.round >= g.rounds ? 'شاشة التتويج' : 'الجولة التالية'}</button>`
       : '<p class="muted center">بانتظار المضيف للجولة التالية...</p>'}`;
 }
 function letterTrapRevealHtml(g) {
   const judge = g.trapJudge || { entries: [], mult: 1 };
   const canDecide = amAnyHost() && !ui.tv && !isSpectator();
-  return `<div class="prompt">النتيجة 🎉${judge.mult === 2 ? ' <span class="badge amber">مضاعفة ×٢</span>' : ''}</div>
-    <p class="center" style="font-size:1.15rem">الحرف الممنوع: <b class="trap-letter-inline">«${esc(g.bannedLetter)}»</b> —
+  return `<div class="review-head"><span>النتيجة 🎉</span>${judge.mult === 2 ? '<span class="badge amber">مضاعفة ×٢</span>' : ''}</div>
+    <p class="review-how">الحرف الممنوع: <b class="trap-letter-inline">«${esc(g.bannedLetter)}»</b> —
       السليم ٣ نقاط${judge.anySlip ? ' + نقطة إضافية لوجود زلّة' : ''}</p>
     <div class="card">${judge.entries.map(e => `<div class="result-row trap-row">
       <div style="flex:1"><b>${e.emoji} ${esc(e.name)}</b>
@@ -5442,8 +5442,8 @@ function letterTrapRevealHtml(g) {
       </div>
       <span class="badge">+<span class="num">${fmtPts(e.pts * judge.mult)}</span></span>
     </div>`).join('') || '<p class="muted center">ما وصلت إجابات هذه الجولة</p>'}</div>
-    <h2>لوحة الصدارة</h2>${leaderboardHtml()}
-    ${amAnyHost() && !ui.tv && !isSpectator() ? `<button class="btn big" style="margin-top:16px" onclick="MG.next()">${g.round >= g.rounds ? 'شاشة التتويج' : 'الجولة التالية'}</button>`
+    <h3 class="section-title-sm">لوحة الصدارة</h3>${leaderboardHtml()}
+    ${amAnyHost() && !ui.tv && !isSpectator() ? `<button class="btn review-next" style="margin-top:12px" onclick="MG.next()">${g.round >= g.rounds ? 'شاشة التتويج' : 'الجولة التالية'}</button>`
       : '<p class="muted center">بانتظار المضيف للجولة التالية...</p>'}`;
 }
 function spotStatusHtml() {
@@ -5515,7 +5515,7 @@ function spotTurnRevealHtml(g) {
     </div>
     ${amAnyHost() && !ui.tv && !isSpectator() ? `<button type="button" class="btn big amber" style="width:100%" onclick="MG.spotApproveNext()">${tr.approvedBy ? 'الدور التالي ⏭️' : '✅ اعتماد النتيجة والدور التالي ⏭️'}</button>`
       : '<p class="muted center">بانتظار اعتماد المضيف والانتقال للدور التالي...</p>'}
-    <h2>لوحة الصدارة</h2>${leaderboardHtml()}`;
+    <h3 class="section-title-sm">لوحة الصدارة</h3>${leaderboardHtml()}`;
 }
 
 function lettersSettingsHtml(where) {
@@ -5621,10 +5621,9 @@ function lettersReviewHtml(g) {
         <button type="button" class="tool-btn ${!e.accepted && !e.pending ? 'armed' : ''}" onclick="MG.toggleLettersEntry(${idx},false)" aria-label="رفض إجابة ${esc(e.name)}">❌${e.pending ? ' غلط' : ''}</button>
       </div>` : ''}</div>`;
   };
-  return `<div class="prompt">🧾 مراجعة الجولة — حرف «${esc(g.letter)}»${mult === 2 ? ' <span class="badge amber">مضاعفة ×٢</span>' : ''}</div>
-    ${g.revealNote ? `<div class="letters-stop-banner" data-letters-stop-banner role="status">${esc(g.revealNote)}</div>` : ''}
-    <p class="muted center small">التصحيح تلقائي: معروفة ✅ · مو من الفئة ❌ · غير معروفة ❓ يراجعها المضيف. فريدة +10 · مكررة 🔁 +5 · غلط 0${mult === 2 ? ' (وتُضاعف في المجموع ×٢)' : ''}</p>
-    ${pendingN ? `<div class="letters-stop-banner" role="status">❓ فيه ${pendingN} إجابة بانتظار تصحيح المضيف — نقاطها ما انحسمت، ولا انتقال للجولة التالية حتى يحسمها</div>` : ''}
+  return `<div class="review-head"><span>🧾 مراجعة حرف «${esc(g.letter)}»</span>${mult === 2 ? '<span class="badge amber">مضاعفة ×٢</span>' : ''}${g.revealNote ? `<span class="review-stop-note" data-letters-stop-banner role="status">${esc(g.revealNote)}</span>` : ''}</div>
+    <p class="review-how">✅ معروفة · ❌ مو من الفئة · ❓ يراجعها المضيف — فريدة <span class="num">+10</span> · مكررة <span class="num">+5</span>${mult === 2 ? ' · تُضاعف ×٢' : ''}</p>
+    ${pendingN ? `<div class="review-pending" role="status">❓ <span class="num">${pendingN}</span> إجابة بانتظار تصحيح المضيف — احسمها للانتقال</div>` : ''}
     <div class="letters-review-cards" data-letters-review>
       ${pids.map(pid => { const p = playerById(pid) || { emoji: '🙂', name: 'لاعب' };
         return `<section class="card letters-review-card" aria-label="إجابات ${esc(p.name)}">
@@ -5635,20 +5634,32 @@ function lettersReviewHtml(g) {
           <div class="letters-review-grid">${g.cats.map((_, ci) => cell(pid, ci)).join('')}</div>
         </section>`; }).join('')}
     </div>
-    ${canEdit ? '<p class="muted center small">✏️ للمضيفين فقط: احسم ❓ بأزرار صح/غلط، وتقدر تعدّل أي حكم تلقائي — النقاط تتحدث فورًا</p>' : ''}
-    <h2>نقاط الجولة</h2>
+    ${canEdit ? '<p class="review-how">✏️ للمضيف: عدّل أي حكم بأزرار صح/غلط — النقاط تتحدث فورًا</p>' : ''}
+    <h3 class="section-title-sm">نقاط الجولة</h3>
     <div class="lb">${totals.map(({ p, pts }, i) => `<div class="lb-row ${i === 0 ? 'first' : ''}">
       <span class="rank num">${i + 1}</span><span style="font-size:1.4rem">${p.emoji}</span>
       <span class="nm">${esc(p.name)}</span><b class="num">+${fmtPts(pts)}</b></div>`).join('')}</div>
-    <h2>لوحة الصدارة</h2>${leaderboardHtml()}
+    <h3 class="section-title-sm">لوحة الصدارة</h3>${leaderboardHtml()}
     ${amAnyHost() && !ui.tv && !isSpectator() ? `<button class="btn big" style="margin-top:16px" ${pendingN ? 'disabled' : ''} onclick="MG.next()">${pendingN ? '❓ احسم إجابات المراجعة أولًا' : g.round >= g.rounds ? 'شاشة التتويج' : 'الجولة التالية'}</button>`
       : `<p class="muted center">${pendingN ? 'بانتظار تصحيح المضيف للإجابات المعلّمة ❓...' : 'بانتظار المضيف للجولة التالية...'}</p>`}`;
 }
+function guessRowHtml(g, x, newest) {
+  return `<div class="guess-row${newest ? ' newest' : ''}"><span class="guess-who">${x.emoji} <b>${esc(x.name)}</b></span><span class="guess-text">${esc(x.text)}</span><span class="guess-mark" aria-label="تخمين غير صحيح">❌</span>${amAnyHost() && !ui.tv && !isSpectator() && g.sub === 'play' && x.pid ? `<button type="button" class="tool-btn guess-accept" onclick="MG.acceptGuess('${x.pid}',this)" data-guess-text="${esc(x.text)}">✅ قبول</button>` : ''}</div>`;
+}
 function guessesHtml(g, cls) {
-  const list = (g.guesses || []).slice(-8);
-  return `<div class="card ${cls || ''}" data-guesses ${list.length ? '' : 'hidden'}><h3>التخمينات</h3>
-    ${list.map(x => `<div>${x.emoji} <b>${esc(x.name)}:</b> ${esc(x.text)}
-      ${amAnyHost() && !ui.tv && !isSpectator() && g.sub === 'play' && x.pid ? `<button type="button" class="tool-btn" onclick="MG.acceptGuess('${x.pid}',this)" data-guess-text="${esc(x.text)}">✅ قبول قريب</button>` : ''}</div>`).join('')}</div>`;
+  const list = (g.guesses || []).slice(-8).reverse();
+  return `<div class="card guesses-card ${cls || ''}" data-guesses ${list.length ? '' : 'hidden'}><div class="guesses-head">💬 التخمينات <span class="num">${(g.guesses || []).length}</span></div>
+    ${list.map((x, i) => guessRowHtml(g, x, i === 0)).join('')}</div>`;
+}
+// v73: شريط تخمينات الرسم مساحة محجوزة دائمًا بأسطر مقروءة، أحدثها أولًا وأبرزها،
+// واللوحة المرنة تنكمش بدل قصّ النص أو تداخله (سبب التشابك كان استبدال الشريط ببطاقة كاملة).
+function drawGuessesHtml(g) {
+  const all = g.guesses || [], list = all.slice(-3).reverse();
+  return `<div class="draw-stage-guesses" data-guesses data-draw-guesses aria-live="polite">
+    <div class="draw-guesses-head"><span>💬 التخمينات</span><span class="num">${all.length}</span></div>
+    ${list.length ? list.map((x, i) => guessRowHtml(g, x, i === 0)).join('')
+      : '<div class="guess-row guess-empty">لسا ما فيه تخمينات — خمّنوا!</div>'}
+  </div>`;
 }
 function modBarHtml(g) {
   if (!amAnyHost() || ui.tv || isSpectator() || !g) return '';
@@ -5705,11 +5716,7 @@ function drawStageHtml(g) {
          <button type="button" class="btn amber" onclick="MG.refetchWord()">🔁 إعادة جلب الكلمة</button></div>`}`
     : `<canvas class="draw" id="draw-view-canvas" width="640" height="480" aria-label="الرسمة"></canvas>
        <div class="draw-wait-hint" id="draw-wait-hint">الرسّام يرسم الحين... 🎨</div>`;
-  const guesses = (g.guesses || []).slice(-3);
-  const guessesRow = guesses.length
-    ? `<div class="draw-stage-guesses" data-guesses>${guesses.map(x =>
-        `<span class="draw-guess-chip">${x.emoji} <b>${esc(x.name)}:</b> ${esc(x.text)}${amAnyHost() && x.pid
-          ? `<button type="button" class="draw-accept" onclick="MG.acceptGuess('${x.pid}',this)" data-guess-text="${esc(x.text)}" aria-label="قبول تخمين قريب">✅</button>` : ''}</span>`).join('')}</div>` : '';
+  const guessesRow = drawGuessesHtml(g);
   const bottom = iAmActor
     ? `<div class="draw-stage-tools" role="toolbar" aria-label="أدوات الرسم">
          ${['#111827','#E11D48','#2563EB','#059669'].map(c => `<button type="button" class="color-dot ${drawState.color === c ? 'sel' : ''}" data-draw-color="${c}" style="background:${c}" onclick="MG.drawColor('${c}')" aria-label="لون القلم"></button>`).join('')}
@@ -6091,8 +6098,7 @@ function revealHtml(g) {
   const drawFinal = g.mech === 'draw'
     ? `<div class="draw-canvas-wrap reveal-draw"><canvas class="draw" id="draw-view-canvas" width="640" height="480" aria-label="الرسمة النهائية"></canvas></div>` : '';
   const maxCount = Math.max(1, ...r.rows.map(x => x.count || 0));
-  return `<div class="prompt">النتيجة 🎉${r.mult === 2 ? ' <span class="badge amber">مضاعفة ×٢</span>' : ''}</div>
-    ${g.revealNote ? `<p class="center" style="font-size:1.15rem">${esc(g.revealNote)}</p>` : ''}${drawFinal}
+  return `<div class="review-head"><span>النتيجة 🎉</span>${r.mult === 2 ? '<span class="badge amber">مضاعفة ×٢</span>' : ''}${g.revealNote ? `<span class="review-stop-note">${esc(g.revealNote)}</span>` : ''}</div>${drawFinal}
     <div class="card">${r.rows.map((row, ri) => `<div class="result-row reveal-row" style="animation-delay:${Math.min(ri, 8) * 90}ms">
       ${row.img ? `<img src="${esc(row.img)}" style="width:74px;height:56px;object-fit:cover;border-radius:8px" alt="" decoding="async" loading="lazy">` : ''}
       <div style="flex:1"><b>${esc(row.label)}</b>${row.detail ? `<div class="muted small">${esc(row.detail)}</div>` : ''}
@@ -6100,8 +6106,8 @@ function revealHtml(g) {
       ${row.pct != null ? `<b class="num">${row.pct}٪</b>` : ''}
       ${row.pts ? `<span class="badge">+<span class="num">${fmtPts(row.pts * r.mult)}</span></span>` : ''}
     </div>`).join('') || '<p class="muted center">ما وصلت إجابات هذه الجولة</p>'}</div>
-    <h2>لوحة الصدارة</h2>${leaderboardHtml()}
-    ${amAnyHost() ? `<button class="btn big" style="margin-top:16px" onclick="MG.next()">${g.round >= g.rounds ? 'شاشة التتويج' : 'الجولة التالية'}</button>`
+    <h3 class="section-title-sm">لوحة الصدارة</h3>${leaderboardHtml()}
+    ${amAnyHost() ? `<button class="btn review-next" style="margin-top:12px" onclick="MG.next()">${g.round >= g.rounds ? 'شاشة التتويج' : 'الجولة التالية'}</button>`
       : '<p class="muted center">بانتظار المضيف للجولة التالية...</p>'}`;
 }
 function podiumHtml(isBoard) {
@@ -6126,7 +6132,7 @@ function podiumHtml(isBoard) {
   const order = [top[1], top[0], top[2]].filter(Boolean);
   const cls = top.length > 1 ? ['p2','p1','p3'] : ['p1'];
   const medals = top.length > 1 ? ['🥈','🥇','🥉'] : ['🥇'];
-  return `<h1 class="center">التتويج</h1>
+  return `<h1 class="center podium-title">🏆 التتويج</h1>
     <div class="podium">${order.map((t, i) => `<div class="pod ${cls[i]}">
       <div class="medal">${medals[i]}</div>${playerAvatarHtml(t,'em pod-avatar')}
       <div><b>${esc(t.name)}</b></div><div class="num" style="font-size:1.4rem;font-weight:800">${fmtPts(t.score)}</div>
@@ -6137,13 +6143,12 @@ function podiumHtml(isBoard) {
     ${most ? `<p class="muted center">🎲 أكثر لعبة انلعبت في الجلسة: <b>${esc(most.title)}</b> (<span class="num">${most.count}</span>)</p>` : ''}
     ${isBoard && S.board ? `<div class="lb">${[...S.board.teams].sort((a,b)=>b.score-a.score).map(t=>`<div class="lb-row"><span style="font-size:1.4rem">${t.emoji}</span><span class="nm">${esc(t.name)}</span><b class="num">${fmtPts(t.score)}</b></div>`).join('')}</div>` : leaderboardHtml() + scoreDetailHtml()}
     ${!isBoard && S.tournament && S.tournament.active ? tournamentHtml(false) : ''}
-    ${amAnyHost() && !isSpectator() ? `<div class="grid2 rematch-row">
-      <button class="btn big green" onclick="MG.rematch()">🔁 العبوها مرة ثانية</button>
-      <button class="btn big violet" onclick="MG.randomStart()">🎡 لعبة ثانية عشوائية</button></div>` : ''}
-    <div class="grid2" style="margin-top:18px">
-      ${isSpectator() ? '<div class="card center" style="margin:0">📺 شاشة عرض فقط — الملخص عند المضيف واللاعبين</div>' : `<button class="btn amber big" onclick="MG.copySummaryStored()">نسخ ملخص الواتساب</button>`}
-      ${amAnyHost() ? `<button class="btn big" onclick="MG.backToLobby()">${S.tournament && S.tournament.active ? 'اللعبة التالية في البطولة' : 'جولة جديدة / اختيار لعبة أخرى'}</button>`
-        : '<div class="card center" style="margin:0">المضيف يختار اللعبة التالية — خلكم في الغرفة 🎉</div>'}
+    <div class="end-actions">
+      ${amAnyHost() && !isSpectator() ? `<button class="btn green end-primary" onclick="MG.rematch()">🔁 العبوها مرة ثانية</button>
+      <button class="btn violet" onclick="MG.randomStart()">🎡 لعبة عشوائية</button>` : ''}
+      ${isSpectator() ? '<div class="card center end-note">📺 شاشة عرض فقط — الملخص عند المضيف واللاعبين</div>' : `<button class="btn amber" onclick="MG.copySummaryStored()">📋 نسخ ملخص الواتساب</button>`}
+      ${amAnyHost() ? `<button class="btn" onclick="MG.backToLobby()">${S.tournament && S.tournament.active ? 'اللعبة التالية في البطولة' : '🎮 اختيار لعبة أخرى'}</button>`
+        : '<div class="card center end-note">المضيف يختار اللعبة التالية — خلكم في الغرفة 🎉</div>'}
     </div>`;
 }
 const CAT_FALLBACK = 'images/category-fallback.svg';
@@ -7134,7 +7139,7 @@ function normalizeAvatar(id) {
 }
 function avatarImg(id) {
   const a = AVATARS.find(x => x.id === normalizeAvatar(id)); if (!a) return '';
-  return `<img class="avatar-img" src="avatars/${a.id}.webp?v=72" alt="" width="256" height="256" decoding="async" loading="lazy" onerror="this.remove()">`;
+  return `<img class="avatar-img" src="avatars/${a.id}.webp?v=73" alt="" width="256" height="256" decoding="async" loading="lazy" onerror="this.remove()">`;
 }
 me.avatar = normalizeAvatar(me.avatar);
 function playerAvatarHtml(p, cls) {
@@ -7158,7 +7163,7 @@ function reactionBarHtml() {
   if (!S || isSpectator() || ui.tv || ui.screen === 'home' || S.phase === 'lobby') return '';
   const open = !!ui.reactOpen;
   return `<div class="react-dock react-dock-inline ${open ? 'open' : ''}" data-react-dock>
-    <button type="button" class="react-toggle" data-react-toggle onclick="MG.toggleReactions()" aria-expanded="${open}" aria-label="${open ? 'إغلاق التفاعلات' : 'فتح التفاعلات'}"><img class="react-toggle-img" src="icons/tab-reactions.webp?v=72" alt="" width="192" height="192" decoding="async" onerror="this.outerHTML='😂'"> تفاعلات <span class="react-chev" aria-hidden="true">${open ? '▾' : '▴'}</span></button>
+    <button type="button" class="react-toggle" data-react-toggle onclick="MG.toggleReactions()" aria-expanded="${open}" aria-label="${open ? 'إغلاق التفاعلات' : 'فتح التفاعلات'}"><img class="react-toggle-img" src="icons/tab-reactions.webp?v=73" alt="" width="192" height="192" decoding="async" onerror="this.outerHTML='😂'"> تفاعلات <span class="react-chev" aria-hidden="true">${open ? '▾' : '▴'}</span></button>
     <div class="react-panel" data-react-panel role="group" aria-label="اختر تفاعلًا" ${open ? '' : 'hidden'}>${REACTIONS.map(e =>
       `<button type="button" class="react-btn" onclick="MG.react('${e}')" aria-label="إرسال تفاعل ${e}">${e}</button>`).join('')}</div>
   </div>`;
