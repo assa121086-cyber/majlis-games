@@ -2696,7 +2696,7 @@ function gameIconHtml(g, cls) {
   if (!g) return '🎲';
   const id = g.mech || g.id;
   if (!GAME_ICON_IDS.has(id)) return g.icon || '🎲';
-  return `<img class="${cls || 'game-ic-img'}" src="games/${id}.webp?v=56" alt="" width="256" height="256" decoding="async" loading="lazy" onerror="this.outerHTML='${g.icon || '🎲'}'">`;
+  return `<img class="${cls || 'game-ic-img'}" src="games/${id}.webp?v=57" alt="" width="256" height="256" decoding="async" loading="lazy" onerror="this.outerHTML='${g.icon || '🎲'}'">`;
 }
 function mechOf(g) { return g.mech || g.id; }
 function pickPrompt(gameId, bank) {
@@ -4173,7 +4173,7 @@ function navHtml() {
   if (!S || isSpectator() || ui.tv || ui.screen === 'home') return '';
   if (!['lobby', 'podium', 'board-podium', 'tournament-podium'].includes(S.phase)) return '';
   const tab = (id, icon, label) => {
-    const ic = `<img class="app-nav-img" src="icons/tab-${id === 'react' ? 'reactions' : id}.webp?v=56" alt="" width="192" height="192" decoding="async" onerror="this.outerHTML='<span class=\'app-nav-ic\'>${icon}</span>'">`;
+    const ic = `<img class="app-nav-img" src="icons/tab-${id === 'react' ? 'reactions' : id}.webp?v=57" alt="" width="192" height="192" decoding="async" onerror="this.outerHTML='<span class=\'app-nav-ic\'>${icon}</span>'">`;
     const on = S.phase === 'lobby' ? ui.navTab === id
       : id === 'react' ? !!ui.reactOpen
       : id === 'more' ? !!ui.moreOpen
@@ -4218,12 +4218,12 @@ function headerHtml() {
     ? `<button type="button" class="chip code-chip num" onclick="MG.openRoomCode()" title="كود الغرفة — اضغط لفتح بطاقة الدعوة" aria-label="كود الغرفة ${esc(S.code)}، افتح بطاقة الدعوة">${esc(S.code)}${metaIcon('copy')}</button>`
     : `<button type="button" class="chip code-chip code-chip-masked" onclick="MG.openRoomCode()" title="إظهار كود الغرفة" aria-label="كود الغرفة مخفي، اضغط للإظهار"><span aria-hidden="true">••••</span><span class="code-eye" aria-hidden="true">👁️</span></button>`;
   if (isSpectator()) return `<div class="header tv display-header"><div class="header-in">
-    <span class="header-start"><img class="app-icon sm" width="36" height="36" src="icons/icon-192.png?v=56" alt="" aria-hidden="true" decoding="async">${codeBtn}</span>
+    <span class="header-start"><img class="app-icon sm" width="36" height="36" src="icons/icon-192.png?v=57" alt="" aria-hidden="true" decoding="async">${codeBtn}</span>
     <span class="header-mid">${conn}<span class="chip display-chip">شاشة عرض فقط</span></span>
     <span class="header-end">${presenceBarHtml()}<button class="tool-btn fullscreen-btn" onclick="MG.fullscreen()">ملء الشاشة</button></span>
   </div></div>`;
   return `<div class="header ${ui.tv ? 'tv' : ''}"><div class="header-in">
-    <span class="header-start"><img class="app-icon sm" width="36" height="36" src="icons/icon-192.png?v=56" alt="" aria-hidden="true" decoding="async">${codeBtn}</span>
+    <span class="header-start"><img class="app-icon sm" width="36" height="36" src="icons/icon-192.png?v=57" alt="" aria-hidden="true" decoding="async">${codeBtn}</span>
     <span class="header-mid header-status">${conn}${presenceBarHtml()}</span>
     <span class="header-end">
       ${amAnyHost() ? `<button class="tool-btn games-btn ${S.phase === 'lobby' ? 'on' : ''}" onclick="MG.goToLobby()" title="العودة لاختيار الألعاب دون تفكيك الغرفة أو فقدان الجولة">الألعاب</button>` : ''}
@@ -4233,33 +4233,53 @@ function headerHtml() {
 }
 function moreMenuHtml(inScreen) {
   const p = myPlayer();
-  const item = (fn, label, cls) => `<button class="more-item ${cls || ''}" onclick="${fn}">${label}</button>`;
+  const chev = '<span class="more-chev" aria-hidden="true">‹</span>';
+  const row = (fn, icon, label, sub, cls) => `<button type="button" class="more-row ${cls || ''}" onclick="${fn}"><span class="more-ic" aria-hidden="true">${icon}</span><span class="more-label">${label}${sub ? `<small>${sub}</small>` : ''}</span><span class="more-trail">${chev}</span></button>`;
+  const sw = (fn, icon, label, on, sub) => `<button type="button" class="more-row" onclick="${fn}" aria-pressed="${!!on}" aria-label="${label}: ${on ? 'شغال' : 'مطفي'}"><span class="more-ic" aria-hidden="true">${icon}</span><span class="more-label">${label}${sub ? `<small>${sub}</small>` : ''}</span><span class="more-trail"><span class="more-state">${on ? 'شغال' : 'مطفي'}</span><span class="more-switch ${on ? 'on' : ''}" aria-hidden="true"><span class="more-knob"></span></span></span></button>`;
+  const group = (title, inner, cls) => inner ? `<div class="more-group ${cls || ''}"><div class="more-group-title">${title}</div><div class="more-group-body">${inner}</div></div>` : '';
+  const inLobby = S.phase === 'lobby';
+  const season = seasonalTheme();
+  const selAvatar = AVATARS.find(a => a.id === me.avatar);
+
+  const roomRows =
+    sw('MG.toggleTv()', '📺', 'وضع التلفزيون', ui.tv, 'شاشة المجلس / العرض')
+    + (amAnyHost() && S.phase === 'game' && S.game && S.game.sub === 'reveal' ? row('MG.next()', '⏭️', 'الجولة التالية') : '')
+    + (amAnyHost() && S.phase === 'board' ? row("MG.boardAct('undo')", '↩️', 'تراجع عن آخر خانة') + row("MG.boardAct('end-board')", '⏹️', 'إنهاء اللوحة') : '')
+    + (isHost && S.buzzer && S.buzzer.enabled ? row('MG.reopenBuzzer()', '🔔', 'إعادة فتح الجرس') : '')
+    + (amAnyHost() ? row('MG.resyncRoom()', '🔄', 'إعادة مزامنة الغرفة') : '')
+    + (isHost && inLobby ? row('MG.resetScores()', '♻️', 'إعادة ضبط النقاط', 'تصفير نقاط الكل') : '');
+
+  const lookRows =
+    sw('MG.toggleMute()', ui.muted ? '🔇' : '🔊', 'الصوت', !ui.muted)
+    + (inLobby ? sw('MG.toggleFocus()', '🎯', 'وضع التركيز', ui.focusMode) : '')
+    + sw('MG.toggleSeasonal()', season ? season.icon : '🍂', 'الثيم الموسمي', !ui.seasonOff, season ? season.label : 'يظهر بمواسمه')
+    + `<div class="more-theme"><div class="more-theme-seg" role="group" aria-label="مظهر المجلس">${[['majlis', 'ليلة المجلس'], ['oled', 'أسود التلفزيون'], ['derby', 'ديربي ملكي']].map(([t, label]) =>
+      `<button type="button" class="more-theme-btn ${ui.theme === t ? 'sel' : ''}" onclick="MG.setTheme('${t}')" aria-pressed="${ui.theme === t}">${ui.theme === t ? '✓ ' : ''}${label}</button>`).join('')}</div></div>`;
+
+  const resultsRows = inLobby
+    ? row('MG.toggleHistory()', '🏆', 'أفضل النتائج') + row('MG.togglePlayed()', '🕘', 'الجولات السابقة')
+    : '';
+
+  const avatarGrid = !isSpectator()
+    ? `<div class="avatar-row more-avatars">${AVATARS.map(a => `<button type="button" class="avatar-btn ${me.avatar === a.id ? 'sel' : ''}" onclick="MG.setAvatar('${a.id}')" aria-label="اختيار شخصية ${a.name}" aria-pressed="${me.avatar === a.id}">${avatarImg(a.id)}<span>${a.name}</span></button>`).join('')}<button type="button" class="avatar-btn ${!me.avatar ? 'sel' : ''}" onclick="MG.setAvatar('')" aria-label="استخدام الإيموجي فقط" aria-pressed="${!me.avatar}"><span class="more-emoji-face" aria-hidden="true">${esc(me.emoji)}</span><span>إيموجي</span></button></div>`
+    : '';
+
+  const accountRows = authUser
+    ? `<div class="more-row more-info"><span class="more-ic" aria-hidden="true">${authAvatar() ? `<img class="auth-avatar" src="${esc(authAvatar())}" alt="" decoding="async" loading="lazy">` : esc(me.emoji)}</span><span class="more-label">${esc(authDisplayName())}<small>${cloudStatusText()}</small></span></div>`
+      + row('MG.syncNow()', '☁️', 'مزامنة حسابي الآن')
+      + row('MG.signOut()', '🚪', 'تسجيل الخروج', 'يبقى لعبك كضيف')
+    : row('MG.openAuth()', '👤', 'تسجيل الدخول', 'لحفظ جولاتك وحزمك');
+
+  const profile = p ? `<div class="more-profile">${playerAvatarHtml(p, 'more-profile-avatar')}<div class="more-profile-text"><div class="more-profile-name">${esc(p.name)}</div><div class="more-profile-sub"><span class="num">${fmtPts(p.score)}</span> نقطة${isHost ? ' · مضيف أساسي 👑' : (amAnyHost() ? ' · مضيف مساعد 🛡️' : '')}${S.tournament ? ` · بطولة: لعبة <span class="num">${Math.min(S.tournament.played.length + 1, S.tournament.total)}</span> من <span class="num">${S.tournament.total}</span>` : ''}</div></div></div>` : '';
+
   return `<div class="more-menu ${inScreen ? 'more-screen-menu' : ''}" role="menu">
-    ${S.tournament ? `<div class="more-head">بطولة المجلس: لعبة <span class="num">${Math.min(S.tournament.played.length + 1, S.tournament.total)}</span> من <span class="num">${S.tournament.total}</span></div>` : ''}
-    ${p ? `<div class="more-head">${p.emoji} ${esc(p.name)} — <span class="num">${fmtPts(p.score)}</span> نقطة${isHost ? ' · مضيف أساسي' : (amAnyHost() ? ' · مضيف مساعد' : '')}</div>` : ''}
-    ${item('MG.toggleTv()', ui.tv ? 'إيقاف وضع التلفزيون (شاشة العرض)' : 'وضع التلفزيون / شاشة المجلس')}
-    ${item('MG.toggleMute()', ui.muted ? 'الصوت: مكتوم' : 'الصوت: شغال')}
-    ${S.phase === 'lobby' ? item('MG.toggleFocus()', ui.focusMode ? '🎯 وضع التركيز: شغال — إيقافه' : '🎯 وضع التركيز: مطفي — تشغيله') : ''}
-    ${item('MG.toggleSeasonal()', ui.seasonOff ? 'الثيم الموسمي: مطفي — تشغيله' : ('الثيم الموسمي: شغال' + (seasonalTheme() ? ' (' + seasonalTheme().icon + ' ' + seasonalTheme().label + ')' : '') + ' — إيقافه'))}
-    ${S.phase === 'lobby' ? item('MG.toggleHistory()', 'أفضل النتائج') : ''}
-    ${S.phase === 'lobby' ? item('MG.togglePlayed()', 'الجولات السابقة') : ''}
-    ${isHost && S.phase === 'lobby' ? item('MG.resetScores()', 'إعادة ضبط النقاط') : ''}
-    ${amAnyHost() && S.phase === 'game' && S.game && S.game.sub === 'reveal' ? item('MG.next()', 'الجولة التالية') : ''}
-    ${amAnyHost() ? item('MG.resyncRoom()', 'إعادة مزامنة الغرفة') : ''}
-    ${!isSpectator() ? `<div class="more-head">شخصيتي</div><div class="avatar-row">${AVATARS.map(a => `<button type="button" class="avatar-btn ${me.avatar === a.id ? 'sel' : ''}" onclick="MG.setAvatar('${a.id}')" aria-label="اختيار شخصية ${a.name}">${avatarImg(a.id)}<span>${a.name}</span></button>`).join('')}<button type="button" class="avatar-btn ${!me.avatar ? 'sel' : ''}" onclick="MG.setAvatar('')" aria-label="استخدام الإيموجي فقط">${esc(me.emoji)}<span>إيموجي</span></button></div>` : ''}
-    <div class="more-head">مظهر المجلس</div>
-    ${item("MG.setTheme('majlis')", (ui.theme === 'majlis' ? '✓ ' : '') + 'ليلة المجلس', ui.theme === 'majlis' ? 'sel' : '')}
-    ${item("MG.setTheme('oled')", (ui.theme === 'oled' ? '✓ ' : '') + 'أسود التلفزيون', ui.theme === 'oled' ? 'sel' : '')}
-    ${item("MG.setTheme('derby')", (ui.theme === 'derby' ? '✓ ' : '') + 'ديربي ملكي / أزرق', ui.theme === 'derby' ? 'sel' : '')}
-    ${amAnyHost() && S.phase === 'board' ? item("MG.boardAct('undo')", 'تراجع عن آخر خانة') : ''}
-    ${amAnyHost() && S.phase === 'board' ? item("MG.boardAct('end-board')", 'إنهاء اللوحة') : ''}
-    ${isHost && S.buzzer && S.buzzer.enabled ? item('MG.reopenBuzzer()', 'إعادة فتح الجرس') : ''}
-    ${authUser
-      ? `<div class="more-head">${authAvatar() ? `<img class="auth-avatar" src="${esc(authAvatar())}" alt="" decoding="async" loading="lazy">` : esc(me.emoji)} ${esc(authDisplayName())}<div class="muted small">${cloudStatusText()}</div></div>`
-        + item('MG.syncNow()', 'مزامنة حسابي الآن')
-        + item('MG.signOut()', 'تسجيل الخروج (يبقى لعبك كضيف)')
-      : item('MG.openAuth()', 'تسجيل الدخول لحفظ جولاتك')}
-    ${item('MG.leave()', 'مغادرة الغرفة', 'danger')}
+    ${profile}
+    ${group('الغرفة', roomRows)}
+    ${group('الصوت والمظهر', lookRows)}
+    ${group('النتائج والسجل', resultsRows)}
+    ${group('شخصيتي' + (selAvatar ? ` — ${selAvatar.name}` : ' — إيموجي'), avatarGrid)}
+    ${group('حسابي', accountRows)}
+    <div class="more-group more-danger-group"><div class="more-group-body">${row('MG.leave()', '🚪', 'مغادرة الغرفة', '', 'danger')}</div></div>
   </div>`;
 }
 let lastTimerKnown = null; // آخر رقم معروف: تأخر tick/مزامنة لا يعرض --
@@ -4558,7 +4578,7 @@ function homeGamesHtml() {
 }
 function homeHtml() {
   if (isSpectator()) return `<div class="wrap tv display-stage display-home">
-    <div class="hero"><img class="app-icon lg" src="icons/icon-192.png?v=56" alt="أيقونة ألعاب المجلس الجماعية" decoding="async" fetchpriority="high">
+    <div class="hero"><img class="app-icon lg" src="icons/icon-192.png?v=57" alt="أيقونة ألعاب المجلس الجماعية" decoding="async" fetchpriority="high">
       <h1>شاشة التلفزيون</h1>
       <p class="muted">شاشة عرض فقط — ما تنحسب كلاعب ولا تحتاج اسمًا أو إيموجي</p></div>
     ${ui.joinError ? `<div class="card center" style="border-color:var(--red)">${esc(ui.joinError)}</div>` : ''}
@@ -4573,7 +4593,7 @@ function homeHtml() {
   const homeFilters = gameCatChips();
   return `<div class="wrap home-wrap">
     ${authBarHtml()}
-    <div class="hero home-hero"><img class="app-icon lg" src="icons/icon-192.png?v=56" alt="أيقونة ألعاب المجلس الجماعية" decoding="async" fetchpriority="high">
+    <div class="hero home-hero"><img class="app-icon lg" src="icons/icon-192.png?v=57" alt="أيقونة ألعاب المجلس الجماعية" decoding="async" fetchpriority="high">
       <h1>ألعاب المجلس الجماعية</h1>
       <p class="hero-sub">17 لعبة جماعية · بدون تسجيل</p>${seasonBadgeHtml()}</div>
     ${ui.waiting ? `<div class="card center"><div class="waiting"><span class="dot"></span> جارٍ الاتصال بالغرفة <span class="num">${esc(ui.code.toUpperCase())}</span>...</div></div>` : ''}
@@ -5949,7 +5969,7 @@ function normalizeAvatar(id) {
 }
 function avatarImg(id) {
   const a = AVATARS.find(x => x.id === normalizeAvatar(id)); if (!a) return '';
-  return `<img class="avatar-img" src="avatars/${a.id}.webp?v=56" alt="" width="256" height="256" decoding="async" loading="lazy" onerror="this.remove()">`;
+  return `<img class="avatar-img" src="avatars/${a.id}.webp?v=57" alt="" width="256" height="256" decoding="async" loading="lazy" onerror="this.remove()">`;
 }
 me.avatar = normalizeAvatar(me.avatar);
 function playerAvatarHtml(p, cls) {
@@ -5976,7 +5996,7 @@ function reactionBarHtml() {
   return `<div class="react-dock ${open ? 'open' : ''}" data-react-dock>
     <div class="react-panel" data-react-panel role="group" aria-label="اختر تفاعلًا" ${open ? '' : 'hidden'}>${REACTIONS.map(e =>
       `<button type="button" class="react-btn" onclick="MG.react('${e}')" aria-label="إرسال تفاعل ${e}">${e}</button>`).join('')}</div>
-    <button type="button" class="react-toggle" data-react-toggle onclick="MG.toggleReactions()" aria-expanded="${open}" aria-label="${open ? 'إغلاق التفاعلات' : 'فتح التفاعلات'}"><img class="react-toggle-img" src="icons/tab-reactions.webp?v=56" alt="" width="192" height="192" decoding="async" onerror="this.outerHTML='😂'"> تفاعلات <span class="react-chev" aria-hidden="true">${open ? '▾' : '▴'}</span></button>
+    <button type="button" class="react-toggle" data-react-toggle onclick="MG.toggleReactions()" aria-expanded="${open}" aria-label="${open ? 'إغلاق التفاعلات' : 'فتح التفاعلات'}"><img class="react-toggle-img" src="icons/tab-reactions.webp?v=57" alt="" width="192" height="192" decoding="async" onerror="this.outerHTML='😂'"> تفاعلات <span class="react-chev" aria-hidden="true">${open ? '▾' : '▴'}</span></button>
   </div>`;
 }
 function setReactionsOpen(open) {
@@ -6293,13 +6313,13 @@ window.MG = {
     if (clear) clear.hidden = true;
   },
   toggleFocus() {
-    ui.focusMode = !ui.focusMode; ui.moreOpen = false;
+    ui.focusMode = !ui.focusMode;
     try { localStorage.setItem('mg-focus', ui.focusMode ? '1' : '0'); } catch (e) {}
     render();
     toast(ui.focusMode ? '🎯 وضع التركيز شغال — الكود واللاعبون والألعاب بس' : 'رجع كل شيء كما كان 🎲');
   },
   toggleSeasonal() {
-    ui.seasonOff = !ui.seasonOff; ui.moreOpen = false;
+    ui.seasonOff = !ui.seasonOff;
     try { localStorage.setItem('mg-season-off', ui.seasonOff ? '1' : '0'); } catch (e) {}
     applySeasonal(); render();
     const s = seasonalTheme();
