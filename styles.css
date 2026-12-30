@@ -489,6 +489,9 @@ body.play-screen .timer{transition:none;animation:none}
 .letters-cell-answer{font-size:1.1rem;font-weight:700;margin-bottom:6px}
 .letters-review-table td.rejected .letters-cell-answer{opacity:.55;text-decoration:line-through}
 .letters-badge{font-variant-numeric:tabular-nums;white-space:nowrap}
+.letters-badge.pending{background:#f5b301;color:#231a00;font-weight:800}
+.letters-review-table td.pending-cell{background:rgba(245,179,1,.14);outline:2px solid rgba(245,179,1,.55);outline-offset:-2px}
+.letters-reason{margin-top:4px}
 .letters-edit-btns{justify-content:center;margin-top:8px}
 .tv .letters-stop-banner,.display-stage .letters-stop-banner{max-width:none;font-size:2.2rem;padding:20px}
 .tv .letters-review-table,.display-stage .letters-review-table{font-size:1.5rem;min-width:900px}

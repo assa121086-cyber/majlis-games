@@ -339,6 +339,70 @@ function lettersValid(text, letter) {
   const k = lettersKey(text);
   return k.length >= 2 && k[0] === normLetters(letter)[0];
 }
+// تصحيح تلقائي «اسم حيوان جماد» (v62): قواميس الفئات الافتراضية في data.js.
+// معروفة في فئتها = صح، معروفة من غير فئتها/شاطحة = غلط،
+// وغير المعروفة لا تُحسم حتى يقرر المضيف (pending).
+const LETTER_CAT_IDS = { 'إنسان / اسم':'name', 'حيوان':'animal', 'نبات':'plant', 'جماد':'object', 'بلاد':'place' };
+const LETTER_CAT_LABELS = { name:'اسم', animal:'حيوان', plant:'نبات', object:'جماد', place:'بلاد' };
+function lettersCatId(cat) {
+  if (LETTER_CAT_IDS[cat]) return LETTER_CAT_IDS[cat];
+  const c = normLetters(cat);
+  if (/^(انسان|اسم|شخص)/.test(c)) return 'name';
+  if (/^(حيوان|طير|طيور)/.test(c)) return 'animal';
+  if (/^(نبات|شجر|فاكهه|خضار)/.test(c)) return 'plant';
+  if (/^(جماد|شي|اشياء)/.test(c)) return 'object';
+  if (/^(بلاد|دوله|دول|مدينه|مدن)/.test(c)) return 'place';
+  return null; // فئة مخصصة: مراجعة مضيف
+}
+function lettersVariants(k) {
+  const out = new Set([k]);
+  if (!k) return out;
+  for (const suf of ['يات','ات','ون','ين','ان','يه']) if (k.endsWith(suf) && k.length - suf.length >= 3) out.add(k.slice(0, -suf.length));
+  if (k.endsWith('ه') && k.length >= 4) out.add(k.slice(0, -1));
+  if (k.endsWith('ي') && k.length >= 5) out.add(k.slice(0, -1));
+  out.add(k + 'ه'); out.add(k + 'ات');
+  return out;
+}
+let _lettersDictSets = null;
+function lettersDictSets() {
+  if (_lettersDictSets) return _lettersDictSets;
+  const dict = (D && D.LETTER_DICT) || {};
+  _lettersDictSets = {};
+  for (const id of ['name','animal','plant','object','place','other']) {
+    const set = new Set();
+    String(dict[id] || '').split(/\s+/).filter(Boolean).forEach(w => {
+      const k = lettersKey(w);
+      if (k) lettersVariants(k).forEach(v => set.add(v));
+    });
+    _lettersDictSets[id] = set;
+  }
+  return _lettersDictSets;
+}
+function lettersInDict(set, text) {
+  if (!set || !set.size) return false;
+  const words = normLetters(text).split(' ').filter(Boolean);
+  const keys = [lettersKey(text)];
+  if (words.length > 1) keys.push(lettersKey(words[0])); // «أسد البحر»/«أحمد محمد»
+  return keys.some(k => [...lettersVariants(k)].some(v => set.has(v)));
+}
+function lettersJudgeWord(text, cat, letter) {
+  const clean = String(text || '').trim();
+  if (!clean) return { verdict:'empty', accepted:false, pending:false, reason:'فارغة' };
+  if (!lettersValid(clean, letter)) return { verdict:'bad-letter', accepted:false, pending:false, reason:'حرف غلط' };
+  const catId = lettersCatId(cat);
+  if (!catId) return { verdict:'custom', accepted:false, pending:true, reason:'فئة مخصصة — راجعها يا مضيف' };
+  const sets = lettersDictSets();
+  if (lettersInDict(sets[catId], clean)) return { verdict:'known', accepted:true, pending:false, reason:'✅ معروفة' };
+  for (const id of ['name','animal','plant','object','place']) {
+    if (id !== catId && lettersInDict(sets[id], clean))
+      return { verdict:'wrong-cat', accepted:false, pending:false, reason:'❌ مو من الفئة — هذي ' + LETTER_CAT_LABELS[id] };
+  }
+  if (lettersInDict(sets.other, clean)) return { verdict:'wrong-cat', accepted:false, pending:false, reason:'❌ مو من الفئة' };
+  return { verdict:'unknown', accepted:false, pending:true, reason:'❓ راجعها يا مضيف' };
+}
+function lettersPendingCount(g) {
+  return ((g && g.judge && g.judge.entries) || []).filter(e => e.pending).length;
+}
 // «ممنوع الحرف»: قرعة تلقائية تستبعد الحروف النادرة/الصعبة ظ ذ ث ض غ،
 // واليدوي يقدر يختار أي حرف. التطبيع يوحد الهمزات وة/ه وى/ي ويزيل التشكيل.
 const TRAP_RARE = ['ظ','ذ','ث','ض','غ'];
@@ -2697,7 +2761,7 @@ function gameIconHtml(g, cls) {
   if (!g) return '🎲';
   const id = g.mech || g.id;
   if (!GAME_ICON_IDS.has(id)) return g.icon || '🎲';
-  return `<img class="${cls || 'game-ic-img'}" src="games/${id}.webp?v=61" alt="" width="256" height="256" decoding="async" loading="lazy" onerror="this.outerHTML='${g.icon || '🎲'}'">`;
+  return `<img class="${cls || 'game-ic-img'}" src="games/${id}.webp?v=62" alt="" width="256" height="256" decoding="async" loading="lazy" onerror="this.outerHTML='${g.icon || '🎲'}'">`;
 }
 function mechOf(g) { return g.mech || g.id; }
 function pickPrompt(gameId, bank) {
@@ -3088,7 +3152,7 @@ function recomputeLettersJudge(g) {
   const groups = {};
   entries.forEach(e => {
     e.pts = 0;
-    if (e.accepted && (e.valid || e.decidedBy) && e.key) {
+    if (e.accepted && !e.pending && (e.valid || e.decidedBy) && e.key) {
       const k = e.catIdx + '|' + e.key;
       (groups[k] = groups[k] || []).push(e);
     }
@@ -3097,7 +3161,7 @@ function recomputeLettersJudge(g) {
     e.duplicate = gr.length > 1;
     e.pts = gr.length > 1 ? 5 : 10;
   }));
-  entries.forEach(e => { if (!e.accepted || !(e.valid || e.decidedBy)) e.duplicate = false; });
+  entries.forEach(e => { if (!e.accepted || e.pending || !(e.valid || e.decidedBy)) e.duplicate = false; });
   const delta = {};
   entries.forEach(e => { delta[e.pid] = (delta[e.pid] || 0) + e.pts; });
   if (g.judge) g.judge.delta = delta;
@@ -3114,8 +3178,11 @@ function judgeLetters() {
       const p = playerById(pid);
       const text = String(((H.answers[pid] || [])[catIdx]) || '').trim();
       const valid = lettersValid(text, g.letter);
+      const judged = lettersJudgeWord(text, cat, g.letter);
       entries.push({ pid, name: p ? p.name : 'لاعب', emoji: p ? p.emoji : '🙂',
-        cat, catIdx, text, key: lettersKey(text), valid, accepted: valid, duplicate: false, pts: 0 });
+        cat, catIdx, text, key: lettersKey(text), valid, accepted: judged.accepted,
+        pending: !!judged.pending, verdict: judged.verdict, reason: judged.reason,
+        decidedBy: null, duplicate: false, pts: 0 });
     });
   });
   g.judge = { entries, delta: {}, mult: 1 };
@@ -3138,7 +3205,8 @@ function lettersToggleAction(from, data) {
   if (data.roundId && g.roundId && data.roundId !== g.roundId) return;
   const e = g.judge.entries[Number(data.idx)];
   if (!e || !e.text) return; // المضيف يقدر يقبل يدويًا حتى لو أخطأ التطبيع/الحرف
-  e.accepted = !!data.accepted; e.decidedBy = from;
+  e.accepted = !!data.accepted; e.decidedBy = from; e.pending = false;
+  e.reason = e.accepted ? '✅ صح بقرار المضيف' : '❌ غلط بقرار المضيف';
   const delta = recomputeLettersJudge(g);
   // تعديل المضيف يعيد كتابة قيد الجولة نفسه في السجل ويبث المجاميع الجديدة،
   // لا زيادة/نقصان فوق القديم عند أي جوال.
@@ -3809,7 +3877,9 @@ function outFinal() {
 }
 let _nextBusy = false;
 function hostNext() {
-  const g = S.game; if (!g || g.sub !== 'reveal' || _nextBusy) return; _nextBusy = true; setTimeout(() => _nextBusy = false, 600);
+  const g = S.game; if (!g || g.sub !== 'reveal' || _nextBusy) return;
+  if (g.mech === 'letters' && lettersPendingCount(g)) { toast('فيه ' + lettersPendingCount(g) + ' إجابة بانتظار تصحيح المضيف ❓ حسمها أولًا'); return; }
+  _nextBusy = true; setTimeout(() => _nextBusy = false, 600);
   if (g.round >= g.rounds) {
     const winner = [...S.players].sort((a, b) => b.score - a.score)[0];
     finalizePlayedRound(winner ? winner.name : '');
@@ -4157,7 +4227,7 @@ function gameCatChips() {
     k === 'all' ? D.GAMES.length : D.GAMES.filter(g => (g.filter || []).includes(k)).length, em, ic]);
 }
 const catChipHtml = (k, t, n, sel, attr, fn, em, ic) =>
-  `<button class="filter-btn cat-chip ${sel ? 'sel' : ''}" ${attr}="${k}" aria-pressed="${!!sel}" onclick="MG.${fn}('${k}')"><img class="cat-chip-img" src="icons/${ic}.webp?v=61" alt="" width="192" height="192" decoding="async" onerror="this.outerHTML='<span class=\'cat-chip-em\' aria-hidden=\'true\'>${em}</span>'"><span>${t}</span> <span class="filter-count num">(${n})</span></button>`;
+  `<button class="filter-btn cat-chip ${sel ? 'sel' : ''}" ${attr}="${k}" aria-pressed="${!!sel}" onclick="MG.${fn}('${k}')"><img class="cat-chip-img" src="icons/${ic}.webp?v=62" alt="" width="192" height="192" decoding="async" onerror="this.outerHTML='<span class=\'cat-chip-em\' aria-hidden=\'true\'>${em}</span>'"><span>${t}</span> <span class="filter-count num">(${n})</span></button>`;
 // قائمة الألعاب المعروضة: فلتر تصنيف + بحث فوري + تثبيت آخر لعبة
 function shownGames() {
   const all = [...D.GAMES, ...((S && S.generated) || [])];
@@ -4176,7 +4246,7 @@ function navHtml() {
   if (!S || isSpectator() || ui.tv || ui.screen === 'home') return '';
   if (!['lobby', 'podium', 'board-podium', 'tournament-podium'].includes(S.phase)) return '';
   const tab = (id, icon, label) => {
-    const ic = `<img class="app-nav-img" src="icons/tab-${id === 'react' ? 'reactions' : id}.webp?v=61" alt="" width="192" height="192" decoding="async" onerror="this.outerHTML='<span class=\'app-nav-ic\'>${icon}</span>'">`;
+    const ic = `<img class="app-nav-img" src="icons/tab-${id === 'react' ? 'reactions' : id}.webp?v=62" alt="" width="192" height="192" decoding="async" onerror="this.outerHTML='<span class=\'app-nav-ic\'>${icon}</span>'">`;
     const on = S.phase === 'lobby' ? ui.navTab === id
       : id === 'react' ? !!ui.reactOpen
       : id === 'more' ? !!ui.moreOpen
@@ -4221,12 +4291,12 @@ function headerHtml() {
     ? `<button type="button" class="chip code-chip num" onclick="MG.openRoomCode()" title="كود الغرفة — اضغط لفتح بطاقة الدعوة" aria-label="كود الغرفة ${esc(S.code)}، افتح بطاقة الدعوة">${esc(S.code)}${metaIcon('copy')}</button>`
     : `<button type="button" class="chip code-chip code-chip-masked" onclick="MG.openRoomCode()" title="إظهار كود الغرفة" aria-label="كود الغرفة مخفي، اضغط للإظهار"><span aria-hidden="true">••••</span><span class="code-eye" aria-hidden="true">👁️</span></button>`;
   if (isSpectator()) return `<div class="header tv display-header"><div class="header-in">
-    <span class="header-start"><img class="app-icon sm" width="36" height="36" src="icons/icon-192.png?v=61" alt="" aria-hidden="true" decoding="async">${codeBtn}</span>
+    <span class="header-start"><img class="app-icon sm" width="36" height="36" src="icons/icon-192.png?v=62" alt="" aria-hidden="true" decoding="async">${codeBtn}</span>
     <span class="header-mid">${conn}<span class="chip display-chip">شاشة عرض فقط</span></span>
     <span class="header-end">${presenceBarHtml()}<button class="tool-btn fullscreen-btn" onclick="MG.fullscreen()">ملء الشاشة</button></span>
   </div></div>`;
   return `<div class="header ${ui.tv ? 'tv' : ''}"><div class="header-in">
-    <span class="header-start"><img class="app-icon sm" width="36" height="36" src="icons/icon-192.png?v=61" alt="" aria-hidden="true" decoding="async">${codeBtn}</span>
+    <span class="header-start"><img class="app-icon sm" width="36" height="36" src="icons/icon-192.png?v=62" alt="" aria-hidden="true" decoding="async">${codeBtn}</span>
     <span class="header-mid header-status">${conn}${presenceBarHtml()}</span>
     <span class="header-end">
       ${amAnyHost() ? `<button class="tool-btn games-btn ${S.phase === 'lobby' ? 'on' : ''}" onclick="MG.goToLobby()" title="العودة لاختيار الألعاب دون تفكيك الغرفة أو فقدان الجولة">الألعاب</button>` : ''}
@@ -4613,7 +4683,7 @@ function homePreviewSheetHtml() {
 }
 function homeHtml() {
   if (isSpectator()) return `<div class="wrap tv display-stage display-home">
-    <div class="hero"><img class="app-icon lg" src="icons/icon-192.png?v=61" alt="أيقونة ألعاب المجلس الجماعية" decoding="async" fetchpriority="high">
+    <div class="hero"><img class="app-icon lg" src="icons/icon-192.png?v=62" alt="أيقونة ألعاب المجلس الجماعية" decoding="async" fetchpriority="high">
       <h1>شاشة التلفزيون</h1>
       <p class="muted">شاشة عرض فقط — ما تنحسب كلاعب ولا تحتاج اسمًا أو إيموجي</p></div>
     ${ui.joinError ? `<div class="card center" style="border-color:var(--red)">${esc(ui.joinError)}</div>` : ''}
@@ -4629,7 +4699,7 @@ function homeHtml() {
   const sv = savedRoom(), bak = hostBackup();
   return `<div class="wrap home-wrap home-simple">
     <div class="home-hero-compact">
-      <img class="app-icon home-hero-icon" src="icons/icon-192.png?v=61" alt="أيقونة ألعاب المجلس الجماعية" decoding="async" fetchpriority="high">
+      <img class="app-icon home-hero-icon" src="icons/icon-192.png?v=62" alt="أيقونة ألعاب المجلس الجماعية" decoding="async" fetchpriority="high">
       <div class="home-hero-text">
         <h1>ألعاب المجلس الجماعية</h1>
         <p class="hero-sub">17 لعبة جماعية · بدون تسجيل ${seasonBadgeHtml()}</p>
@@ -5248,7 +5318,7 @@ function lettersSettingsHtml(where) {
     </div>
     <label class="checkline"><input type="checkbox" ${cfg.excludeHard ? 'checked' : ''}
       onchange="MG.toggleLettersHard(this.checked)"> استبعد الحروف الصعبة (ظ، ذ، ث)</label>
-    <p class="muted small">الحرف بقرعة سريعة كل جولة، ولا يتكرر في نفس الجلسة. الفريدة ١٠ نقاط والمكررة ٥.</p>
+    <p class="muted small">الحرف بقرعة سريعة كل جولة، ولا يتكرر في نفس الجلسة. الفريدة ١٠ نقاط والمكررة ٥. التصحيح تلقائي للفئات الافتراضية، والكلمة غير المعروفة والفئات المخصصة يراجعها المضيف.</p>
   </div>`;
 }
 function lettersStatusHtml() {
@@ -5308,24 +5378,28 @@ function lettersReviewHtml(g) {
   const pids = [...new Set(judge.entries.map(e => e.pid))];
   const totals = pids.map(pid => ({ p: playerById(pid) || { emoji: '🙂', name: 'لاعب' },
       pts: (judge.delta[pid] || 0) * mult })).sort((a, b) => b.pts - a.pts);
-  const badge = e => !e.accepted || !(e.valid || e.decidedBy) || !e.pts
+  const pendingN = judge.entries.filter(e => e.pending).length;
+  const badge = e => e.pending
+    ? '<span class="badge letters-badge pending">❓ بانتظار تصحيح المضيف</span>'
+    : !e.accepted || !(e.valid || e.decidedBy) || !e.pts
     ? '<span class="badge letters-badge bad">❌ 0</span>'
     : e.duplicate ? '<span class="badge letters-badge dup">🔁 +5</span>'
     : '<span class="badge letters-badge ok">✅ +10</span>';
   const cell = (pid, catIdx) => {
     const idx = judge.entries.findIndex(e => e.pid === pid && e.catIdx === catIdx);
     const e = judge.entries[idx]; if (!e) return '<td>—</td>';
-    return `<td class="${e.accepted && (e.valid || e.decidedBy) ? '' : 'rejected'}">
+    return `<td class="${e.pending ? 'pending-cell' : e.accepted && (e.valid || e.decidedBy) ? '' : 'rejected'}">
       <div class="letters-cell-answer">${e.text ? esc(e.text) : '<span class="muted">— فارغة</span>'}</div>
-      ${badge(e)}${e.text && !e.valid ? '<div class="muted small">حرف غلط</div>' : !e.accepted && e.valid ? '<div class="muted small">مرفوضة</div>' : ''}
+      ${badge(e)}${e.reason ? `<div class="muted small letters-reason">${esc(e.reason)}</div>` : ''}
       ${canEdit && e.text ? `<div class="judge-btns letters-edit-btns">
-        <button type="button" class="tool-btn ${e.accepted ? 'armed' : ''}" onclick="MG.toggleLettersEntry(${idx},true)" aria-label="قبول إجابة ${esc(e.name)}">✅</button>
-        <button type="button" class="tool-btn ${!e.accepted ? 'armed' : ''}" onclick="MG.toggleLettersEntry(${idx},false)" aria-label="رفض إجابة ${esc(e.name)}">❌</button>
+        <button type="button" class="tool-btn ${e.accepted && !e.pending ? 'armed' : ''}" onclick="MG.toggleLettersEntry(${idx},true)" aria-label="قبول إجابة ${esc(e.name)}">✅${e.pending ? ' صح' : ''}</button>
+        <button type="button" class="tool-btn ${!e.accepted && !e.pending ? 'armed' : ''}" onclick="MG.toggleLettersEntry(${idx},false)" aria-label="رفض إجابة ${esc(e.name)}">❌${e.pending ? ' غلط' : ''}</button>
       </div>` : ''}</td>`;
   };
   return `<div class="prompt">🧾 مراجعة الجولة — حرف «${esc(g.letter)}»${mult === 2 ? ' <span class="badge amber">مضاعفة ×٢</span>' : ''}</div>
     ${g.revealNote ? `<div class="letters-stop-banner" data-letters-stop-banner role="status">${esc(g.revealNote)}</div>` : ''}
-    <p class="muted center small">النقاط محسوبة تلقائيًا ومضافة للصدارة: فريدة ✅ +10 · مكررة 🔁 +5 · فارغة/حرف غلط ❌ 0${mult === 2 ? ' (وتُضاعف في المجموع ×٢)' : ''}</p>
+    <p class="muted center small">التصحيح تلقائي: معروفة ✅ · مو من الفئة ❌ · غير معروفة ❓ يراجعها المضيف. فريدة +10 · مكررة 🔁 +5 · غلط 0${mult === 2 ? ' (وتُضاعف في المجموع ×٢)' : ''}</p>
+    ${pendingN ? `<div class="letters-stop-banner" role="status">❓ فيه ${pendingN} إجابة بانتظار تصحيح المضيف — نقاطها ما انحسمت، ولا انتقال للجولة التالية حتى يحسمها</div>` : ''}
     <div class="letters-review-scroll" style="overflow-x:auto">
       <table class="letters-review-table">
         <thead><tr><th>اللاعب</th>${g.cats.map(c => `<th>${esc(c)}</th>`).join('')}<th>المجموع</th></tr></thead>
@@ -5334,14 +5408,14 @@ function lettersReviewHtml(g) {
             ${g.cats.map((_, ci) => cell(pid, ci)).join('')}
             <td><b class="num">+${fmtPts((judge.delta[pid] || 0) * mult)}</b></td></tr>`; }).join('')}
         </tbody></table></div>
-    ${canEdit ? '<p class="muted center small">✏️ تعديل سريع للنتيجة (للمضيفين فقط): أزرار ✅/❌ داخل الخانات تحدّث النقاط فورًا</p>' : ''}
+    ${canEdit ? '<p class="muted center small">✏️ للمضيفين فقط: احسم ❓ بأزرار صح/غلط، وتقدر تعدّل أي حكم تلقائي — النقاط تتحدث فورًا</p>' : ''}
     <h2>نقاط الجولة</h2>
     <div class="lb">${totals.map(({ p, pts }, i) => `<div class="lb-row ${i === 0 ? 'first' : ''}">
       <span class="rank num">${i + 1}</span><span style="font-size:1.4rem">${p.emoji}</span>
       <span class="nm">${esc(p.name)}</span><b class="num">+${fmtPts(pts)}</b></div>`).join('')}</div>
     <h2>لوحة الصدارة</h2>${leaderboardHtml()}
-    ${amAnyHost() && !ui.tv && !isSpectator() ? `<button class="btn big" style="margin-top:16px" onclick="MG.next()">${g.round >= g.rounds ? 'شاشة التتويج' : 'الجولة التالية'}</button>`
-      : '<p class="muted center">بانتظار المضيف للجولة التالية...</p>'}`;
+    ${amAnyHost() && !ui.tv && !isSpectator() ? `<button class="btn big" style="margin-top:16px" ${pendingN ? 'disabled' : ''} onclick="MG.next()">${pendingN ? '❓ احسم إجابات المراجعة أولًا' : g.round >= g.rounds ? 'شاشة التتويج' : 'الجولة التالية'}</button>`
+      : `<p class="muted center">${pendingN ? 'بانتظار تصحيح المضيف للإجابات المعلّمة ❓...' : 'بانتظار المضيف للجولة التالية...'}</p>`}`;
 }
 function guessesHtml(g, cls) {
   const list = (g.guesses || []).slice(-8);
@@ -6035,7 +6109,7 @@ function normalizeAvatar(id) {
 }
 function avatarImg(id) {
   const a = AVATARS.find(x => x.id === normalizeAvatar(id)); if (!a) return '';
-  return `<img class="avatar-img" src="avatars/${a.id}.webp?v=61" alt="" width="256" height="256" decoding="async" loading="lazy" onerror="this.remove()">`;
+  return `<img class="avatar-img" src="avatars/${a.id}.webp?v=62" alt="" width="256" height="256" decoding="async" loading="lazy" onerror="this.remove()">`;
 }
 me.avatar = normalizeAvatar(me.avatar);
 function playerAvatarHtml(p, cls) {
@@ -6062,7 +6136,7 @@ function reactionBarHtml() {
   return `<div class="react-dock ${open ? 'open' : ''}" data-react-dock>
     <div class="react-panel" data-react-panel role="group" aria-label="اختر تفاعلًا" ${open ? '' : 'hidden'}>${REACTIONS.map(e =>
       `<button type="button" class="react-btn" onclick="MG.react('${e}')" aria-label="إرسال تفاعل ${e}">${e}</button>`).join('')}</div>
-    <button type="button" class="react-toggle" data-react-toggle onclick="MG.toggleReactions()" aria-expanded="${open}" aria-label="${open ? 'إغلاق التفاعلات' : 'فتح التفاعلات'}"><img class="react-toggle-img" src="icons/tab-reactions.webp?v=61" alt="" width="192" height="192" decoding="async" onerror="this.outerHTML='😂'"> تفاعلات <span class="react-chev" aria-hidden="true">${open ? '▾' : '▴'}</span></button>
+    <button type="button" class="react-toggle" data-react-toggle onclick="MG.toggleReactions()" aria-expanded="${open}" aria-label="${open ? 'إغلاق التفاعلات' : 'فتح التفاعلات'}"><img class="react-toggle-img" src="icons/tab-reactions.webp?v=62" alt="" width="192" height="192" decoding="async" onerror="this.outerHTML='😂'"> تفاعلات <span class="react-chev" aria-hidden="true">${open ? '▾' : '▴'}</span></button>
   </div>`;
 }
 function setReactionsOpen(open) {
@@ -7079,12 +7153,17 @@ window.MG = {
   toggleLettersEntry(idx, accepted) {
     if (!amAnyHost() || isSpectator() || ui.tv || !S || !S.game || S.game.mech !== 'letters' || S.game.sub !== 'reveal') return;
     const g = S.game, e = g.judge && g.judge.entries[idx];
-    if (!e || !e.text || e.accepted === !!accepted) return;
+    if (!e || !e.text || (!e.pending && e.accepted === !!accepted)) return;
     // لا حساب محلي متفائل: فعل المضيف نفسه يعيد حساب قيد الجولة في السجل ويبث المجاميع
     sendActReliable('letters-toggle', { idx, accepted: !!accepted, roundId: g.roundId || '' },
       'letters-toggle:' + lettersContext() + ':' + idx + ':' + !!accepted + ':' + Date.now());
   },
-  next() { if (amAnyHost()) this.modSend('next'); },
+  next() {
+    const g = S && S.game;
+    if (g && g.mech === 'letters' && g.sub === 'reveal' && lettersPendingCount(g))
+      return toast('فيه ' + lettersPendingCount(g) + ' إجابة بانتظار تصحيح المضيف ❓ حسمها أولًا');
+    if (amAnyHost()) this.modSend('next');
+  },
   backToLobby() { ui._navIntent = 'lobby'; if (isHost) goToLobby(); else if (amAnyHost()) this.modSend('go-lobby'); },
   goToLobby() { ui._navIntent = 'games'; if (isHost) goToLobby(); else if (amAnyHost()) this.modSend('go-lobby'); },
   resumeRound() { resumeRound(); },
@@ -7174,7 +7253,7 @@ window.MG = {
   zoomImg(btn) { const img = document.getElementById('qimg'); if (!img) return;
     img.classList.toggle('zoom'); btn.textContent = img.classList.contains('zoom') ? '🔍 تصغير' : '🔍 تكبير'; },
 };
-if (location.hostname === 'localhost' || new URLSearchParams(location.search).has('debug')) window.__MG = { get S() { return S; }, get isHost() { return isHost; }, get role() { return myRole; }, get isSpectator() { return isSpectator(); }, get displayId() { return displayId; }, me, MG: window.MG, boardQid, gameQid,
+if (location.hostname === 'localhost' || new URLSearchParams(location.search).has('debug')) window.__MG = { get S() { return S; }, get isHost() { return isHost; }, get role() { return myRole; }, get isSpectator() { return isSpectator(); }, get displayId() { return displayId; }, me, MG: window.MG, boardQid, gameQid, lettersJudgeWord, lettersDictSets,
   loadPlayedRounds, excludedQuestionIds, mergePlayedRounds, mergeCustomPacks, loadCloudPending,
   loadUsedQuestionIds, foldUsedQuestions, verifyCloudUser, syncCloud, flushCloudPending, handleAuthCallback, authSheetHtml, authErrorMsg, authPasswordErrorMsg, safeNextPath,
   get authUser() { return authUser; }, get cloudState() { return cloudState; },
