@@ -4082,15 +4082,15 @@ function generateGame() {
 function myPlayer() { return S ? playerById(me.id) : null; }
 function headerHtml() {
   if (!S) return '';
-  const conn = `<span class="chip conn-chip"><span class="dot ${connShown ? '' : 'off'}"></span>${connShown ? (ui.hostOnline === false && !isHost ? 'المضيف غير متصل' : 'متصل') : 'إعادة اتصال'}</span>`;
+  const conn = `<span class="chip conn-chip" role="status"><span class="dot ${connShown ? '' : 'off'}"></span><span class="conn-text">${connShown ? (ui.hostOnline === false && !isHost ? 'المضيف غير متصل' : 'متصل') : 'إعادة اتصال'}</span></span>`;
   const codeBtn = `<button type="button" class="chip code-chip num" onclick="MG.copyCode()" title="نسخ كود الغرفة" aria-label="نسخ كود الغرفة ${esc(S.code)}">${esc(S.code)}${metaIcon('copy')}</button>`;
   if (isSpectator()) return `<div class="header tv display-header"><div class="header-in">
-    <span class="header-start"><img class="app-icon sm" src="icons/icon-192.png" alt="" aria-hidden="true" decoding="async">${codeBtn}</span>
+    <span class="header-start"><img class="app-icon sm" width="36" height="36" src="icons/icon-192.png" alt="" aria-hidden="true" decoding="async">${codeBtn}</span>
     <span class="header-mid">${conn}<span class="chip display-chip">شاشة عرض فقط</span></span>
     <span class="header-end">${presenceBarHtml()}<button class="tool-btn fullscreen-btn" onclick="MG.fullscreen()">ملء الشاشة</button></span>
   </div></div>`;
   return `<div class="header ${ui.tv ? 'tv' : ''}"><div class="header-in">
-    <span class="header-start"><img class="app-icon sm" src="icons/icon-192.png" alt="" aria-hidden="true" decoding="async">${codeBtn}</span>
+    <span class="header-start"><img class="app-icon sm" width="36" height="36" src="icons/icon-192.png" alt="" aria-hidden="true" decoding="async">${codeBtn}</span>
     <span class="header-mid">${conn}</span>
     <span class="header-end">
       ${amAnyHost() ? `<button class="tool-btn games-btn ${S.phase === 'lobby' ? 'on' : ''}" onclick="MG.goToLobby()" title="العودة لاختيار الألعاب دون تفكيك الغرفة أو فقدان الجولة">الألعاب</button>` : ''}
@@ -4491,12 +4491,12 @@ function lobbyHtml() {
   <div class="card room-card">
     <div class="room-info">
       <div class="muted">كود الغرفة</div>
-      <div class="bigcode" aria-label="كود الغرفة ${esc(S.code)}">${esc(S.code.split('').join(' '))}</div>
+      <div class="bigcode num" dir="ltr" aria-label="كود الغرفة ${esc(S.code)}">${esc(S.code)}</div>
       ${isSpectator() ? '<div class="room-actions room-actions-single"><button class="btn blue" onclick="MG.fullscreen()">ملء الشاشة</button></div>' : `<div class="room-actions">
-        <button class="btn sm blue" onclick="MG.copyInvite()">نسخ رابط الدعوة</button>
-        <button class="btn sm ghost" onclick="MG.toggleQr()" aria-expanded="${qrVisible()}">${qrVisible() ? 'إخفاء QR' : 'إظهار QR'}</button>
-        <button class="btn sm violet" onclick="MG.openTv()">فتح شاشة التلفزيون <span class="small">(بدون لاعب)</span></button>
-        <button class="btn sm ghost" onclick="MG.copyTv()">نسخ رابط التلفزيون</button>
+        <button class="btn sm blue room-btn" onclick="MG.copyInvite()"><span class="room-btn-main">نسخ رابط الدعوة</span></button>
+        <button class="btn sm ghost room-btn" onclick="MG.toggleQr()" aria-expanded="${qrVisible()}"><span class="room-btn-main">${qrVisible() ? 'إخفاء QR' : 'إظهار QR'}</span></button>
+        <button class="btn sm violet room-btn" onclick="MG.openTv()"><span class="room-btn-main">شاشة التلفزيون</span><span class="room-btn-sub">عرض فقط · بدون لاعب</span></button>
+        <button class="btn sm ghost room-btn" onclick="MG.copyTv()"><span class="room-btn-main">نسخ رابط التلفزيون</span></button>
       </div>`}
       <p class="muted small" data-display-count ${(S.displayCount || 0) ? '' : 'hidden'}>شاشات عرض متصلة: <span class="num">${S.displayCount || 0}</span> (لا تُحسب ضمن اللاعبين)</p>
       <div class="waiting"><span class="dot"></span> بانتظار انضمام بقية المجلس...</div>
@@ -4519,7 +4519,7 @@ function lobbyHtml() {
   ${amAnyHost() && S.players.some(p => p.online === false && p.id !== S.hostId)
     ? `<div class="row lobby-tools"><button class="tool-btn" onclick="MG.cleanupAbsent()">تنظيف الغائبين (<span class="num">${S.players.filter(p => p.online === false && p.id !== S.hostId).length}</span>)</button></div>` : ''}
   ${amAnyHost() ? `<div class="row lobby-tools lobby-tools-center"><button class="tool-btn resync-btn" onclick="MG.resyncRoom()">إعادة مزامنة الغرفة</button>
-    <span class="muted small">المضيفون: <span class="num">${hostIds().length}</span> من ٥</span></div>` : ''}
+    <span class="muted small hosts-count">المضيفون: <span class="num">${hostIds().length}</span> من <span class="num">5</span></span></div>` : ''}
   ${((S.excludedCount != null ? S.excludedCount : (S.excludedQuestionIds || []).length)) ? `<p class="muted small center excluded-note">${metaIcon('ban')} <span class="num">${S.excludedCount != null ? S.excludedCount : S.excludedQuestionIds.length}</span> سؤال من جولات سابقة مستبعد حتى لا يتكرر</p>` : ''}
   ${ui.showHistory ? historyHtml() : ''}
   ${ui.showPlayed ? playedRoundsHtml() : ''}
@@ -4585,7 +4585,7 @@ function bottomBarHtml() {
   return `<div class="bottom-bar"><div class="bottom-bar-in">
     <button class="btn big" data-start-btn ${enough ? '' : 'disabled'} onclick="MG.startSelected()">
       ابدأ «${esc(g ? g.title : '')}» — <span class="num" data-ready-count>${ready}</span> جاهز</button>
-    ${enough ? '' : `<div class="center small muted bottom-note">تحتاج هذه اللعبة ${g ? g.min : ''} لاعبين على الأقل</div>`}
+    ${enough ? '' : `<div class="center small muted bottom-note">تحتاج هذه اللعبة <span class="num">${g ? g.min : ''}</span> لاعبين على الأقل</div>`}
   </div></div>`;
 }
 function customSheetHtml() {
