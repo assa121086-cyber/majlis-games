@@ -1394,19 +1394,26 @@ function sendPriv(to, kind, data) {
   if (to === me.id) { priv[kind] = data; return; }
   if (channel) channel.send({ type: 'broadcast', event: 'priv', payload: { to, kind, data, from: me.id } });
 }
+function syncHomeInputs() { // تعبئة تلقائية/برمجية قد لا تطلق oninput فتبقى me.name فارغة رغم الحقل الممتلئ
+  const n = document.getElementById('name-in'); if (n && n.value.trim()) me.name = n.value;
+  const c = document.getElementById('code-in'); if (c && c.value.trim()) ui.code = c.value.trim().toUpperCase();
+}
 function createRoom(botCount) {
+  syncHomeInputs();
   myRole = 'player'; me.role = 'player'; me.isSpectator = false; ui.tv = false;
-  if (!me.name.trim()) return toast('اكتب اسمك أولًا');
+  if (!me.name.trim()) { const n = document.getElementById('name-in'); if (n) n.focus(); return toast('اكتب اسمك أولًا'); }
+  clearTimerRef('joinWait'); ui.waiting = false; ui.joinError = ''; // بقايا انضمام/رابط قديم لا تسبق الإنشاء
   saveIdentity();
   const chars = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
   const code = Array.from({length: 4}, () => chars[Math.floor(Math.random() * chars.length)]).join('');
   S = freshState(code); H = newHostSecrets(); priv = {}; lastSentView = null; patchesSinceFull = 0;
   if (botCount) for (let i = 0; i < botCount; i++) addBotPlayer(); // لعب فردي: كمبيوتر جاهز من أول لحظة
   try { localStorage.setItem('mg-room', JSON.stringify({ code, host: true, at: Date.now() })); } catch (e) {}
-  ui.screen = 'room'; saveHostBackup(true);
+  ui.code = code; ui.screen = 'room'; saveHostBackup(true);
   connect(code, true); render();
 }
 function joinRoom() {
+  syncHomeInputs();
   myRole = 'player'; me.role = 'player'; me.isSpectator = false; ui.tv = false;
   if (!me.name.trim()) return toast('اكتب اسمك أولًا');
   const code = ui.code.trim().toUpperCase();
@@ -2844,7 +2851,7 @@ function gameIconHtml(g, cls) {
   if (!g) return '🎲';
   const id = g.mech || g.id;
   if (!GAME_ICON_IDS.has(id)) return g.icon || '🎲';
-  return `<img class="${cls || 'game-ic-img'}" src="games/${id}.webp?v=65" alt="" width="256" height="256" decoding="async" loading="lazy" onerror="this.outerHTML='${g.icon || '🎲'}'">`;
+  return `<img class="${cls || 'game-ic-img'}" src="games/${id}.webp?v=66" alt="" width="256" height="256" decoding="async" loading="lazy" onerror="this.outerHTML='${g.icon || '🎲'}'">`;
 }
 function mechOf(g) { return g.mech || g.id; }
 function pickPrompt(gameId, bank) {
@@ -4315,7 +4322,7 @@ function gameCatChips() {
     k === 'all' ? D.GAMES.length : D.GAMES.filter(g => (g.filter || []).includes(k)).length, em, ic]);
 }
 const catChipHtml = (k, t, n, sel, attr, fn, em, ic) =>
-  `<button class="filter-btn cat-chip ${sel ? 'sel' : ''}" ${attr}="${k}" aria-pressed="${!!sel}" onclick="MG.${fn}('${k}')"><img class="cat-chip-img" src="icons/${ic}.webp?v=65" alt="" width="192" height="192" decoding="async" onerror="this.outerHTML='<span class=\'cat-chip-em\' aria-hidden=\'true\'>${em}</span>'"><span>${t}</span> <span class="filter-count num">(${n})</span></button>`;
+  `<button class="filter-btn cat-chip ${sel ? 'sel' : ''}" ${attr}="${k}" aria-pressed="${!!sel}" onclick="MG.${fn}('${k}')"><img class="cat-chip-img" src="icons/${ic}.webp?v=66" alt="" width="192" height="192" decoding="async" onerror="this.outerHTML='<span class=\'cat-chip-em\' aria-hidden=\'true\'>${em}</span>'"><span>${t}</span> <span class="filter-count num">(${n})</span></button>`;
 // قائمة الألعاب المعروضة: فلتر تصنيف + بحث فوري + تثبيت آخر لعبة
 function shownGames() {
   const all = [...D.GAMES, ...((S && S.generated) || [])];
@@ -4334,7 +4341,7 @@ function navHtml() {
   if (!S || isSpectator() || ui.tv || ui.screen === 'home') return '';
   if (!['lobby', 'podium', 'board-podium', 'tournament-podium'].includes(S.phase)) return '';
   const tab = (id, icon, label) => {
-    const ic = `<img class="app-nav-img" src="icons/tab-${id === 'react' ? 'reactions' : id}.webp?v=65" alt="" width="192" height="192" decoding="async" onerror="this.outerHTML='<span class=\'app-nav-ic\'>${icon}</span>'">`;
+    const ic = `<img class="app-nav-img" src="icons/tab-${id === 'react' ? 'reactions' : id}.webp?v=66" alt="" width="192" height="192" decoding="async" onerror="this.outerHTML='<span class=\'app-nav-ic\'>${icon}</span>'">`;
     const on = S.phase === 'lobby' ? ui.navTab === id
       : id === 'react' ? !!ui.reactOpen
       : id === 'more' ? !!ui.moreOpen
@@ -4379,12 +4386,12 @@ function headerHtml() {
     ? `<button type="button" class="chip code-chip num" onclick="MG.openRoomCode()" title="كود الغرفة — اضغط لفتح بطاقة الدعوة" aria-label="كود الغرفة ${esc(S.code)}، افتح بطاقة الدعوة">${esc(S.code)}${metaIcon('copy')}</button>`
     : `<button type="button" class="chip code-chip code-chip-masked" onclick="MG.openRoomCode()" title="إظهار كود الغرفة" aria-label="كود الغرفة مخفي، اضغط للإظهار"><span aria-hidden="true">••••</span><span class="code-eye" aria-hidden="true">👁️</span></button>`;
   if (isSpectator()) return `<div class="header tv display-header"><div class="header-in">
-    <span class="header-start"><img class="app-icon sm" width="36" height="36" src="icons/icon-192.png?v=65" alt="" aria-hidden="true" decoding="async">${codeBtn}</span>
+    <span class="header-start"><img class="app-icon sm" width="36" height="36" src="icons/icon-192.png?v=66" alt="" aria-hidden="true" decoding="async">${codeBtn}</span>
     <span class="header-mid">${conn}<span class="chip display-chip">شاشة عرض فقط</span></span>
     <span class="header-end">${presenceBarHtml()}<button class="tool-btn fullscreen-btn" onclick="MG.fullscreen()">ملء الشاشة</button></span>
   </div></div>`;
   return `<div class="header ${ui.tv ? 'tv' : ''}"><div class="header-in">
-    <span class="header-start"><img class="app-icon sm" width="36" height="36" src="icons/icon-192.png?v=65" alt="" aria-hidden="true" decoding="async">${codeBtn}</span>
+    <span class="header-start"><img class="app-icon sm" width="36" height="36" src="icons/icon-192.png?v=66" alt="" aria-hidden="true" decoding="async">${codeBtn}</span>
     <span class="header-mid header-status">${conn}${presenceBarHtml()}</span>
     <span class="header-end">
       ${amAnyHost() ? `<button class="tool-btn games-btn ${S.phase === 'lobby' ? 'on' : ''}" onclick="MG.goToLobby()" title="العودة لاختيار الألعاب دون تفكيك الغرفة أو فقدان الجولة">الألعاب</button>` : ''}
@@ -4773,7 +4780,7 @@ function homePreviewSheetHtml() {
 }
 function homeHtml() {
   if (isSpectator()) return `<div class="wrap tv display-stage display-home">
-    <div class="hero"><img class="app-icon lg" src="icons/icon-192.png?v=65" alt="أيقونة ألعاب المجلس الجماعية" decoding="async" fetchpriority="high">
+    <div class="hero"><img class="app-icon lg" src="icons/icon-192.png?v=66" alt="أيقونة ألعاب المجلس الجماعية" decoding="async" fetchpriority="high">
       <h1>شاشة التلفزيون</h1>
       <p class="muted">شاشة عرض فقط — ما تنحسب كلاعب ولا تحتاج اسمًا أو إيموجي</p></div>
     ${ui.joinError ? `<div class="card center" style="border-color:var(--red)">${esc(ui.joinError)}</div>` : ''}
@@ -4789,7 +4796,7 @@ function homeHtml() {
   const sv = savedRoom(), bak = hostBackup();
   return `<div class="wrap home-wrap home-simple">
     <div class="home-hero-compact">
-      <img class="app-icon home-hero-icon" src="icons/icon-192.png?v=65" alt="أيقونة ألعاب المجلس الجماعية" decoding="async" fetchpriority="high">
+      <img class="app-icon home-hero-icon" src="icons/icon-192.png?v=66" alt="أيقونة ألعاب المجلس الجماعية" decoding="async" fetchpriority="high">
       <div class="home-hero-text">
         <h1>ألعاب المجلس الجماعية</h1>
         <p class="hero-sub">17 لعبة جماعية · بدون تسجيل ${seasonBadgeHtml()}</p>
@@ -6813,7 +6820,7 @@ function normalizeAvatar(id) {
 }
 function avatarImg(id) {
   const a = AVATARS.find(x => x.id === normalizeAvatar(id)); if (!a) return '';
-  return `<img class="avatar-img" src="avatars/${a.id}.webp?v=65" alt="" width="256" height="256" decoding="async" loading="lazy" onerror="this.remove()">`;
+  return `<img class="avatar-img" src="avatars/${a.id}.webp?v=66" alt="" width="256" height="256" decoding="async" loading="lazy" onerror="this.remove()">`;
 }
 me.avatar = normalizeAvatar(me.avatar);
 function playerAvatarHtml(p, cls) {
@@ -6837,7 +6844,7 @@ function reactionBarHtml() {
   if (!S || isSpectator() || ui.tv || ui.screen === 'home' || S.phase === 'lobby') return '';
   const open = !!ui.reactOpen;
   return `<div class="react-dock react-dock-inline ${open ? 'open' : ''}" data-react-dock>
-    <button type="button" class="react-toggle" data-react-toggle onclick="MG.toggleReactions()" aria-expanded="${open}" aria-label="${open ? 'إغلاق التفاعلات' : 'فتح التفاعلات'}"><img class="react-toggle-img" src="icons/tab-reactions.webp?v=65" alt="" width="192" height="192" decoding="async" onerror="this.outerHTML='😂'"> تفاعلات <span class="react-chev" aria-hidden="true">${open ? '▾' : '▴'}</span></button>
+    <button type="button" class="react-toggle" data-react-toggle onclick="MG.toggleReactions()" aria-expanded="${open}" aria-label="${open ? 'إغلاق التفاعلات' : 'فتح التفاعلات'}"><img class="react-toggle-img" src="icons/tab-reactions.webp?v=66" alt="" width="192" height="192" decoding="async" onerror="this.outerHTML='😂'"> تفاعلات <span class="react-chev" aria-hidden="true">${open ? '▾' : '▴'}</span></button>
     <div class="react-panel" data-react-panel role="group" aria-label="اختر تفاعلًا" ${open ? '' : 'hidden'}>${REACTIONS.map(e =>
       `<button type="button" class="react-btn" onclick="MG.react('${e}')" aria-label="إرسال تفاعل ${e}">${e}</button>`).join('')}</div>
   </div>`;
@@ -7996,9 +8003,14 @@ if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
   // جوال فتح النسخة قبل النشر كان يبقى على كود قديم ما دام التطبيق مفتوحًا/مستأنفًا:
   // نفحص التحديث عند كل عودة للواجهة، وعند تفعيل نسخة جديدة نعيد التحميل مرة
   // واحدة في وقت آمن (رئيسية/لوبي) حتى لا تنقطع جولة جارية ولا تضيع الغرفة.
-  let swReloaded = false, swUpdatePending = false;
+  let swReloaded = false, swUpdatePending = false, swInteracted = false;
+  // أول ضغطة (إنشاء/لعب ضد الكمبيوتر) كانت تدخل اللوبي ثم يعيد تحديث SW
+  // التحميل فيرجع للرئيسية وكود الانضمام ممتلئ من الرابط، فيبدو أنها لم تدخل.
+  // بعد أي تفاعل لا إعادة تحميل أبدًا؛ النسخة الجديدة تعمل من الفتح الطبيعي التالي.
+  ['pointerdown','keydown','touchstart'].forEach(ev =>
+    document.addEventListener(ev, () => { swInteracted = true; }, { once: true, passive: true, capture: true }));
   const hadController = !!navigator.serviceWorker.controller; // أول تثبيت ليس تحديثًا
-  const safeToReload = () => !S || S.phase === 'lobby' || ui.screen === 'home';
+  const safeToReload = () => !swInteracted && !S && ui.screen === 'home' && !ui.waiting;
   const maybeReloadForUpdate = () => {
     if (!swUpdatePending || swReloaded || !safeToReload()) return;
     swReloaded = true; location.reload();
@@ -8006,7 +8018,7 @@ if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
   navigator.serviceWorker.addEventListener('controllerchange', () => {
     if (!hadController) return; // أول فتح: لا إعادة تحميل زائدة تضيّع الاسم المكتوب
     swUpdatePending = true; maybeReloadForUpdate();
-    if (!safeToReload()) toast('وصل تحديث جديد — بيُفعّل عند الرجوع للوبي 🔄');
+    if (!safeToReload() && S && S.phase !== 'lobby') toast('وصل تحديث جديد — بيُفعّل عند الفتح التالي 🔄');
   });
   setInterval(maybeReloadForUpdate, 4000);
   navigator.serviceWorker.register('/sw.js').then(reg => {

@@ -2182,3 +2182,12 @@ body.kb-open .prompt{scroll-margin-top:8px}
   body.kb-open .draw-prompt{font-size:1.1rem}
   body.kb-open .draw-top .timer{font-size:1.3rem;margin-bottom:2px}
 }
+
+/* ===== v66: التنبيهات أسفل الشاشة فوق شريط الإدخال/التنقل، لا فوق المؤقت/السؤال ===== */
+.toast,.notice{top:auto!important;pointer-events:none;
+  bottom:calc(var(--kb,0px) + var(--safe-b,0px) + 92px)!important}
+.notice{bottom:calc(var(--kb,0px) + var(--safe-b,0px) + 156px)!important}
+body:has(.app-nav) .toast{bottom:calc(var(--kb,0px) + var(--safe-b,0px) + 196px)!important}
+body:has(.app-nav) .notice{bottom:calc(var(--kb,0px) + var(--safe-b,0px) + 260px)!important}
+body[data-nav-screen="games"] .toast{bottom:calc(var(--kb,0px) + var(--safe-b,0px) + 224px)!important}
+body[data-nav-screen="games"] .notice{bottom:calc(var(--kb,0px) + var(--safe-b,0px) + 288px)!important}
