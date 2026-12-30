@@ -1,7 +1,7 @@
-const CACHE = 'majlis-games-v49';
+const CACHE = 'majlis-games-v50';
 // الأساسيات فقط عند التثبيت — صور التصنيفات (أكثر من 1MB) تُخزّن عند أول عرض،
 // لا تُحمّل كلها عند أول فتح فتثقل البداية على الجوال.
-const ASSETS = ["./", "index.html", "styles.css?v=49", "app.js?v=49", "data.js?v=49", "config.js?v=49",
+const ASSETS = ["./", "index.html", "styles.css?v=50", "app.js?v=50", "data.js?v=50", "config.js?v=50",
   "manifest.webmanifest", "icons/icon-192.png", "icons/icon-512.png",
   "icons/apple-touch-icon.png", "icons/favicon.png", "images/category-fallback.svg"];
 self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(ASSETS)).then(() => self.skipWaiting())); });

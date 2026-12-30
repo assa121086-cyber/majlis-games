@@ -2309,6 +2309,7 @@ function goToLobby() {
   else if (['game','board','board-setup'].includes(S.phase)) saveActiveSnapshot();
   if (S.phase === 'podium' || S.phase === 'board-podium') clearSnapshot();
   S.phase = 'lobby'; S.game = null; S.board = null;
+  ui.navTab = ui._navIntent || 'lobby'; ui._navIntent = null; ui.moreOpen = false; ui.reactOpen = false;
   ui.briefFor = null; renderSheet();
   pushState();
 }
@@ -4150,32 +4151,43 @@ function shownGames() {
 function navHtml() {
   if (!S || isSpectator() || ui.tv || ui.screen === 'home') return '';
   if (!['lobby', 'podium', 'board-podium', 'tournament-podium'].includes(S.phase)) return '';
-  const tab = (id, icon, label) => `<button type="button" class="app-nav-btn ${(id === 'more' ? ui.moreOpen : (!ui.moreOpen && ui.navTab === id)) ? 'sel' : ''}" data-nav-tab="${id}" onclick="MG.navGo('${id}')" aria-label="${label}" aria-current="${ui.navTab === id && !ui.moreOpen ? 'true' : 'false'}"><span class="app-nav-ic" aria-hidden="true">${icon}</span><span>${label}</span></button>`;
-  return `<nav class="app-nav" data-app-nav aria-label="تنقل المجلس">${tab('lobby', '🏠', 'اللوبي')}${tab('games', '🎮', 'الألعاب')}${tab('standings', '🏆', 'الترتيب')}${tab('more', '☰', 'المزيد')}</nav>`;
+  const tab = (id, icon, label) => {
+    const on = S.phase === 'lobby' ? ui.navTab === id
+      : id === 'react' ? !!ui.reactOpen
+      : id === 'more' ? !!ui.moreOpen
+      : ui.navTab === id && !ui.moreOpen && !ui.reactOpen;
+    return `<button type="button" class="app-nav-btn ${on ? 'sel' : ''}" data-nav-tab="${id}" onclick="MG.navGo('${id}')" aria-label="${label}" aria-current="${on ? 'true' : 'false'}"><span class="app-nav-ic" aria-hidden="true">${icon}</span><span>${label}</span></button>`;
+  };
+  return `<nav class="app-nav" data-app-nav aria-label="تنقل المجلس">${tab('lobby', '🏠', 'اللوبي')}${tab('games', '🎮', 'الألعاب')}${tab('standings', '🏆', 'الترتيب')}${tab('react', '😂', 'تفاعلات')}${tab('more', '☰', 'المزيد')}</nav>`;
 }
-function setNavActiveDom() {
+// تبديل شاشة فوري: إظهار/إخفاء أقسام جاهزة في DOM وتبديل حالة التبويب فقط —
+// لا تمرير، لا إعادة رسم، لا scroll-spy. الحالة (بحث/اختيار/جولات) محفوظة كما هي.
+function applyNavDom() {
+  document.body.dataset.navScreen = (S && S.phase === 'lobby' && !ui.tv && !isSpectator()) ? ui.navTab : '';
+  document.querySelectorAll('[data-screen]').forEach(el => { el.hidden = el.dataset.screen !== ui.navTab; });
   document.querySelectorAll('[data-nav-tab]').forEach(b => {
-    const on = b.dataset.navTab === 'more' ? ui.moreOpen : (!ui.moreOpen && ui.navTab === b.dataset.navTab);
+    const on = (S && S.phase === 'lobby') ? ui.navTab === b.dataset.navTab
+      : b.dataset.navTab === 'react' ? !!ui.reactOpen
+      : b.dataset.navTab === 'more' ? !!ui.moreOpen
+      : ui.navTab === b.dataset.navTab && !ui.moreOpen && !ui.reactOpen;
     b.classList.toggle('sel', !!on);
-    b.setAttribute('aria-current', on && b.dataset.navTab !== 'more' ? 'true' : 'false');
+    b.setAttribute('aria-current', on ? 'true' : 'false');
   });
+  const moreBtn = document.querySelector('.more-btn');
+  if (moreBtn) {
+    const on = !!ui.moreOpen || (S && S.phase === 'lobby' && ui.navTab === 'more');
+    moreBtn.classList.toggle('on', on);
+    moreBtn.setAttribute('aria-expanded', String(on));
+  }
 }
-// حالة نشطة حسب القسم الظاهر أثناء التمرير (تحديث DOM فقط، بلا إعادة رسم)
-let navSpyRaf = 0;
-window.addEventListener('scroll', () => {
-  if (!S || S.phase !== 'lobby' || isSpectator() || ui.tv || ui.moreOpen) return;
-  if (Date.now() < (ui._navLockUntil || 0) || navSpyRaf) return;
-  navSpyRaf = requestAnimationFrame(() => {
-    navSpyRaf = 0;
-    let cur = 'lobby';
-    [['games', 'sec-games'], ['standings', 'sec-standings']].forEach(([tab, id]) => {
-      const el = document.getElementById(id);
-      if (el && el.getBoundingClientRect().top <= 180) cur = tab;
-    });
-    if (cur !== ui.navTab) { ui.navTab = cur; setNavActiveDom(); }
-  });
-}, { passive: true });
-
+function reactScreenHtml() {
+  return `<div class="card react-screen-card">
+    <h2 class="screen-title">😂 تفاعلات</h2>
+    <p class="muted center small">اضغط تفاعلًا ويطير عند كل المجلس وشاشة التلفزيون باسمك</p>
+    <div class="react-screen-grid" role="group" aria-label="اختر تفاعلًا">${['😂','🔥','👏','😱','❤️','🎉'].map(e =>
+      `<button type="button" class="react-screen-btn" onclick="MG.react('${e}')" aria-label="إرسال تفاعل ${e}">${e}</button>`).join('')}</div>
+  </div>`;
+}
 function headerHtml() {
   if (!S) return '';
   const conn = `<span class="chip conn-chip ${connShown && !(ui.hostOnline === false && !isHost) ? 'conn-ok' : 'conn-alert'}" role="status"><span class="dot ${connShown ? '' : 'off'}"></span><span class="conn-text">${connShown ? (ui.hostOnline === false && !isHost ? 'المضيف غير متصل' : 'متصل') : 'إعادة اتصال'}</span></span>`;
@@ -4193,14 +4205,14 @@ function headerHtml() {
     <span class="header-mid header-status">${conn}${presenceBarHtml()}</span>
     <span class="header-end">
       ${amAnyHost() ? `<button class="tool-btn games-btn ${S.phase === 'lobby' ? 'on' : ''}" onclick="MG.goToLobby()" title="العودة لاختيار الألعاب دون تفكيك الغرفة أو فقدان الجولة">الألعاب</button>` : ''}
-      <button class="icon-btn more-btn ${ui.moreOpen ? 'on' : ''}" onclick="MG.toggleMore()" title="المزيد" aria-label="قائمة المزيد" aria-expanded="${ui.moreOpen}">⋯</button>
+      <button class="icon-btn more-btn ${(ui.moreOpen || (S.phase === 'lobby' && ui.navTab === 'more')) ? 'on' : ''}" onclick="MG.toggleMore()" title="المزيد" aria-label="قائمة المزيد" aria-expanded="${!!ui.moreOpen || (S.phase === 'lobby' && ui.navTab === 'more')}">⋯</button>
     </span>
-  </div>${ui.moreOpen ? moreMenuHtml() : ''}</div>`;
+  </div>${ui.moreOpen && S.phase !== 'lobby' ? moreMenuHtml() : ''}</div>`;
 }
-function moreMenuHtml() {
+function moreMenuHtml(inScreen) {
   const p = myPlayer();
   const item = (fn, label, cls) => `<button class="more-item ${cls || ''}" onclick="${fn}">${label}</button>`;
-  return `<div class="more-menu" role="menu">
+  return `<div class="more-menu ${inScreen ? 'more-screen-menu' : ''}" role="menu">
     ${S.tournament ? `<div class="more-head">بطولة المجلس: لعبة <span class="num">${Math.min(S.tournament.played.length + 1, S.tournament.total)}</span> من <span class="num">${S.tournament.total}</span></div>` : ''}
     ${p ? `<div class="more-head">${p.emoji} ${esc(p.name)} — <span class="num">${fmtPts(p.score)}</span> نقطة${isHost ? ' · مضيف أساسي' : (amAnyHost() ? ' · مضيف مساعد' : '')}</div>` : ''}
     ${item('MG.toggleTv()', ui.tv ? 'إيقاف وضع التلفزيون (شاشة العرض)' : 'وضع التلفزيون / شاشة المجلس')}
@@ -4460,7 +4472,8 @@ function renderInner() {
     if (cloudSyncing) abortCloud();
   }
   lastScreenKey = screenKey;
-  document.body.dataset.theme = (ui.screen === 'home' || !S) ? '' : ui.theme; // الثيم داخل الغرفة فقط، الرئيسية كما هي
+  document.body.dataset.theme = (ui.screen === 'home' || !S) ? '' : ui.theme;
+  document.body.dataset.navScreen = (S && S.phase === 'lobby' && !ui.tv && !isSpectator()) ? ui.navTab : ''; // الثيم داخل الغرفة فقط، الرئيسية كما هي
   applySeasonal();
   if (ui.screen === 'home' || !S) { ui.reactOpen = false; document.body.classList.remove('draw-lock', 'play-screen');
     const h = homeHtml();
@@ -4607,7 +4620,7 @@ function lobbyHtml() {
   const filters = [['all','الكل'],['family','عائلي'],['kids','أطفال'],['fast','سريع'],['football','⚽ كورة'],['family-kids','عائلي / صغار']];
   const shown = shownGames();
   const codeVisible = isSpectator() || ui.tv || ui.codeShownFor === S.code;
-  if (!codeVisible) return `
+  const roomCard = !codeVisible ? `
   <div class="card room-card room-card-collapsed" id="room-card">
     <div class="room-strip">
       <span class="room-strip-label"><span aria-hidden="true">🔒</span> كود الغرفة <span class="room-dots" aria-hidden="true">••••</span></span>
@@ -4617,8 +4630,7 @@ function lobbyHtml() {
       </span>
     </div>
     <div class="waiting room-strip-waiting"><span class="dot"></span> بانتظار انضمام بقية المجلس...</div>
-  </div>` + lobbyRestHtml(ready, filters, shown);
-  return `
+  </div>` : `
   <div class="card room-card" id="room-card">
     <div class="room-info">
       <div class="room-code-head"><span class="muted">كود الغرفة</span>${isSpectator() || ui.tv ? '' : '<button class="btn sm ghost room-hide-btn" onclick="MG.toggleRoomCode(false)" aria-expanded="true">🙈 إخفاء</button>'}</div>
@@ -4636,13 +4648,16 @@ function lobbyHtml() {
       <div class="qr" id="qr" aria-label="رمز QR للانضمام"></div>
       <div class="muted small center">امسح الرمز للانضمام مباشرة</div>
     </div>` : ''}
-  </div>` + lobbyRestHtml(ready, filters, shown);
+  </div>`;
+  return lobbyRestHtml(ready, filters, shown, roomCard);
 }
-function lobbyRestHtml(ready, filters, shown) {
+function lobbyRestHtml(ready, filters, shown, roomCard) {
   const focus = !!ui.focusMode;
   const { inside, outside } = presenceGroups();
   const connTxt = connShown ? (ui.hostOnline === false && !isHost ? 'المضيف غير متصل' : 'متصل') : 'إعادة اتصال';
-  return `
+  const screens = !ui.tv && !isSpectator(); // التلفزيون عرض واحد، واللاعبون شاشات منفصلة
+  const scr = id => screens ? `<div class="lobby-screen" data-screen="${id}" ${ui.navTab === id ? '' : 'hidden'}>` : '';
+  return `${scr('lobby')}${roomCard || ''}
   <section class="card majlis-card" id="sec-majlis" aria-label="المجلس الآن">
     <div class="majlis-head">
       <h2>المجلس الآن <span class="badge amber"><span class="num" data-player-count>${S.players.length}</span> لاعب</span>${ready !== S.players.length ? ` <span class="muted small">الجاهزون <span class="num" data-ready-count>${ready}</span></span>` : ''}</h2>
@@ -4678,7 +4693,7 @@ function lobbyRestHtml(ready, filters, shown) {
       <button class="btn ghost" onclick="MG.discardSnapshot()">بدء جولة جديدة</button>
     </div>` : '<p class="muted center resume-wait">المضيف يقدر يستأنف الجولة من هنا — خلكم جاهزين 🎉</p>'}
   </div>` : ''}
-  ${ui.tv ? `<div class="card center stage-note"><div style="font-size:2.6rem">${(gameDef(S.selected) || {}).icon || '🎲'}</div>
+  ${screens ? '</div>' : ''}${scr('games')}${ui.tv ? `<div class="card center stage-note"><div style="font-size:2.6rem">${(gameDef(S.selected) || {}).icon || '🎲'}</div>
     <h2>${esc((gameDef(S.selected) || {}).title || '')}</h2>
     <p class="muted">شاشة عرض المجلس — المضيف يبدأ من زر البدء، واللاعبون يتحكمون من جوالاتهم 📱</p></div>` : `
   <section id="sec-games" aria-label="الألعاب">
@@ -4706,10 +4721,12 @@ function lobbyRestHtml(ready, filters, shown) {
   ${S.selected === 'hivemind' ? hiveMindSettingsHtml('lobby') : ''}
   </section>
   `}
-  ${focus ? '' : tournamentHtml(false)}
+  ${screens ? '</div>' : ''}${scr('standings')}
+  <section id="sec-standings" aria-label="الترتيب الحالي"><h2>الترتيب الحالي</h2>${S.players.some(p => p.score > 0) ? '' : '<p class="muted center small">لسا ما بدأت النقاط — أول لعبة تحرك الترتيب 🏆</p>'}${leaderboardHtml()}${scoreDetailHtml()}</section>
+  ${focus ? '<p class="muted center small">🎯 وضع التركيز شغال — البطولة والسجل مخفيان هنا، والترتيب قدامك</p>' : tournamentHtml(false)}
   ${!focus && ui.showHistory ? historyHtml() : ''}
   ${!focus && ui.showPlayed ? playedRoundsHtml() : ''}
-  ${!focus && S.players.some(p => p.score > 0) ? `<section id="sec-standings" aria-label="الترتيب الحالي"><h2>الترتيب الحالي</h2>${leaderboardHtml()}${scoreDetailHtml()}</section>` : ''}`;
+  ${screens ? `</div>${scr('react')}${reactScreenHtml()}</div>${scr('more')}<h2 class="screen-title">☰ المزيد</h2>${moreMenuHtml(true)}</div>` : ''}`;
 }
 // شارة اللمسة الخاصة على كرت واحد فقط: الأكثر لعبًا من سجل الجولات المحلي،
 // وإن لا سجل بعد فمقترح للمجلس على لعبة الأغلبية.
@@ -5936,7 +5953,9 @@ function fxLayer() {
   return el;
 }
 function reactionBarHtml() {
-  if (!S || isSpectator() || ui.tv || ui.screen === 'home') return '';
+  // في اللوبي التفاعلات تبويب/شاشة في الشريط فلا زر عائم يغطي العجلة؛
+  // أثناء الجولة والتتويج (الشريط مخفي/الشاشة لعب) يبقى الزر العائم واضحًا.
+  if (!S || isSpectator() || ui.tv || ui.screen === 'home' || S.phase === 'lobby') return '';
   const open = !!ui.reactOpen;
   return `<div class="react-dock ${open ? 'open' : ''}" data-react-dock>
     <div class="react-panel" data-react-panel role="group" aria-label="اختر تفاعلًا" ${open ? '' : 'hidden'}>${REACTIONS.map(e =>
@@ -6225,32 +6244,26 @@ window.MG = {
   toggleRoomCode(show) { ui.codeShownFor = show && S ? S.code : ''; if (!show) ui.showQr = false; render(); },
   navGo(tab) {
     if (!S || isSpectator() || ui.tv) return;
-    if (tab === 'more') {
-      ui.moreOpen = !ui.moreOpen; render();
-      if (ui.moreOpen) requestAnimationFrame(() => window.scrollTo({ top: 0, behavior: 'smooth' }));
+    if (S.phase === 'lobby') {
+      // شاشة منفصلة لكل تبويب: تبديل فوري بلا تمرير ولا إعادة رسم
+      ui.moreOpen = false; ui.reactOpen = false; ui.navTab = tab;
+      applyNavDom();
+      window.scrollTo({ top: 0, behavior: 'instant' });
       return;
     }
-    ui.moreOpen = false; ui.navTab = tab; ui._navLockUntil = Date.now() + 1000;
-    if (S.phase !== 'lobby') {
-      render();
-      if (tab === 'standings') requestAnimationFrame(() => window.scrollTo({ top: 0, behavior: 'smooth' }));
-      else if (amAnyHost()) goToLobby();
-      else toast('المضيف يرجع بكم للوبي — خلكم في الغرفة 🎉');
-      return;
-    }
-    setNavActiveDom();
-    const id = tab === 'games' ? 'sec-games' : tab === 'standings' ? 'sec-standings' : 'sec-majlis';
-    const el = document.getElementById(id);
-    if (!el) {
-      toast(ui.focusMode && tab === 'standings' ? 'الترتيب مخفي بوضع التركيز 🎯' : 'الترتيب يظهر بعد أول نقاط 🏆');
-      const m = document.getElementById('sec-majlis');
-      if (m) m.scrollIntoView({ behavior: 'smooth', block: 'start' });
-      return;
-    }
-    el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    // تتويج: التفاعلات لوحة عائمة، والمزيد قائمة الهيدر، واللوبي/الألعاب رجوع فوري
+    if (tab === 'react') { setReactionsOpen(!ui.reactOpen); applyNavDom(); return; }
+    if (tab === 'more') { ui.moreOpen = !ui.moreOpen; render(); return; }
+    ui.moreOpen = false; ui.reactOpen = false;
+    if (tab === 'standings') { ui.navTab = 'standings'; render(); window.scrollTo({ top: 0, behavior: 'instant' }); return; }
+    ui._navIntent = tab === 'games' ? 'games' : 'lobby';
+    if (amAnyHost()) { if (isHost) goToLobby(); else this.modSend('go-lobby'); }
+    else { ui._navIntent = null; toast('المضيف يرجع بكم للوبي — خلكم في الغرفة 🎉'); }
   },
   setGameSearch(v) {
     ui.gameSearch = String(v || '');
+    const inp = document.getElementById('game-search');
+    if (inp && document.activeElement !== inp && inp.value !== ui.gameSearch) inp.value = ui.gameSearch;
     const grid = document.querySelector('[data-games-grid]');
     if (grid && S) grid.innerHTML = gamesGridHtml(shownGames()); else if (S) render();
     const clear = document.querySelector('[data-search-clear]');
@@ -6279,7 +6292,7 @@ window.MG = {
     toast(ui.seasonOff ? 'أُوقف الثيم الموسمي على هذا الجهاز' : (s ? s.icon + ' ' + s.label + ' شغال' : 'الثيم الموسمي شغال — يظهر بمواسمه'));
   },
   seasonalTheme(d) { return seasonalTheme(d ? new Date(d) : undefined); },
-  openRoomCode() { if (!S) return; ui.codeShownFor = S.code; render(); if (S.phase === 'lobby') requestAnimationFrame(() => { const el = document.getElementById('room-card'); if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' }); }); },
+  openRoomCode() { if (!S) return; ui.codeShownFor = S.code; if (S.phase === 'lobby') ui.navTab = 'lobby'; render(); window.scrollTo({ top: 0, behavior: 'instant' }); },
   spinWheel() { spinWheel(); },
   rematch() { if (!S || !['podium','board-podium'].includes(S.phase)) return; if (isHost && S.lastGameId) startGame(S.lastGameId); else if (amAnyHost()) this.modSend('rematch'); },
   randomStart() { if (!S || !['podium','board-podium'].includes(S.phase)) return; if (isHost) hostRandomStart(S.lastGameId); else if (amAnyHost()) this.modSend('random-start', { exclude: S.lastGameId }); },
@@ -6346,7 +6359,10 @@ window.MG = {
   copyInvite() { copyText(inviteLink(), 'تم نسخ رابط الدعوة ✅'); },
   toggleMute() { ui.muted = !ui.muted; localStorage.setItem('mg-muted', ui.muted ? '1' : '0'); render(); },
   toggleTv() { if (isSpectator()) return; ui.tv = !ui.tv; ui.moreOpen = false; render(); },
-  toggleMore() { ui.moreOpen = !ui.moreOpen; render(); },
+  toggleMore() {
+    if (S && S.phase === 'lobby' && !ui.tv && !isSpectator()) { this.navGo(ui.navTab === 'more' ? 'lobby' : 'more'); return; }
+    ui.moreOpen = !ui.moreOpen; render();
+  },
   togglePresence() { ui.presenceOpen = !ui.presenceOpen; render(); },
   toggleGamesView() {
     ui.gamesView = ui.gamesView === 'list' ? 'grid' : 'list';
@@ -6366,7 +6382,10 @@ window.MG = {
     if (S && ui.screen !== 'home') document.body.dataset.theme = t;
     render();
   },
-  closeMore() { ui.moreOpen = false; render(); },
+  closeMore() {
+    if (S && S.phase === 'lobby' && !ui.tv && !isSpectator()) { this.navGo('lobby'); return; }
+    ui.moreOpen = false; render();
+  },
   openAuth() { ui.moreOpen = false; ui.authOpen = true; ui.authMsg = ''; renderSheet(); render(); },
   closeAuth() { ui.authOpen = false; ui.authPassword = ''; ui.authShowPass = false; renderSheet(); },
   setAuthTab(t) { ui.authTab = t === 'signup' ? 'signup' : 'login'; ui.authMsg = ''; renderSheet(); },
@@ -6951,8 +6970,8 @@ window.MG = {
       'letters-toggle:' + lettersContext() + ':' + idx + ':' + !!accepted + ':' + Date.now());
   },
   next() { if (amAnyHost()) this.modSend('next'); },
-  backToLobby() { if (isHost) goToLobby(); else if (amAnyHost()) this.modSend('go-lobby'); },
-  goToLobby() { if (isHost) goToLobby(); else if (amAnyHost()) this.modSend('go-lobby'); },
+  backToLobby() { ui._navIntent = 'lobby'; if (isHost) goToLobby(); else if (amAnyHost()) this.modSend('go-lobby'); },
+  goToLobby() { ui._navIntent = 'games'; if (isHost) goToLobby(); else if (amAnyHost()) this.modSend('go-lobby'); },
   resumeRound() { resumeRound(); },
   discardSnapshot() { discardSnapshot(); },
   copySummary(title, lines) { copyText(whatsappSummary(title, lines), 'تم نسخ ملخص الواتساب ✅'); },
@@ -6979,8 +6998,8 @@ window.MG = {
   boardTool(type, team) { sendAct(type, { team }); },
   award(team) { sendAct('award', { team }); },
   boardAnswer() { this.submitAnswerBar('board-ans'); },
-  toggleHistory() { ui.showHistory = !ui.showHistory; ui.moreOpen = false; render(); },
-  togglePlayed() { ui.showPlayed = !ui.showPlayed; ui.moreOpen = false; render(); },
+  toggleHistory() { ui.showHistory = !ui.showHistory; ui.moreOpen = false; if (S && S.phase === 'lobby' && ui.showHistory) ui.navTab = 'standings'; render(); if (S && S.phase === 'lobby') window.scrollTo({ top: 0, behavior: 'instant' }); },
+  togglePlayed() { ui.showPlayed = !ui.showPlayed; ui.moreOpen = false; if (S && S.phase === 'lobby' && ui.showPlayed) ui.navTab = 'standings'; render(); if (S && S.phase === 'lobby') window.scrollTo({ top: 0, behavior: 'instant' }); },
   toggleScoreDetail() { ui.showScoreDetail = !ui.showScoreDetail; render(); },
   deletePlayedRound(id) {
     if (id === USED_IMPORT_ID) { try { localStorage.removeItem(USED_KEY); } catch (e) {} }

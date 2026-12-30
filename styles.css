@@ -1752,3 +1752,33 @@ body[data-season="winter"]{
   background-position:0 0,22px 30px,0 0,0 0,0 0}
 body[data-season="winter"] .header{border-bottom-color:#9FD4FF}
 body[data-season="winter"] .app-nav{background:linear-gradient(180deg,#1B3F6E,#10264A)}
+
+/* ===== v50: شاشات منفصلة لكل تبويب — تبديل فوري بلا تمرير ===== */
+.lobby-screen[hidden]{display:none!important}
+.screen-title{margin:4px 2px 12px;font-size:1.35rem;font-weight:900;color:#fff}
+.more-screen-menu{position:static;transform:none;left:auto;width:auto;max-width:none;
+  max-height:none;overflow:visible;margin:0}
+.react-screen-card{padding:16px}
+.react-screen-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-top:12px}
+.react-screen-btn{min-height:76px;font-size:2.2rem;border-radius:20px;cursor:pointer;
+  background:linear-gradient(180deg,#3D4CC4,#27339A);border:3px solid var(--ink);
+  box-shadow:0 5px 0 var(--ink);color:#fff}
+.react-screen-btn:active{transform:translateY(3px);box-shadow:0 2px 0 var(--ink)}
+/* خمسة تبويبات تناسب جوال 360: خط أصغر قليلًا ولمس ≥54px */
+.app-nav{gap:2px;padding-inline:6px}
+.app-nav-btn{font-size:.74rem;min-width:0}
+.app-nav-ic{font-size:1.18rem}
+.app-nav-btn:focus-visible{outline:3px solid #FFD84D;outline-offset:-3px}
+/* زر البدء في شاشة الألعاب فقط، وحشوة الشاشات الأخرى على قدر الشريط */
+body[data-nav-screen]:not([data-nav-screen="games"]) .bottom-bar{display:none}
+body[data-nav-screen="lobby"] .wrap.lobby-wrap,
+body[data-nav-screen="standings"] .wrap.lobby-wrap,
+body[data-nav-screen="react"] .wrap.lobby-wrap,
+body[data-nav-screen="more"] .wrap.lobby-wrap{padding-bottom:calc(122px + var(--safe-b) + var(--kb-offset,0px))}
+body[data-nav-screen]:not([data-nav-screen="games"]) .toast{bottom:calc(150px + var(--safe-b) + var(--kb,0px))}
+body[data-nav-screen]:not([data-nav-screen="games"]) .notice{bottom:calc(150px + var(--safe-b) + var(--kb,0px))}
+@media(max-width:640px){
+  .app-nav-btn{min-height:54px;font-size:.72rem}
+  .react-screen-btn{min-height:70px;font-size:2rem}
+}
+@media(prefers-reduced-motion:reduce){.react-screen-btn:active{transform:none}}
