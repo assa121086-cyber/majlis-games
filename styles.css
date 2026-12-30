@@ -2494,3 +2494,13 @@ body.kb-open.play-screen .answer-bar{margin-top:6px}
 body.kb-open.play-screen .sent-status{margin-top:4px;min-height:0}
 body.kb-open.play-screen .letters-status{margin-top:8px}
 body.kb-open.play-screen .guesses-scroll{max-height:6.5rem}
+
+/* ===== v76: حقول الحروف بالعرض الواسع لا تتمدد طوليًا =====
+   الشبكة المرنة كانت تملأ ارتفاع الشاشة الواسعة فتصل الحقول ~140px.
+   من 700px فأعلى: الصف بين 44 و64px والحقول تتوسط المساحة، وزر الستوب
+   يبقى أسفل الشاشة. الجوال (<700px) بلا تغيير: حساب الكيبورد كما هو. */
+@media(min-width:700px){
+  .letters-stage-form{grid-auto-rows:minmax(44px,64px);align-content:center}
+  .letters-stage-field{max-height:64px}
+  .letters-stage-field .letters-input{max-height:64px}
+}

@@ -1,13 +1,13 @@
-const CACHE = 'majlis-games-v75';
+const CACHE = 'majlis-games-v76';
 // الأساسيات فقط عند التثبيت — صور التصنيفات (أكثر من 1MB) تُخزّن عند أول عرض،
 // لا تُحمّل كلها عند أول فتح فتثقل البداية على الجوال.
-const ASSETS = ["./", "index.html", "styles.css?v=75", "app.js?v=75", "data.js?v=75", "config.js?v=75",
-  "manifest.webmanifest?v=75", "icons/icon-192.png?v=75", "icons/icon-512.png?v=75",
-  "icons/apple-touch-icon.png?v=75", "icons/favicon.png?v=75", "images/category-fallback.svg",
-  "avatars/panda.webp?v=75", "avatars/dino.webp?v=75", "avatars/cat.webp?v=75", "avatars/owl.webp?v=75", "avatars/fox.webp?v=75", "avatars/robot.webp?v=75", "avatars/star.webp?v=75", "avatars/octopus.webp?v=75", "avatars/boy-blue.webp?v=75", "avatars/boy-yellow.webp?v=75", "avatars/grandpa.webp?v=75", "avatars/grandma.webp?v=75", "avatars/gamer.webp?v=75", "avatars/girl-braids.webp?v=75", "avatars/woman-glasses.webp?v=75", "avatars/girl-gamer.webp?v=75",
-  "icons/tab-lobby.webp?v=75", "icons/tab-games.webp?v=75", "icons/tab-standings.webp?v=75", "icons/tab-reactions.webp?v=75", "icons/tab-more.webp?v=75",
-  "games/majority.webp?v=75", "games/out.webp?v=75", "games/photo.webp?v=75", "games/draw.webp?v=75", "games/who.webp?v=75", "games/truthlie.webp?v=75", "games/five.webp?v=75", "games/closest.webp?v=75", "games/forbidden.webp?v=75", "games/auction.webp?v=75", "games/emoji.webp?v=75", "games/letters.webp?v=75", "games/lettertrap.webp?v=75", "games/spotlie.webp?v=75", "games/hotpotato.webp?v=75", "games/hivemind.webp?v=75", "games/board.webp?v=75",
-  "icons/cat-all.webp?v=75", "icons/cat-words.webp?v=75", "icons/cat-draw.webp?v=75", "icons/cat-questions.webp?v=75", "icons/cat-deception.webp?v=75", "icons/cat-speed.webp?v=75", "icons/cat-majlis.webp?v=75"];
+const ASSETS = ["./", "index.html", "styles.css?v=76", "app.js?v=76", "data.js?v=76", "config.js?v=76",
+  "manifest.webmanifest?v=76", "icons/icon-192.png?v=76", "icons/icon-512.png?v=76",
+  "icons/apple-touch-icon.png?v=76", "icons/favicon.png?v=76", "images/category-fallback.svg",
+  "avatars/panda.webp?v=76", "avatars/dino.webp?v=76", "avatars/cat.webp?v=76", "avatars/owl.webp?v=76", "avatars/fox.webp?v=76", "avatars/robot.webp?v=76", "avatars/star.webp?v=76", "avatars/octopus.webp?v=76", "avatars/boy-blue.webp?v=76", "avatars/boy-yellow.webp?v=76", "avatars/grandpa.webp?v=76", "avatars/grandma.webp?v=76", "avatars/gamer.webp?v=76", "avatars/girl-braids.webp?v=76", "avatars/woman-glasses.webp?v=76", "avatars/girl-gamer.webp?v=76",
+  "icons/tab-lobby.webp?v=76", "icons/tab-games.webp?v=76", "icons/tab-standings.webp?v=76", "icons/tab-reactions.webp?v=76", "icons/tab-more.webp?v=76",
+  "games/majority.webp?v=76", "games/out.webp?v=76", "games/photo.webp?v=76", "games/draw.webp?v=76", "games/who.webp?v=76", "games/truthlie.webp?v=76", "games/five.webp?v=76", "games/closest.webp?v=76", "games/forbidden.webp?v=76", "games/auction.webp?v=76", "games/emoji.webp?v=76", "games/letters.webp?v=76", "games/lettertrap.webp?v=76", "games/spotlie.webp?v=76", "games/hotpotato.webp?v=76", "games/hivemind.webp?v=76", "games/board.webp?v=76",
+  "icons/cat-all.webp?v=76", "icons/cat-words.webp?v=76", "icons/cat-draw.webp?v=76", "icons/cat-questions.webp?v=76", "icons/cat-deception.webp?v=76", "icons/cat-speed.webp?v=76", "icons/cat-majlis.webp?v=76"];
 self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(ASSETS)).then(() => self.skipWaiting())); });
 self.addEventListener('activate', e => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim())); });
 // سباق مهلة: شبكة سريعة = نسخة جديدة فورًا، شبكة بطيئة = كاش فوري والتحديث بالخلفية.
