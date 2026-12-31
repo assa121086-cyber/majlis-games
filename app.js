@@ -132,7 +132,7 @@ let ui = { screen: 'home', mode: 'create', code: new URLSearchParams(location.se
   filter: 'all', tv: displayRequested, muted: lsGet('mg-muted') === '1', draft: '', draftKey: '',
   briefFor: null, hideBrief: false, catFilter: 'all', catSearch: '', boardCfg: null, joinError: '', waiting: false,
   familyMode: lsGet('mg-family') === '1', showHistory: false, showPlayed: false, customOpen: false, lastFxId: 0,
-  moreOpen: false, emojiOpen: false, season: 'all', homeFilter: 'all', showQr: null, presenceOpen: false, reactOpen: false, codeShownFor: '',
+  moreOpen: false, emojiOpen: false, drawInfoOpen: false, season: 'all', homeFilter: 'all', showQr: null, presenceOpen: false, reactOpen: false, codeShownFor: '',
   identityOpen: false, homeGamesOpen: false, homePreview: null, homeDailyOpen: false,
   gameSearch: '', focusMode: lsGet('mg-focus') === '1', seasonOff: lsGet('mg-season-off') === '1', navTab: 'lobby',
   gamesView: lsGet('mg-games-view') === 'list' ? 'list' : 'grid',
@@ -319,6 +319,20 @@ const answerLocal = { ctx: '', values: {}, sent: {}, sentTimers: {}, inFlight: n
 const LETTER_POOL = 'ابتثجحخدذرزسشصضطظعغفقكلمنهوي'.split('');
 const LETTER_HARD = ['ظ','ذ','ث','ض','خ','ط','غ','ز'];
 const LETTER_CATS_DEFAULT = ['إنسان / اسم','حيوان','نبات','جماد','بلاد'];
+const LETTER_CATS_OPTIONAL = ['فعل','أكلة','لون']; // v77: فئات اختيارية بقواميسها، الافتراضي كما هو
+const LETTER_NAMES = { 'ا':'الألف','ب':'الباء','ت':'التاء','ث':'الثاء','ج':'الجيم','ح':'الحاء','خ':'الخاء','د':'الدال','ذ':'الذال','ر':'الراء','ز':'الزاي','س':'السين','ش':'الشين','ص':'الصاد','ض':'الضاد','ط':'الطاء','ظ':'الظاء','ع':'العين','غ':'الغين','ف':'الفاء','ق':'القاف','ك':'الكاف','ل':'اللام','م':'الميم','ن':'النون','ه':'الهاء','و':'الواو','ي':'الياء' };
+const letterName = l => LETTER_NAMES[l] || l;
+const LETTER_CAT_META = {
+  name:{ icon:'👤', label:'إنسان', hint:l=>'حاول تفكر في اسم إنسان يبدأ بحرف '+letterName(l) },
+  animal:{ icon:'🐴', label:'حيوان', hint:l=>'اذكر حيوان يبدأ بحرف '+letterName(l) },
+  plant:{ icon:'🌿', label:'نبات', hint:l=>'اذكر نبات يبدأ بحرف '+letterName(l) },
+  object:{ icon:'📦', label:'جماد', hint:l=>'اذكر شيء في غرفتك يبدأ بحرف '+letterName(l) },
+  place:{ icon:'🚩', label:'بلاد', hint:l=>'اكتب اسم بلد يبدأ بحرف '+letterName(l) },
+  verb:{ icon:'🏃', label:'فعل', hint:l=>'اكتب فعل يبدأ بحرف '+letterName(l) },
+  food:{ icon:'🍽️', label:'أكلة', hint:l=>'اذكر أكلة تبدأ بحرف '+letterName(l) },
+  color:{ icon:'🌈', label:'لون', hint:l=>'اكتب أي لون يخطر في بالك يبدأ بحرف '+letterName(l) },
+};
+const LETTER_CAT_IDS_ALL = ['name','animal','plant','object','place','verb','food','color'];
 const lettersLocal = { ctx: '', values: {}, autoSentCtx: '', sentCtx: '', isLocked: false, lockedRoundId: '', stopBanner: null, flushedRoundId: '' };
 function lettersCfg() {
   if (!S) return { dur: 60, stop: false, cats: [...LETTER_CATS_DEFAULT], excludeHard: true };
@@ -344,8 +358,8 @@ function lettersValid(text, letter) {
 // تصحيح تلقائي «اسم حيوان جماد» (v62): قواميس الفئات الافتراضية في data.js.
 // معروفة في فئتها = صح، معروفة من غير فئتها/شاطحة = غلط،
 // وغير المعروفة لا تُحسم حتى يقرر المضيف (pending).
-const LETTER_CAT_IDS = { 'إنسان / اسم':'name', 'حيوان':'animal', 'نبات':'plant', 'جماد':'object', 'بلاد':'place' };
-const LETTER_CAT_LABELS = { name:'اسم', animal:'حيوان', plant:'نبات', object:'جماد', place:'بلاد' };
+const LETTER_CAT_IDS = { 'إنسان / اسم':'name', 'حيوان':'animal', 'نبات':'plant', 'جماد':'object', 'بلاد':'place', 'فعل':'verb', 'أكلة':'food', 'لون':'color' };
+const LETTER_CAT_LABELS = { name:'اسم', animal:'حيوان', plant:'نبات', object:'جماد', place:'بلاد', verb:'فعل', food:'أكلة', color:'لون' };
 function lettersCatId(cat) {
   if (LETTER_CAT_IDS[cat]) return LETTER_CAT_IDS[cat];
   const c = normLetters(cat);
@@ -354,6 +368,9 @@ function lettersCatId(cat) {
   if (/^(نبات|شجر|فاكهه|خضار)/.test(c)) return 'plant';
   if (/^(جماد|شي|اشياء)/.test(c)) return 'object';
   if (/^(بلاد|دوله|دول|مدينه|مدن)/.test(c)) return 'place';
+  if (/^(فعل|افعال)/.test(c)) return 'verb';
+  if (/^(اكله|طعام|اكل|ماكولات|طبخه)/.test(c)) return 'food';
+  if (/^(لون|الوان)/.test(c)) return 'color';
   return null; // فئة مخصصة: مراجعة مضيف
 }
 function lettersVariants(k) {
@@ -370,7 +387,7 @@ function lettersDictSets() {
   if (_lettersDictSets) return _lettersDictSets;
   const dict = (D && D.LETTER_DICT) || {};
   _lettersDictSets = {};
-  for (const id of ['name','animal','plant','object','place','other']) {
+  for (const id of [...LETTER_CAT_IDS_ALL,'other']) {
     const set = new Set();
     String(dict[id] || '').split(/\s+/).filter(Boolean).forEach(w => {
       const k = lettersKey(w);
@@ -395,12 +412,28 @@ function lettersJudgeWord(text, cat, letter) {
   if (!catId) return { verdict:'custom', accepted:false, pending:true, reason:'فئة مخصصة — راجعها يا مضيف' };
   const sets = lettersDictSets();
   if (lettersInDict(sets[catId], clean)) return { verdict:'known', accepted:true, pending:false, reason:'✅ معروفة' };
-  for (const id of ['name','animal','plant','object','place']) {
+  for (const id of LETTER_CAT_IDS_ALL) {
     if (id !== catId && lettersInDict(sets[id], clean))
       return { verdict:'wrong-cat', accepted:false, pending:false, reason:'❌ مو من الفئة — هذي ' + LETTER_CAT_LABELS[id] };
   }
   if (lettersInDict(sets.other, clean)) return { verdict:'wrong-cat', accepted:false, pending:false, reason:'❌ مو من الفئة' };
   return { verdict:'unknown', accepted:false, pending:true, reason:'❓ راجعها يا مضيف' };
+}
+// v77 «مساعدة · 10»: مثال صحيح من قاموس الفئة والحرف، مرة لكل فئة بالجولة،
+// ويُخصم 10 من نقاط جولة اللاعب (لا تحت الصفر) عند المضيف وحده.
+function lettersHelpExample(cat, letter) {
+  const id = lettersCatId(cat); if (!id) return '';
+  const pool = String(((D && D.LETTER_DICT) || {})[id] || '').split(/\s+/)
+    .filter(w => w && lettersValid(w, letter));
+  return pool.length ? pool[Math.floor(Math.random() * pool.length)] : '';
+}
+function lettersHelpCount(g, pid) {
+  const used = (g && g.helpUsed && g.helpUsed[pid]) || [];
+  return Array.isArray(used) ? used.length : 0;
+}
+function myLettersHelp(g) {
+  const d = priv['letters-help'];
+  return (d && g && d.roundId === (g.roundId || '') && d.items) ? d.items : {};
 }
 function lettersPendingCount(g) {
   return ((g && g.judge && g.judge.entries) || []).filter(e => e.pending).length;
@@ -1386,6 +1419,12 @@ function updateLightDom() {
       ' من ' + eligibleIds().length + ' — الإجابات مخفية حتى الكشف 🔒';
     const lst = q('[data-letters-status]');
     if (lst && S.game.mech === 'letters') lst.innerHTML = lettersStatusHtml();
+    const lstState = q('[data-letters-state]');
+    if (lstState && S.game.mech === 'letters') {
+      const pool = S.game.participants ? S.players.filter(p => S.game.participants.includes(p.id)) : S.players;
+      const doneN = pool.filter(p => S.game.submitted.includes(p.id)).length;
+      lstState.textContent = doneN ? 'انتهى ' + doneN + ' من ' + pool.length : 'في انتظار أول إرسال';
+    }
     const sst = q('[data-spot-status]');
     if (sst && S.game.mech === 'spotlie') sst.innerHTML = spotStatusHtml();
     const hst = q('[data-hive-status]');
@@ -1398,7 +1437,9 @@ function updateLightDom() {
     if (gz) { const tmp = document.createElement('div');
       tmp.innerHTML = gz.hasAttribute('data-draw-guesses') ? drawGuessesHtml(S.game)
         : guessesHtml(S.game, gz.className.replace('card','').replace('guesses-card','').trim());
-      if (tmp.firstElementChild) gz.replaceWith(tmp.firstElementChild); }
+      if (tmp.firstElementChild) { gz.replaceWith(tmp.firstElementChild);
+        const cs = document.querySelector('[data-draw-chat-scroll]');
+        if (cs) cs.scrollTop = cs.scrollHeight; } }
     const cl = q('[data-clues]');
     if (cl) {
       const list = S.game.clues || [];
@@ -1507,7 +1548,7 @@ function requestFullSync() {
 function sendAct(type, data = {}) {
   // شاشة العرض مستمع فقط: لا إجابة ولا تصويت ولا جرس ولا أي فعل لعب
   if (isSpectator() && type !== 'sync' && type !== 'draw-sync') return; // العرض يطلب لقطة رسمة فقط، لا أفعال لعب
-  if (S && S.game && S.game.instanceId && data && data._inst == null && ['answer','vote','clue','rescue','letters-submit','spot-submit','spot-vote','hot-answer'].includes(type)) data = { ...data, _inst: S.game.instanceId };
+  if (S && S.game && S.game.instanceId && data && data._inst == null && ['answer','vote','clue','rescue','letters-submit','letters-help','spot-submit','spot-vote','hot-answer'].includes(type)) data = { ...data, _inst: S.game.instanceId };
   const payload = { type, from: isSpectator() ? displayId : me.id,
     role: isSpectator() ? 'display' : (isHost ? 'host' : 'player'),
     isSpectator: isSpectator(), data };
@@ -3010,7 +3051,7 @@ function gameIconHtml(g, cls) {
   if (!g) return '🎲';
   const id = g.mech || g.id;
   if (!GAME_ICON_IDS.has(id)) return g.icon || '🎲';
-  return `<img class="${cls || 'game-ic-img'}" src="games/${id}.webp?v=76" alt="" width="256" height="256" decoding="async" loading="lazy" onerror="this.outerHTML='${g.icon || '🎲'}'">`;
+  return `<img class="${cls || 'game-ic-img'}" src="games/${id}.webp?v=77" alt="" width="256" height="256" decoding="async" loading="lazy" onerror="this.outerHTML='${g.icon || '🎲'}'">`;
 }
 function mechOf(g) { return g.mech || g.id; }
 function pickPrompt(gameId, bank) {
@@ -3113,7 +3154,7 @@ function setupRound() {
     base.sub = 'draw'; base.letter = letter; base.cats = [...cfg.cats];
     base.cfg = { dur: cfg.dur, stop: !!cfg.stop, excludeHard: !!cfg.excludeHard };
     base.prompt = 'حرف ' + letter; base.dur = cfg.stop ? 0 : cfg.dur;
-    base.startedAt = null; base.stopBy = null; base.collectReason = null; base.judge = null;
+    base.startedAt = null; base.stopBy = null; base.collectReason = null; base.judge = null; base.helpUsed = {};
     base.roundId = uid(); base.stopRound = null;
     registerQuestion(hashId('letters|' + letter));
     if (H.currentRound && !H.currentRound.categories.includes('حرف ' + letter)) {
@@ -3172,12 +3213,12 @@ function setupRound() {
     const actor = players[(round - 1) % players.length];
     base.actorId = actor.id; base.guesses = []; base.img = null; base.clues = [];
     base.roundId = base.instanceId; // الكلمة مربوطة برقم هذه الجولة وصاحب دورها
-    if (mech === 'draw') { const w = pickPrompt(S.game.id, bank); H.secret.word = w; base.prompt = 'خمّنوا الرسمة!';
+    if (mech === 'draw') { const w = pickPrompt(S.game.id, bank); H.secret.word = w; base.prompt = 'خمّنوا الرسمة!'; base.wordLen = [...String(w).replace(/\s/g, '')].length;
       base.drawKey = uid(); base.drawSeq = 0;
       H.drawSync = { key: base.drawKey, strokes: [], seq: 0, seen: {}, img: '' }; }
     else { const [w, forb] = pickPrompt(S.game.id, bank); H.secret = { word: w, forb }; base.prompt = 'خمّنوا الكلمة من تلميحات الشارح'; }
   }
-  base.endsAt = mech === 'letters' ? Date.now() + 1400 : Date.now() + base.dur * 1000; // قرعة حرف سريعة أولًا
+  base.endsAt = mech === 'letters' ? Date.now() + 2000 : Date.now() + base.dur * 1000; // v77: شاشة «تجهّز!» بالحرف لحظات ثم تبدأ للكل معًا
   S.game = base;
   pushState(); // الحالة أولًا ثم السرّ: لا يسبقها فيُمسح كبقايا جولة سابقة
   if (mech === 'draw' || mech === 'forbidden') deliverRoundWord();
@@ -3226,6 +3267,7 @@ function gameAction(type, from, data) {
   const isParticipant = !g.participants || g.participants.includes(from);
   if (g.mech === 'letters' && type === 'letters-submit') return lettersSubmitAction(from, data || {});
   if (g.mech === 'letters' && type === 'letters-toggle') return lettersToggleAction(from, data || {});
+  if (g.mech === 'letters' && type === 'letters-help') return lettersHelpAction(from, data || {});
   if (g.mech === 'lettertrap' && type === 'answer' && data.draft) {
     if (!isParticipant || g.sub !== 'play') return;
     if (g.endsAt && Date.now() > g.endsAt + 1500) return;
@@ -3418,9 +3460,17 @@ function recomputeLettersJudge(g) {
     e.pts = gr.length > 1 ? 5 : 10;
   }));
   entries.forEach(e => { if (!e.accepted || e.pending || !(e.valid || e.decidedBy)) e.duplicate = false; });
-  const delta = {};
-  entries.forEach(e => { delta[e.pid] = (delta[e.pid] || 0) + e.pts; });
-  if (g.judge) g.judge.delta = delta;
+  const raw = {};
+  entries.forEach(e => { raw[e.pid] = (raw[e.pid] || 0) + e.pts; });
+  // خصم المساعدة: 10 عن كل فئة استُخدمت فيها، والمجموع لا ينزل تحت الصفر.
+  // يُعاد حسابه مع كل تعديل مضيف على نفس قيد السجل، فلا يتكرر الخصم أبدًا.
+  const delta = {}, helpInfo = {};
+  Object.keys(raw).forEach(pid => {
+    const count = lettersHelpCount(g, pid);
+    delta[pid] = Math.max(0, raw[pid] - 10 * count);
+    if (count) helpInfo[pid] = { count, raw: raw[pid], deduct: raw[pid] - delta[pid] };
+  });
+  if (g.judge) { g.judge.delta = delta; g.judge.help = helpInfo; }
   return delta;
 }
 function judgeLetters() {
@@ -3453,6 +3503,35 @@ function judgeLetters() {
   g.sub = 'reveal'; g.endsAt = null; g.reveal = { rows, delta, mult };
   g.revealNote = g.stopRound ? lettersStopBannerText(g.stopRound) : '';
   sndWhistle(); pushState();
+}
+function lettersHelpAction(from, data) {
+  const g = S.game;
+  if (!g || g.mech !== 'letters' || g.sub !== 'play') return;
+  if (g.participants && !g.participants.includes(from)) return;
+  if (data.roundId && g.roundId && data.roundId !== g.roundId) return;
+  const catIdx = Number(data.catIdx);
+  const cat = (g.cats || [])[catIdx]; if (!cat) return;
+  g.helpUsed = g.helpUsed || {};
+  const used = Array.isArray(g.helpUsed[from]) ? g.helpUsed[from] : (g.helpUsed[from] = []);
+  const reject = msg => { if (from === me.id) toast(msg); else sendPriv(from, 'card-msg', { msg }); };
+  if (used.includes(catIdx)) return reject('استخدمت مساعدة «' + cat + '» في هذه الجولة 💡');
+  const word = lettersHelpExample(cat, g.letter);
+  if (!word) return reject(lettersCatId(cat)
+    ? 'ما عندنا مثال مساعدة لـ«' + cat + '» بحرف ' + g.letter + ' — بلا خصم 💡'
+    : 'المساعدة للفئات المعروفة فقط — «' + cat + '» بلا خصم 💡');
+  used.push(catIdx);
+  // المثال خاص بصاحبه وحده ويُحفظ عند المضيف لإعادة إرساله عند تحديث/انقطاع،
+  // وينتقل مع نسخة المساعدين فلا يضيع الخصم ولا يتكرر عند الترقية.
+  H.secret = H.secret || {}; H.secret.priv = H.secret.priv || {};
+  const prev = H.secret.priv[from] && H.secret.priv[from]['letters-help'];
+  const items = (prev && prev.roundId === (g.roundId || '') && prev.items) ? { ...prev.items } : {};
+  items[catIdx] = word;
+  H.secret.priv[from] = { ...(H.secret.priv[from] || {}),
+    'letters-help': { roundId: g.roundId || '', items } };
+  if (from === me.id) priv['letters-help'] = H.secret.priv[from]['letters-help'];
+  else sendPriv(from, 'letters-help', H.secret.priv[from]['letters-help']);
+  pushState(); // helpUsed عام (أي فئة فقط، بلا الكلمة) حتى يبقى الزر مقفلًا بعد تحديث
+  scheduleHostSync(true);
 }
 function lettersToggleAction(from, data) {
   const g = S.game;
@@ -4496,7 +4575,7 @@ function gameSearchText(g) {
   return _gameSearchText.get(k);
 }
 const catChipHtml = (k, t, n, sel, attr, fn, em, ic) =>
-  `<button class="filter-btn cat-chip ${sel ? 'sel' : ''}" ${attr}="${k}" aria-pressed="${!!sel}" onclick="MG.${fn}('${k}')"><img class="cat-chip-img" src="icons/${ic}.webp?v=76" alt="" width="192" height="192" decoding="async" onerror="this.outerHTML='<span class=\'cat-chip-em\' aria-hidden=\'true\'>${em}</span>'"><span>${t}</span> <span class="filter-count num">(${n})</span></button>`;
+  `<button class="filter-btn cat-chip ${sel ? 'sel' : ''}" ${attr}="${k}" aria-pressed="${!!sel}" onclick="MG.${fn}('${k}')"><img class="cat-chip-img" src="icons/${ic}.webp?v=77" alt="" width="192" height="192" decoding="async" onerror="this.outerHTML='<span class=\'cat-chip-em\' aria-hidden=\'true\'>${em}</span>'"><span>${t}</span> <span class="filter-count num">(${n})</span></button>`;
 // قائمة الألعاب المعروضة: فلتر تصنيف + بحث فوري + تثبيت آخر لعبة
 function shownGames() {
   const all = [...D.GAMES, ...((S && S.generated) || [])];
@@ -4515,7 +4594,7 @@ function navHtml() {
   if (!S || isSpectator() || ui.tv || ui.screen === 'home') return '';
   if (!['lobby', 'podium', 'board-podium', 'tournament-podium'].includes(S.phase)) return '';
   const tab = (id, icon, label) => {
-    const ic = `<img class="app-nav-img" src="icons/tab-${id === 'react' ? 'reactions' : id}.webp?v=76" alt="" width="192" height="192" decoding="async" onerror="this.outerHTML='<span class=\'app-nav-ic\'>${icon}</span>'">`;
+    const ic = `<img class="app-nav-img" src="icons/tab-${id === 'react' ? 'reactions' : id}.webp?v=77" alt="" width="192" height="192" decoding="async" onerror="this.outerHTML='<span class=\'app-nav-ic\'>${icon}</span>'">`;
     const on = S.phase === 'lobby' ? ui.navTab === id
       : id === 'react' ? !!ui.reactOpen
       : id === 'more' ? !!ui.moreOpen
@@ -4560,12 +4639,12 @@ function headerHtml() {
     ? `<button type="button" class="chip code-chip num" onclick="MG.openRoomCode()" title="كود الغرفة — اضغط لفتح بطاقة الدعوة" aria-label="كود الغرفة ${esc(S.code)}، افتح بطاقة الدعوة">${esc(S.code)}${metaIcon('copy')}</button>`
     : `<button type="button" class="chip code-chip code-chip-masked" onclick="MG.openRoomCode()" title="إظهار كود الغرفة" aria-label="كود الغرفة مخفي، اضغط للإظهار"><span aria-hidden="true">••••</span><span class="code-eye" aria-hidden="true">👁️</span></button>`;
   if (isSpectator()) return `<div class="header tv display-header"><div class="header-in">
-    <span class="header-start"><img class="app-icon sm" width="36" height="36" src="icons/icon-192.png?v=76" alt="" aria-hidden="true" decoding="async">${codeBtn}</span>
+    <span class="header-start"><img class="app-icon sm" width="36" height="36" src="icons/icon-192.png?v=77" alt="" aria-hidden="true" decoding="async">${codeBtn}</span>
     <span class="header-mid">${conn}<span class="chip display-chip">شاشة عرض فقط</span></span>
     <span class="header-end">${presenceBarHtml()}<button class="tool-btn fullscreen-btn" onclick="MG.fullscreen()">ملء الشاشة</button></span>
   </div></div>`;
   return `<div class="header ${ui.tv ? 'tv' : ''}"><div class="header-in">
-    <span class="header-start"><img class="app-icon sm" width="36" height="36" src="icons/icon-192.png?v=76" alt="" aria-hidden="true" decoding="async">${codeBtn}</span>
+    <span class="header-start"><img class="app-icon sm" width="36" height="36" src="icons/icon-192.png?v=77" alt="" aria-hidden="true" decoding="async">${codeBtn}</span>
     <span class="header-mid header-status">${conn}${presenceBarHtml()}</span>
     <span class="header-end">
       ${amAnyHost() ? `<button class="tool-btn games-btn ${S.phase === 'lobby' ? 'on' : ''}" onclick="MG.goToLobby()" title="العودة لاختيار الألعاب دون تفكيك الغرفة أو فقدان الجولة">الألعاب</button>` : ''}
@@ -4666,7 +4745,19 @@ timers.timer = setInterval(() => {
   }
   const low = remain <= 5;
   if (el.classList.contains('low') !== low) el.classList.toggle('low', low);
+  const bar = document.querySelector('[data-timer-bar-fill]');
+  if (bar) {
+    const dur = Number(bar.dataset.dur) || 0;
+    const pct = dur ? Math.max(0, Math.min(100, remain / dur * 100)) : 0;
+    bar.style.width = pct + '%';
+    bar.classList.toggle('low', low);
+  }
 }, 250);
+function timerBarHtml(g) {
+  const remain = g.endsAt ? Math.max(0, Math.ceil((g.endsAt - (Date.now() + clockOffset)) / 1000)) : (g.dur || 0);
+  const pct = g.dur ? Math.max(0, Math.min(100, remain / g.dur * 100)) : 0;
+  return `<div class="draw-timer-bar" role="progressbar" aria-label="الوقت المتبقي" aria-valuenow="${remain}" aria-valuemax="${g.dur || 0}"><span data-timer-bar-fill data-dur="${g.dur || 0}" style="width:${pct}%"></span></div>`;
+}
 function leaderboardHtml() {
   const sorted = [...S.players].sort((a, b) => b.score - a.score);
   return `<div class="lb">${sorted.map((p, i) => {
@@ -4956,7 +5047,7 @@ function homePreviewSheetHtml() {
 }
 function homeHtml() {
   if (isSpectator()) return `<div class="wrap tv display-stage display-home">${alertSlotHtml()}
-    <div class="hero"><img class="app-icon lg" src="icons/icon-192.png?v=76" alt="أيقونة ألعاب المجلس الجماعية" decoding="async" fetchpriority="high">
+    <div class="hero"><img class="app-icon lg" src="icons/icon-192.png?v=77" alt="أيقونة ألعاب المجلس الجماعية" decoding="async" fetchpriority="high">
       <h1>شاشة التلفزيون</h1>
       <p class="muted">شاشة عرض فقط — ما تنحسب كلاعب ولا تحتاج اسمًا أو إيموجي</p></div>
     ${ui.joinError ? `<div class="card center" style="border-color:var(--red)">${esc(ui.joinError)}</div>` : ''}
@@ -4972,7 +5063,7 @@ function homeHtml() {
   const sv = savedRoom(), bak = hostBackup();
   return `<div class="wrap home-wrap home-simple">${alertSlotHtml()}
     <div class="home-hero-compact">
-      <img class="app-icon home-hero-icon" src="icons/icon-192.png?v=76" alt="أيقونة ألعاب المجلس الجماعية" decoding="async" fetchpriority="high">
+      <img class="app-icon home-hero-icon" src="icons/icon-192.png?v=77" alt="أيقونة ألعاب المجلس الجماعية" decoding="async" fetchpriority="high">
       <div class="home-hero-text">
         <h1>ألعاب المجلس الجماعية</h1>
         <p class="hero-sub">17 لعبة جماعية · بدون تسجيل ${seasonBadgeHtml()}</p>
@@ -5600,7 +5691,7 @@ function spotTurnRevealHtml(g) {
 
 function lettersSettingsHtml(where) {
   const cfg = lettersCfg();
-  const allCats = [...LETTER_CATS_DEFAULT, ...cfg.cats.filter(c => !LETTER_CATS_DEFAULT.includes(c))];
+  const allCats = [...LETTER_CATS_DEFAULT, ...LETTER_CATS_OPTIONAL, ...cfg.cats.filter(c => !LETTER_CATS_DEFAULT.includes(c) && !LETTER_CATS_OPTIONAL.includes(c))];
   if (!isHost || ui.tv || isSpectator())
     return `<div class="card letters-settings"><h3>🔤 إعدادات الجولة</h3>
       <p class="muted">الجولات: <span class="num">${S.rounds}</span> · ${cfg.stop ? '🛑 ستوب! أول من يخلص يوقف الجولة' : `${metaIcon('clock')} <span class="num">${cfg.dur}</span> ثانية`} · الفئات: ${cfg.cats.map(esc).join('، ')}</p></div>`;
@@ -5620,25 +5711,81 @@ function lettersSettingsHtml(where) {
     </div>
     <label class="checkline"><input type="checkbox" ${cfg.excludeHard ? 'checked' : ''}
       onchange="MG.toggleLettersHard(this.checked)"> استبعد الحروف الصعبة (ظ، ذ، ث)</label>
-    <p class="muted small">الحرف بقرعة سريعة كل جولة، ولا يتكرر في نفس الجلسة. الفريدة ١٠ نقاط والمكررة ٥. التصحيح تلقائي للفئات الافتراضية، والكلمة غير المعروفة والفئات المخصصة يراجعها المضيف.</p>
+    <p class="muted small">الحرف يظهر بشاشة «تجهّز!» ثم تبدأ الجولة للكل معًا، ولا يتكرر في نفس الجلسة. الفريدة ١٠ نقاط والمكررة ٥. زر «💡 مساعدة · ١٠» يكشف مثالًا صحيحًا ويخصم ١٠ من نقاط الجولة (مرة لكل فئة). التصحيح تلقائي للفئات المعروفة ومنها فعل/أكلة/لون، والكلمة غير المعروفة والفئات المخصصة يراجعها المضيف.</p>
   </div>`;
 }
 function lettersStatusHtml() {
   const g = S.game;
   const pool = g.participants ? S.players.filter(p => g.participants.includes(p.id)) : S.players;
-  return pool.map(p => {
-    const done = g.submitted.includes(p.id), inn = playerInSite(p);
-    return `<span class="chip letters-status-chip ${inn ? '' : 'out-player'}">${p.emoji} ${esc(p.name)} ${done ? '✅ خلّص!' : (inn ? '✍️ يكتب...' : 'برا الموقع')}</span>`;
-  }).join('');
+  const doneN = pool.filter(p => g.submitted.includes(p.id)).length;
+  return `<span class="chip letters-progress-chip">تقدم اللعبة · انتهى <b class="num">${doneN}</b> من <b class="num">${pool.length}</b></span>` +
+    pool.map(p => {
+      const done = g.submitted.includes(p.id), inn = playerInSite(p);
+      return `<span class="chip letters-status-chip ${inn ? '' : 'out-player'}">${p.emoji} ${esc(p.name)} ${done ? '✅ انتهى' : (inn ? '✍️ يلعب' : 'برا الموقع')}</span>`;
+    }).join('');
+}
+function lettersRoundProgressHtml(g) {
+  const pct = g.rounds ? Math.round(g.round / g.rounds * 100) : 0;
+  return `<div class="letters-round-progress" role="progressbar" aria-valuenow="${g.round}" aria-valuemax="${g.rounds}" aria-label="الجولة ${g.round} من ${g.rounds}">
+    <span class="letters-round-label">الجولة <b class="num">${g.round}</b> من <b class="num">${g.rounds}</b>${g.final ? ' · الأخيرة ×٢' : ''}</span>
+    <span class="letters-round-track"><span class="letters-round-fill" style="width:${pct}%"></span></span></div>`;
+}
+function lettersReadyHtml(g) {
+  return `<div class="letters-ready">
+    <div class="letters-ready-title">تجهّز!</div>
+    <div class="letters-ready-letter" aria-label="حرف الجولة">${esc(g.letter || '؟')}</div>
+    <div class="letters-ready-name">حرف ${esc(letterName(g.letter))}</div>
+    <div class="letters-ready-dots" aria-hidden="true"><span></span><span></span><span></span></div>
+    <p class="muted">الفئات: ${g.cats.map(esc).join(' · ')}</p></div>`;
+}
+function lettersLetterCardHtml(g, timer) {
+  const pool = g.participants ? S.players.filter(p => g.participants.includes(p.id)) : S.players;
+  const doneN = pool.filter(p => g.submitted.includes(p.id)).length;
+  return `<div class="letters-letter-card">
+    <div class="letters-letter-square" aria-label="الحرف الحالي">${esc(g.letter || '؟')}</div>
+    <div class="letters-letter-text"><span class="letters-letter-kicker">الحرف الحالي</span>
+      <b>حرف ${esc(letterName(g.letter))}</b>
+      <span class="letters-letter-hint">إجابة واحدة لكل خانة تبدأ به</span></div>
+    <div class="letters-letter-side"><span class="letters-letter-timer">${timer || ''}</span>
+      <span class="letters-letter-state" data-letters-state>${doneN ? 'انتهى ' + doneN + ' من ' + pool.length : 'في انتظار أول إرسال'}</span></div></div>`;
+}
+function lettersCatCardHtml(g, cat, i, locked) {
+  const id = lettersCatId(cat), meta = id ? LETTER_CAT_META[id] : null;
+  const helpWord = myLettersHelp(g)[i] || '';
+  const usedHelp = !!helpWord || ((g.helpUsed && g.helpUsed[me.id]) || []).includes(i);
+  const hint = meta ? meta.hint(g.letter) : 'اكتب «' + cat + '» يبدأ بحرف ' + letterName(g.letter);
+  return `<div class="letter-card letter-card-${id || 'custom'}" data-letter-card="${i}">
+    <div class="letter-card-head"><span class="letter-card-cat">${meta ? meta.icon : '🔤'} ${esc(meta ? meta.label : cat)}</span>
+      <button type="button" class="letter-help-btn" data-help-btn="${i}" ${usedHelp || locked ? 'disabled' : ''}
+        onclick="MG.lettersHelp(${i},this)" aria-label="مساعدة ${esc(cat)} بخصم 10 نقاط"><span class="help-full">💡 مساعدة · <span class="num">10</span></span><span class="help-short">💡 <span class="num">10</span></span></button></div>
+    <input class="field letters-input" id="letter-in-${i}" type="text" maxlength="40"
+      placeholder="${esc(hint)}" autocomplete="off" autocapitalize="off"
+      enterkeyhint="${i === g.cats.length - 1 ? 'done' : 'next'}"
+      value="${esc(lettersLocal.values[i] || '')}" ${locked ? 'disabled readOnly' : ''}
+      oninput="MG.letterInput(${i},this.value)" onkeydown="MG.letterKey(event,${i})">
+    <div class="letter-help-word" data-help-word="${i}" ${helpWord ? '' : 'hidden'}>💡 مثال: <b>${esc(helpWord)}</b> · خُصم <span class="num">10</span></div>
+  </div>`;
+}
+// نموذج الحقول محفوظ كعقدة واحدة عبر إعادة الرسم، فالمثال والزر يُحدّثان في مكانهما
+function syncLettersHelpDom() {
+  const g = S && S.game; if (!g || g.mech !== 'letters') return;
+  const items = myLettersHelp(g);
+  document.querySelectorAll('[data-help-word]').forEach(el => {
+    const w = items[el.dataset.helpWord] || '';
+    el.hidden = !w;
+    if (w) el.innerHTML = '💡 مثال: <b>' + esc(w) + '</b> · خُصم <span class="num">10</span>';
+  });
+  document.querySelectorAll('[data-help-btn]').forEach(btn => {
+    const i = Number(btn.dataset.helpBtn);
+    if (items[i] || ((g.helpUsed && g.helpUsed[me.id]) || []).includes(i)) btn.disabled = true;
+  });
 }
 function lettersPlayHtml(g) {
   syncLettersContext();
   const mine = g.submitted.includes(me.id);
   const filled = g.cats.filter((_, i) => String(lettersLocal.values[i] || '').trim()).length;
   if (g.sub === 'draw')
-    return `<div class="card center letters-draw"><div class="muted">🎲 قرعة الحرف…</div>
-      <div class="letter-big" id="letter-spin" aria-label="حرف الجولة">؟</div>
-      <p class="muted">استعدوا — الفئات: ${g.cats.map(esc).join('، ')}</p></div>`;
+    return lettersRoundProgressHtml(g) + `<div class="card center letters-draw">${lettersReadyHtml(g)}</div>`;
   if (g.sub === 'collect') {
     const banner = g.stopRound ? lettersStopBannerText(g.stopRound)
       : (lettersLocal.stopBanner ? lettersStopBannerText(lettersLocal.stopBanner) : '');
@@ -5650,24 +5797,16 @@ function lettersPlayHtml(g) {
       <div class="row letters-status" data-letters-status>${lettersStatusHtml()}</div></div>`;
   }
   const locked = lettersLocal.isLocked && lettersLocal.lockedRoundId === (g.roundId || '');
-  return `${locked && lettersLocal.stopBanner ? `<div class="letters-stop-banner" data-letters-stop-banner role="status">${esc(lettersStopBannerText(lettersLocal.stopBanner))}</div>` : ''}<div class="letters-head center">
-      <div class="muted small">حرف الجولة</div>
-      <div class="letter-big">${esc(g.letter)}</div>
-      <div class="muted small">${g.cfg && g.cfg.stop ? '🛑 أول من يملأ كل الفئات ويضغط «ستوب!» يوقف الجولة' : 'املأ الفئات بكلمات تبدأ بالحرف'}</div>
-    </div>
+  return `${locked && lettersLocal.stopBanner ? `<div class="letters-stop-banner" data-letters-stop-banner role="status">${esc(lettersStopBannerText(lettersLocal.stopBanner))}</div>` : ''}
+    ${lettersRoundProgressHtml(g)}
+    ${lettersLetterCardHtml(g, g.cfg && g.cfg.stop ? countupTimerHtml(g.startedAt) : timerHtml(g.endsAt, g.dur))}
+    ${g.cfg && g.cfg.stop ? '<p class="muted center small">🛑 أول من يملأ كل الفئات ويضغط «ستوب!» يوقف الجولة</p>' : ''}
     <div class="letters-form" data-letters-ctx="${esc(lettersLocal.ctx)}">
-      ${g.cats.map((cat, i) => `<label class="letter-field">
-        <span class="letter-cat">${esc(cat)}</span>
-        <input class="field letters-input" id="letter-in-${i}" type="text" maxlength="40"
-          placeholder="كلمة بحرف ${esc(g.letter)}…" autocomplete="off" autocapitalize="off"
-          enterkeyhint="${i === g.cats.length - 1 ? 'done' : 'next'}"
-          value="${esc(lettersLocal.values[i] || '')}" ${locked ? 'disabled readOnly' : ''}
-          oninput="MG.letterInput(${i},this.value)" onkeydown="MG.letterKey(event,${i})">
-      </label>`).join('')}
+      ${g.cats.map((cat, i) => lettersCatCardHtml(g, cat, i, locked)).join('')}
     </div>
     <p class="muted center small">عبّيت <span class="num" data-letters-filled>${filled}</span> من <span class="num">${g.cats.length}</span></p>
     <button type="button" class="btn big amber letters-stop" id="letters-stop-btn" ${locked ? 'disabled' : ''} onclick="MG.submitLetters(this)">
-      ${g.cfg && g.cfg.stop ? (mine ? '🛑 ستوب! تم الإرسال ✅' : '🛑 ستوب!') : (mine ? '✅ تم الإرسال — تحديث إجاباتي' : '✅ خلصت')}</button>
+      ${g.cfg && g.cfg.stop ? (mine ? '🛑 ستوب! تم التسليم ✅' : '🛑 ستوب!') : (mine ? '✅ تم التسليم — تحديث إجاباتي' : 'تسليم الإجابات')}</button>
     <div class="sent-status center" data-letters-sent role="status" ${lettersLocal.sentCtx === lettersLocal.ctx ? '' : 'hidden'}>تم الإرسال ✅ إجاباتك سرية حتى التصحيح 🔒</div>
     <div class="row letters-status" data-letters-status>${lettersStatusHtml()}</div>
     ${amAnyHost() && !ui.tv ? '<button type="button" class="btn ghost" onclick="MG.hostCloseLetters()">🔒 إقفال وجمع الآن (مضيف)</button>' : ''}
@@ -5702,7 +5841,7 @@ function lettersReviewHtml(g) {
       </div>` : ''}</div>`;
   };
   return `<div class="review-head"><span>🧾 مراجعة حرف «${esc(g.letter)}»</span>${mult === 2 ? '<span class="badge amber">مضاعفة ×٢</span>' : ''}${g.revealNote ? `<span class="review-stop-note" data-letters-stop-banner role="status">${esc(g.revealNote)}</span>` : ''}</div>
-    <p class="review-how">✅ معروفة · ❌ مو من الفئة · ❓ يراجعها المضيف — فريدة <span class="num">+10</span> · مكررة <span class="num">+5</span>${mult === 2 ? ' · تُضاعف ×٢' : ''}</p>
+    <p class="review-how">✅ معروفة · ❌ مو من الفئة · ❓ يراجعها المضيف — فريدة <span class="num">+10</span> · مكررة <span class="num">+5</span> · مساعدة <span class="num">−10</span>${mult === 2 ? ' · تُضاعف ×٢' : ''}</p>
     ${pendingN ? `<div class="review-pending" role="status">❓ <span class="num">${pendingN}</span> إجابة بانتظار تصحيح المضيف — احسمها للانتقال</div>` : ''}
     <div class="letters-review-cards" data-letters-review>
       ${pids.map(pid => { const p = playerById(pid) || { emoji: '🙂', name: 'لاعب' };
@@ -5711,6 +5850,7 @@ function lettersReviewHtml(g) {
             <div class="letters-review-player">${playerAvatarHtml(p, 'letters-review-avatar')}<span>${esc(p.name)}</span></div>
             <div class="letters-review-total">المجموع <b class="num">+${fmtPts((judge.delta[pid] || 0) * mult)}</b></div>
           </div>
+          ${(judge.help && judge.help[pid]) ? `<div class="letters-help-deduct">💡 مساعدة ×<span class="num">${judge.help[pid].count}</span> · نقاط الإجابات <span class="num">+${judge.help[pid].raw}</span> − خصم <span class="num">${judge.help[pid].deduct}</span>${judge.help[pid].deduct < judge.help[pid].count * 10 ? ' (لا تنزل الجولة تحت الصفر)' : ''}</div>` : ''}
           <div class="letters-review-grid">${g.cats.map((_, ci) => cell(pid, ci)).join('')}</div>
         </section>`; }).join('')}
     </div>
@@ -5734,16 +5874,46 @@ function guessesHtml(g, cls) {
 }
 // v73: شريط تخمينات الرسم مساحة محجوزة دائمًا بأسطر مقروءة، أحدثها أولًا وأبرزها،
 // واللوحة المرنة تنكمش بدل قصّ النص أو تداخله (سبب التشابك كان استبدال الشريط ببطاقة كاملة).
+function drawPlayersHtml(g) {
+  const pool = (g.participants && g.participants.length
+    ? S.players.filter(p => g.participants.includes(p.id)) : S.players)
+    .slice().sort((a, b) => (b.score || 0) - (a.score || 0));
+  return `<div class="draw-players" aria-label="اللاعبون">
+    <div class="draw-col-head">👥 اللاعبون</div>
+    <div class="draw-players-scroll">${pool.map(p => {
+      const isActor = p.id === g.actorId, inn = playerInSite(p);
+      return `<div class="draw-player-row${isActor ? ' actor' : ''}${inn ? '' : ' out-player'}">
+        ${playerAvatarHtml(p, 'draw-player-avatar')}
+        <span class="draw-player-main"><span class="draw-player-name">${esc(p.name)}${p.bot ? ' 🤖' : ''}${p.id === me.id ? ' (أنت)' : ''}</span>
+        <span class="draw-player-state">${isActor ? '🎨 يرسم الآن' : inn ? '💬 يخمّن' : 'برا الموقع'}</span></span>
+        <b class="num draw-player-score">${fmtPts(p.score || 0)}</b></div>`;
+    }).join('')}</div></div>`;
+}
 function drawGuessesHtml(g) {
   const all = g.guesses || [];
-  const showAll = !!ui.showAllGuesses && all.length > 3;
-  const list = (showAll ? [...all] : all.slice(-3)).reverse();
-  return `<div class="draw-stage-guesses${showAll ? ' guesses-expanded' : ''}" data-guesses data-draw-guesses aria-live="polite">
-    <div class="draw-guesses-head"><span>💬 التخمينات</span><span class="num">${all.length}</span>
-    ${all.length > 3 ? `<button type="button" class="tool-btn guesses-toggle" onclick="MG.toggleGuesses()">${showAll ? 'أخفِ القديمة' : 'عرض الكل (' + all.length + ')'}</button>` : ''}</div>
-    ${list.length ? `<div class="guesses-scroll">${list.map((x, i) => guessRowHtml(g, x, i === 0)).join('')}</div>`
-      : '<div class="guess-row guess-empty">لسا ما فيه تخمينات — خمّنوا!</div>'}
-  </div>`;
+  const actor = playerById(g.actorId);
+  return `<div class="draw-chat" data-guesses data-draw-guesses aria-live="polite" aria-label="التخمينات">
+    <div class="draw-chat-scroll" data-draw-chat-scroll>
+      <div class="draw-chat-system">🎨 دور <b>${actor ? esc(actor.name) : 'الرسّام'}</b> يرسم — خمّنوا وش يرسم!</div>
+      ${all.map((x, i) => guessRowHtml(g, x, i === all.length - 1)).join('')}
+      ${all.length ? '' : '<div class="guess-row guess-empty">لسا ما فيه تخمينات — اكتب أول تخمين!</div>'}
+    </div></div>`;
+}
+function drawIconBarHtml(g) {
+  const btn = (cls, onclick, label, icon) =>
+    `<button type="button" class="draw-icon-btn ${cls}" onclick="${onclick}" aria-label="${label}" title="${label}">${icon}</button>`;
+  return `<div class="draw-icon-bar" role="toolbar" aria-label="أدوات سريعة">
+    ${btn('ic-react', 'MG.toggleReactions()', 'التفاعلات', '😂')}
+    ${btn('ic-sound', 'MG.toggleMute()', ui.muted ? 'تشغيل الصوت' : 'كتم الصوت', ui.muted ? '🔇' : '🔊')}
+    ${btn('ic-info', 'MG.toggleDrawInfo()', 'معلومات وتلميح', 'ℹ️')}
+    ${amAnyHost() ? btn('ic-host', 'MG.toggleMore()', 'أدوات المضيف', '🛠️')
+                  : btn('ic-more', 'MG.toggleMore()', 'المزيد والخروج', '⋯')}
+  </div>
+  ${ui.drawInfoOpen ? `<div class="draw-info-panel" role="status">
+    <b>ℹ️ كيف تلعب؟</b> الرسّام يرسم كلمته دون كتابتها، وأول تخمين صحيح يقفل الجولة ويكسب نقاط سرعة.
+    ${g.wordLen ? `تلميح: الكلمة <b class="num">${g.wordLen}</b> حروف.` : ''}
+    الجولة <b class="num">${g.round}</b> من <b class="num">${g.rounds}</b>${g.final ? ' · الأخيرة ×٢' : ''}.
+  </div>` : ''}`;
 }
 function modBarHtml(g) {
   if (!amAnyHost() || ui.tv || isSpectator() || !g) return '';
@@ -5800,16 +5970,18 @@ function drawStageHtml(g) {
          <button type="button" class="btn amber" onclick="MG.refetchWord()">🔁 إعادة جلب الكلمة</button></div>`}`
     : `<canvas class="draw" id="draw-view-canvas" width="640" height="480" aria-label="الرسمة"></canvas>
        <div class="draw-wait-hint" id="draw-wait-hint">الرسّام يرسم الحين... 🎨</div>`;
-  const guessesRow = drawGuessesHtml(g);
-  const bottom = iAmActor
+  const toolsRow = iAmActor
     ? `<div class="draw-stage-tools" role="toolbar" aria-label="أدوات الرسم">
          ${['#111827','#E11D48','#2563EB','#059669'].map(c => `<button type="button" class="color-dot ${drawState.color === c ? 'sel' : ''}" data-draw-color="${c}" style="background:${c}" onclick="MG.drawColor('${c}')" aria-label="لون القلم"></button>`).join('')}
          <button type="button" class="tool-btn" onclick="MG.drawSize()" aria-label="حجم القلم">قلم <span class="num" data-draw-size>${drawState.size}</span></button>
          <button type="button" class="tool-btn" onclick="MG.drawUndo()">↩️ تراجع</button>
          <button type="button" class="tool-btn" onclick="MG.drawClear()">🧹 مسح</button>
        </div>`
+    : '';
+  const guessBottom = iAmActor
+    ? '<div class="draw-stage-watch">🎨 أنت الرسّام — تابع تخميناتهم هنا</div>'
     : participant
-      ? AnswerInputBar({ id: 'guess-in', placeholder: 'اكتب تخمينك', label: 'تخمين', rowCls: 'draw-stage-answer' })
+      ? AnswerInputBar({ id: 'guess-in', placeholder: 'اكتب تخمينك', label: 'إرسال', rowCls: 'draw-stage-answer' })
       : '<div class="draw-stage-watch">👀 تتفرج هذه الجولة وتدخل من التالية</div>';
   const more = ui.moreOpen
     ? `<div class="draw-stage-more-backdrop" onclick="MG.toggleMore()" aria-hidden="true"></div>
@@ -5828,15 +6000,21 @@ function drawStageHtml(g) {
       <span class="draw-stage-timer">${timerHtml(g.endsAt, g.dur)}</span>
       <span class="draw-stage-round">جولة <span class="num">${g.round}</span>/<span class="num">${g.rounds}</span>${g.final ? ' ×٢' : ''}</span>
       ${center}
-      <button type="button" class="draw-stage-icon" data-react-toggle onclick="MG.toggleReactions()" aria-expanded="${!!ui.reactOpen}" aria-label="التفاعلات">😂</button>
-      <button type="button" class="draw-stage-icon" onclick="MG.toggleMore()" aria-expanded="${!!ui.moreOpen}" aria-label="المزيد والخروج">⋯</button>
     </div>
-    ${reactRow}
-    ${buzzer ? `<div class="draw-stage-buzzer" data-buzzer>${buzzer}</div>` : ''}
     <div class="alert-slot draw-stage-alert" data-alert-slot><div class="notice" data-alert-notice role="status" ${alertState.notice ? '' : 'hidden'}>${esc(alertState.notice)}</div><div class="toast" data-alert-toast role="alert" ${alertState.toast ? '' : 'hidden'}>${esc(alertState.toast)}</div></div>
     <div class="draw-canvas-wrap draw-stage-canvas">${canvas}</div>
-    ${guessesRow}
-    <div class="draw-stage-bottom">${bottom}</div>
+    ${timerBarHtml(g)}
+    ${toolsRow ? `<div class="draw-stage-bottom">${toolsRow}</div>` : ''}
+    ${reactRow}
+    ${buzzer ? `<div class="draw-stage-buzzer" data-buzzer>${buzzer}</div>` : ''}
+    <div class="draw-columns">
+      ${drawPlayersHtml(g)}
+      <div class="draw-guess-col">
+        ${drawIconBarHtml(g)}
+        ${drawGuessesHtml(g)}
+        <div class="draw-guess-bottom">${guessBottom}</div>
+      </div>
+    </div>
     ${more}
   </section>`;
 }
@@ -5858,9 +6036,7 @@ function lettersStageHtml(g) {
     : locked && lettersLocal.stopBanner ? lettersStopBannerText(lettersLocal.stopBanner) : '');
   let main = '';
   if (g.sub === 'draw') {
-    main = `<div class="letters-stage-center"><div class="muted">🎲 قرعة الحرف…</div>
-      <div class="letter-big" id="letter-spin" aria-label="حرف الجولة">؟</div>
-      <p class="muted">استعدوا — الفئات: ${g.cats.map(esc).join('، ')}</p></div>`;
+    main = lettersReadyHtml(g);
   } else if (g.sub === 'collect') {
     main = `<div class="letters-stage-center"><div class="letter-big sm">${esc(g.letter)}</div>
       <h3>${g.collectReason === 'stop' ? 'أُقفلت الإجابات 🔒' : '⏰ انتهى الوقت!'}</h3>
@@ -5870,15 +6046,9 @@ function lettersStageHtml(g) {
       <h3>دخلت أثناء الجولة — تتفرج الحين</h3>
       <p class="muted">الفئات: ${g.cats.map(esc).join(' · ')}</p></div>`;
   } else {
-    main = `<div class="letters-form letters-stage-form" data-letters-ctx="${esc(lettersLocal.ctx)}">
-      ${g.cats.map((cat, i) => `<label class="letter-field letters-stage-field">
-        <span class="letter-cat">${esc(cat)}</span>
-        <input class="field letters-input" id="letter-in-${i}" type="text" maxlength="40"
-          placeholder="كلمة بحرف ${esc(g.letter)}…" autocomplete="off" autocapitalize="off"
-          enterkeyhint="${i === g.cats.length - 1 ? 'done' : 'next'}"
-          value="${esc(lettersLocal.values[i] || '')}" ${locked ? 'disabled readOnly' : ''}
-          oninput="MG.letterInput(${i},this.value)" onkeydown="MG.letterKey(event,${i})">
-      </label>`).join('')}
+    main = lettersLetterCardHtml(g, timer) +
+    `<div class="letters-form letters-stage-form" data-letters-ctx="${esc(lettersLocal.ctx)}">
+      ${g.cats.map((cat, i) => lettersCatCardHtml(g, cat, i, locked)).join('')}
     </div>`;
   }
   const bottom = g.sub === 'play' && participant
@@ -5886,7 +6056,7 @@ function lettersStageHtml(g) {
         <div class="sent-status letters-stage-sent" data-letters-sent role="status" ${lettersLocal.sentCtx === lettersLocal.ctx ? '' : 'hidden'}>تم الإرسال ✅ إجاباتك سرية حتى التصحيح 🔒</div>
         <div class="letters-stage-actions">
           <button type="button" class="btn amber letters-stop letters-stage-stop" id="letters-stop-btn" ${locked ? 'disabled' : ''} onclick="MG.submitLetters(this)">
-            ${g.cfg && g.cfg.stop ? (mine ? '🛑 ستوب! تم الإرسال ✅' : '🛑 ستوب!') : (mine ? '✅ تم الإرسال — تحديث إجاباتي' : '✅ خلصت')}</button>
+            ${g.cfg && g.cfg.stop ? (mine ? '🛑 ستوب! تم التسليم ✅' : '🛑 ستوب!') : (mine ? '✅ تم التسليم — تحديث إجاباتي' : 'تسليم الإجابات')}</button>
           ${amAnyHost() ? '<button type="button" class="btn ghost sm letters-host-close" onclick="MG.hostCloseLetters()">🔒 إقفال المضيف</button>' : ''}
         </div>
       </div>`
@@ -5902,15 +6072,15 @@ function lettersStageHtml(g) {
          <button type="button" class="tool-btn" onclick="MG.toggleMute()">${ui.muted ? '🔇 الصوت مطفي' : '🔊 الصوت شغال'}</button>
          <button type="button" class="tool-btn danger" onclick="MG.leave()">🚪 مغادرة الغرفة</button>
        </div>` : '';
-  return `<section class="letters-stage" data-letters-stage aria-label="اسم حيوان جماد">
+  return `<section class="letters-stage${g.cats.length > 5 ? ' letters-many' : ''}" data-letters-stage aria-label="اسم حيوان جماد">
     <div class="draw-stage-top letters-stage-top">
-      <span class="draw-stage-timer">${timer}</span>
+      ${g.sub === 'play' && participant ? '' : `<span class="draw-stage-timer">${timer}</span>`}
       <span class="letters-stage-letter" aria-label="حرف الجولة">${esc(g.letter || '؟')}</span>
-      <span class="draw-stage-round">جولة <span class="num">${g.round}</span>/<span class="num">${g.rounds}</span>${g.final ? ' ×٢' : ''}</span>
       <span class="letters-stage-filled">عبّيت <b class="num" data-letters-filled>${filled}</b>/<span class="num">${g.cats.length}</span></span>
       <button type="button" class="draw-stage-icon" data-react-toggle onclick="MG.toggleReactions()" aria-expanded="${!!ui.reactOpen}" aria-label="التفاعلات">😂</button>
       <button type="button" class="draw-stage-icon" onclick="MG.toggleMore()" aria-expanded="${!!ui.moreOpen}" aria-label="المزيد والخروج">⋯</button>
     </div>
+    ${lettersRoundProgressHtml(g)}
     ${reactRow}
     <div class="alert-slot draw-stage-alert" data-alert-slot><div class="notice" data-alert-notice role="status" ${alertState.notice ? '' : 'hidden'}>${esc(alertState.notice)}</div><div class="toast" data-alert-toast role="alert" ${alertState.toast ? '' : 'hidden'}>${esc(alertState.toast)}</div></div>
     ${banner ? `<div class="letters-stop-banner letters-stage-banner" data-letters-stop-banner role="status">${esc(banner)}</div>` : ''}
@@ -5945,7 +6115,8 @@ function gameHtml() {
       stage = `<div class="prompt">🛟 انكشف اللي برا السالفة ويحاول يخمّن الكلمة من جواله…</div>`;
     else if (g.mech === 'draw')
       stage = `<div class="prompt">🎨 خمّنوا الرسمة!</div><div class="draw-canvas-wrap tv-draw"><canvas class="draw" id="draw-view-canvas" width="640" height="480" aria-label="الرسمة"></canvas><div class="draw-wait-hint" id="draw-wait-hint">الرسّام يرسم الحين… 🎨</div></div>
-        ${guessesHtml(g)}`;
+        ${timerBarHtml(g)}
+        <div class="draw-columns tv-draw-columns">${drawPlayersHtml(g)}<div class="draw-guess-col">${drawGuessesHtml(g)}</div></div>`;
     else if (g.mech === 'forbidden')
       stage = `<div class="prompt">🚫 خمّنوا الكلمة من التلميحات</div>
         <div class="card"><h3>التلميحات</h3><div data-clues>${(g.clues || []).length ? g.clues.map(c => `<div class="chip" style="margin:3px">${esc(c)}</div>`).join('') : '<span class="muted">لسا ما وصل تلميح</span>'}</div></div>
@@ -5956,9 +6127,7 @@ function gameHtml() {
           return `<div class="photo-card"><img src="${esc(ph.img)}" alt="" decoding="async" loading="lazy"><div class="cap">صورة سرية 🤫</div></div>`; }).join('')}</div>`;
     else if (g.mech === 'letters') {
       if (g.sub === 'draw')
-        stage = `<div class="card center letters-draw"><div class="muted">🎲 قرعة الحرف…</div>
-          <div class="letter-big" id="letter-spin">؟</div>
-          <p class="muted">الفئات: ${g.cats.map(esc).join('، ')}</p></div>`;
+        stage = lettersRoundProgressHtml(g) + `<div class="card center letters-draw">${lettersReadyHtml(g)}</div>`;
       else if (g.sub === 'collect') {
         const stopper = g.stopBy ? playerById(g.stopBy) : null;
         stage = `${g.stopRound ? `<div class="letters-stop-banner" data-letters-stop-banner role="status">${esc(lettersStopBannerText(g.stopRound))}</div>` : ''}<div class="card center"><div class="letter-big sm">${esc(g.letter)}</div>
@@ -5966,9 +6135,10 @@ function gameHtml() {
           <p class="muted">جاري سحب إجابات الباقين...</p>
           <div class="row letters-status" data-letters-status>${lettersStatusHtml()}</div></div>`;
       } else
-        stage = `${lettersLocal.stopBanner && lettersLocal.lockedRoundId === (g.roundId || '') ? `<div class="letters-stop-banner" data-letters-stop-banner role="status">${esc(lettersStopBannerText(lettersLocal.stopBanner))}</div>` : ''}<div class="letters-head center"><div class="muted">حرف الجولة</div>
-          <div class="letter-big">${esc(g.letter)}</div>
-          <p class="muted">${g.cats.map(esc).join(' · ')}</p></div>
+        stage = `${lettersLocal.stopBanner && lettersLocal.lockedRoundId === (g.roundId || '') ? `<div class="letters-stop-banner" data-letters-stop-banner role="status">${esc(lettersStopBannerText(lettersLocal.stopBanner))}</div>` : ''}
+          ${lettersRoundProgressHtml(g)}
+          ${lettersLetterCardHtml(g, '')}
+          <p class="muted center">${g.cats.map(esc).join(' · ')}</p>
           <div class="row letters-status tv-status" data-letters-status>${lettersStatusHtml()}</div>`;
     }
     else if (g.mech === 'lettertrap')
@@ -6438,10 +6608,13 @@ function afterRender() {
   initDrawCanvas();
   paintDrawView();
   fitDrawCanvas();
+  const chatScroll = document.querySelector('[data-draw-chat-scroll]');
+  if (chatScroll) chatScroll.scrollTop = chatScroll.scrollHeight;
   lettersAfterRender();
 }
 let lettersSpinTimer = null;
 function lettersAfterRender() {
+  syncLettersHelpDom();
   const spin = document.getElementById('letter-spin');
   if (spin && !spin.dataset.spinning) {
     spin.dataset.spinning = '1';
@@ -6887,7 +7060,7 @@ function botLettersAnswer(bot, g) {
   return (g.cats || []).map(cat => {
     const key = lettersCatId(cat);
     let pool = key ? wordsOf(key) : [];
-    if (!pool.length) pool = ['name','animal','plant','object','place'].flatMap(wordsOf);
+    if (!pool.length) pool = LETTER_CAT_IDS_ALL.flatMap(wordsOf);
     if (!pool.length) return '';
     const roll = Math.random();
     if (roll < (c.lv === 'easy' ? 0.28 : c.lv === 'medium' ? 0.08 : 0.01)) return '';
@@ -6895,7 +7068,7 @@ function botLettersAnswer(bot, g) {
     const off = c.lv === 'easy' && botRoll(0.3) ? 0 : botHash(bot.id + cat) % Math.min(pool.length, 9);
     let word = pool[(botHash(g.instanceId + cat) + off) % pool.length];
     if (roll > (c.lv === 'easy' ? 0.82 : 0.94) && c.lv !== 'hard' && key) { // خطأ مقصود أحيانًا: كلمة من فقرة ثانية
-      const other = ['name','animal','plant','object','place','other']
+      const other = [...LETTER_CAT_IDS_ALL,'other']
         .filter(k => k !== key).flatMap(wordsOf);
       if (other.length) word = botPick(other);
     }
@@ -7223,7 +7396,7 @@ function normalizeAvatar(id) {
 }
 function avatarImg(id) {
   const a = AVATARS.find(x => x.id === normalizeAvatar(id)); if (!a) return '';
-  return `<img class="avatar-img" src="avatars/${a.id}.webp?v=76" alt="" width="256" height="256" decoding="async" loading="lazy" onerror="this.remove()">`;
+  return `<img class="avatar-img" src="avatars/${a.id}.webp?v=77" alt="" width="256" height="256" decoding="async" loading="lazy" onerror="this.remove()">`;
 }
 me.avatar = normalizeAvatar(me.avatar);
 function playerAvatarHtml(p, cls) {
@@ -7247,7 +7420,7 @@ function reactionBarHtml() {
   if (!S || isSpectator() || ui.tv || ui.screen === 'home' || S.phase === 'lobby') return '';
   const open = !!ui.reactOpen;
   return `<div class="react-dock react-dock-inline ${open ? 'open' : ''}" data-react-dock>
-    <button type="button" class="react-toggle" data-react-toggle onclick="MG.toggleReactions()" aria-expanded="${open}" aria-label="${open ? 'إغلاق التفاعلات' : 'فتح التفاعلات'}"><img class="react-toggle-img" src="icons/tab-reactions.webp?v=76" alt="" width="192" height="192" decoding="async" onerror="this.outerHTML='😂'"> تفاعلات <span class="react-chev" aria-hidden="true">${open ? '▾' : '▴'}</span></button>
+    <button type="button" class="react-toggle" data-react-toggle onclick="MG.toggleReactions()" aria-expanded="${open}" aria-label="${open ? 'إغلاق التفاعلات' : 'فتح التفاعلات'}"><img class="react-toggle-img" src="icons/tab-reactions.webp?v=77" alt="" width="192" height="192" decoding="async" onerror="this.outerHTML='😂'"> تفاعلات <span class="react-chev" aria-hidden="true">${open ? '▾' : '▴'}</span></button>
     <div class="react-panel" data-react-panel role="group" aria-label="اختر تفاعلًا" ${open ? '' : 'hidden'}>${REACTIONS.map(e =>
       `<button type="button" class="react-btn" onclick="MG.react('${e}')" aria-label="إرسال تفاعل ${e}">${e}</button>`).join('')}</div>
   </div>`;
@@ -7978,6 +8151,7 @@ window.MG = {
   outVoteNow() { if (amAnyHost()) this.modSend('out-vote'); },
   submitGuess() { this.submitAnswerBar('guess-in'); },
   toggleGuesses() { ui.showAllGuesses = !ui.showAllGuesses; render(); },
+  toggleDrawInfo() { ui.drawInfoOpen = !ui.drawInfoOpen; render(); },
   sendClue() { this.submitAnswerBar('clue-in'); },
   photoUpload(input) {
     const file = input.files && input.files[0]; if (!file) return;
@@ -8022,12 +8196,12 @@ window.MG = {
   toggleLettersCat(i) {
     if (!isHost || !S) return;
     const cfg = lettersCfg();
-    const allCats = [...LETTER_CATS_DEFAULT, ...cfg.cats.filter(c => !LETTER_CATS_DEFAULT.includes(c))];
+    const allCats = [...LETTER_CATS_DEFAULT, ...LETTER_CATS_OPTIONAL, ...cfg.cats.filter(c => !LETTER_CATS_DEFAULT.includes(c) && !LETTER_CATS_OPTIONAL.includes(c))];
     const cat = allCats[i]; if (!cat) return;
     if (cfg.cats.includes(cat)) {
       if (cfg.cats.length <= 2) return toast('لازم فئتين على الأقل');
       cfg.cats = cfg.cats.filter(c => c !== cat);
-    } else cfg.cats = [...cfg.cats, cat];
+    } else { if (cfg.cats.length >= 8) return toast('الحد الأقصى ٨ فئات'); cfg.cats = [...cfg.cats, cat]; }
     pushState(); if (ui.briefFor === 'letters') renderSheet();
   },
   lettersCatDraft(v) { ui.lettersCatDraft = v; },
@@ -8063,6 +8237,27 @@ window.MG = {
       sendAct('letters-submit', { answers: gg.cats.map((_, j) => String(lettersLocal.values[j] || '').trim()),
         draft: true, roundId: gg.roundId || '' });
     }, 900);
+  },
+  lettersHelp(i, btn) {
+    const g = S && S.game;
+    if (isSpectator() || ui.tv || !g || g.mech !== 'letters' || g.sub !== 'play' || lettersLocal.isLocked) return;
+    if (g.participants && !g.participants.includes(me.id)) return;
+    if (myLettersHelp(g)[i] || ((g.helpUsed && g.helpUsed[me.id]) || []).includes(i)) return;
+    if (btn) { btn.disabled = true; btn.dataset.helpPending = '1'; }
+    sendActReliable('letters-help', { catIdx: i, roundId: g.roundId || '' },
+      'letters-help:' + lettersContext() + ':' + i).then(ok => {
+        // المضيف يرد بالمثال خاصًا؛ إن تعذر الإرسال يرجع الزر، وإن وصل بلا مثال
+        // (لا مثال/فئة مخصصة) تأتي رسالة المضيف ويُفك القفل بعد مهلة قصيرة.
+        setTimeout(() => {
+          const gg = S && S.game;
+          if (gg && gg.mech === 'letters' && !myLettersHelp(gg)[i] &&
+              !((gg.helpUsed && gg.helpUsed[me.id]) || []).includes(i)) {
+            document.querySelectorAll('[data-help-btn="' + i + '"]').forEach(b => { b.disabled = false; delete b.dataset.helpPending; });
+            if (!ok) toast('تعذر طلب المساعدة — تحقق من الاتصال واضغط مجددًا');
+          }
+          syncLettersHelpDom();
+        }, ok ? 1200 : 0);
+      });
   },
   letterKey(event, i) {
     if (!event || event.key !== 'Enter') return;
@@ -8105,7 +8300,7 @@ window.MG = {
     lettersLocal.sentCtx = lettersLocal.ctx;
     const sent = document.querySelector('[data-letters-sent]');
     if (sent) sent.hidden = false;
-    if (btn) btn.textContent = g.cfg && g.cfg.stop ? '🛑 ستوب! تم الإرسال ✅' : '✅ تم الإرسال — تحديث إجاباتي';
+    if (btn) btn.textContent = g.cfg && g.cfg.stop ? '🛑 ستوب! تم التسليم ✅' : '✅ تم التسليم — تحديث إجاباتي';
     if (!g.submitted.includes(me.id)) g.submitted.push(me.id);
     updateLightDom();
     const dedupe = 'letters:' + lettersLocal.ctx + ':' + answers.join('|') + ':' + (g.cfg && g.cfg.stop ? 'stop' : 'done');
