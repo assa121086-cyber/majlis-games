@@ -2841,3 +2841,38 @@ body.kb-open .draw-chat-scroll{max-height:none}
 .letters-round-label,.letters-progress-chip,.chip{max-width:100%;white-space:normal;overflow-wrap:anywhere;text-align:center}
 .draw-stage-bar .chip,.draw-stage-bar .draw-stage-word{min-width:0;overflow-wrap:anywhere}
 .lb-row .nm{white-space:normal;overflow-wrap:anywhere;text-overflow:clip}
+
+/* ===== v79: إصلاحات فحص منشور v78 =====
+   ١) تقدم الحروف: نموذج الفئات كان يفيض بصفوف حدها الأدنى فوق شريط
+   التقدم فيغطيه بقوسي آخر بطاقة. الصفوف تنكمش لصفر عند الحاجة
+   والنموذج لا يفيض، وشريط التقدم طبقة ظاهرة بخلفية وحد كاملين. */
+.letters-stage-form{overflow:hidden;grid-auto-rows:minmax(0,1fr)}
+.letter-card{min-height:0}
+.letters-stage-status{position:relative;z-index:3;flex:0 0 auto;
+  background:var(--panel-dark,#1B2370);border:2.5px solid var(--ink,#0B0F19);
+  border-radius:16px;padding:6px 8px;box-shadow:0 3px 0 rgba(8,10,28,.5)}
+@media(min-width:700px){
+  .letters-stage-form{grid-auto-rows:minmax(0,118px)}
+}
+/* ٢) كشف تحدي الصور: الصورة كاملة بلا قص وجه، خلفية داكنة تملأ الفراغ */
+.pg-reveal-img{object-fit:contain;object-position:center;background:#0B0F19;
+  height:min(44svh,520px)}
+/* ٣) عمودا اللاعبين (رسم/صور): بطاقات مدمجة بسطر واحد حتى ٨ لاعبين
+   تظهر كلها بلا قص؛ فوق ٨ انزلاق داخلي بشريط واضح وحشوة أخيرة كاملة.
+   حساب: رأس 32 + ٨×30 + فجوات 7×4 + حشوة 14 = 314 داخل 324/308. */
+.draw-columns{flex-basis:324px}
+.pg-columns{flex-basis:320px}
+body.kb-open .draw-columns,body.kb-open .pg-columns{flex-basis:172px}
+.draw-col-head{padding:5px 10px}
+.draw-players-scroll{gap:4px;padding:7px 7px 14px;scroll-padding-bottom:14px;
+  scrollbar-width:thin;scrollbar-color:var(--pop-yellow,#FFC61A) transparent}
+.draw-players-scroll::-webkit-scrollbar{width:6px}
+.draw-players-scroll::-webkit-scrollbar-thumb{background:var(--pop-yellow,#FFC61A);border-radius:99px}
+.draw-player-row{flex:0 0 auto;min-height:30px;padding:2px 6px;gap:5px}
+.draw-player-avatar{width:24px;height:24px;font-size:1rem}
+.draw-player-main{flex-direction:row;align-items:baseline;gap:5px}
+.draw-player-name{font-size:.84rem}
+.draw-player-state{font-size:.68rem}
+.draw-player-score{font-size:.92rem}
+.tv .draw-player-row,.display-stage .draw-player-row{min-height:42px;padding:6px 10px}
+.tv .draw-player-avatar,.display-stage .draw-player-avatar{width:34px;height:34px}

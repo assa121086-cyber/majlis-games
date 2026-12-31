@@ -349,7 +349,7 @@ function lettersKey(s) {
   // لكل كلمة: تطبيع الهمزات/التاء المربوطة/الألف المقصورة ثم إزالة «ال» التعريف،
   // فيتساوى «النمر» و«نمر» و«الأرنب» و«أرنب» في فحص الحرف وكشف التكرار معًا.
   return normLetters(s).split(' ').filter(Boolean).map(w =>
-    (w.startsWith('ال') && w.length > 3 && w !== 'الله') ? w.slice(2) : w).join('');
+    (w.startsWith('ال') && w.length >= 3 && w !== 'الله') ? w.slice(2) : w).join('');
 }
 function lettersValid(text, letter) {
   const k = lettersKey(text);
@@ -505,7 +505,7 @@ const hiveCat = id => (D.HIVEMIND_CATS || []).find(c => c.id === id) || (D.HIVEM
   { id: 'misc', title: 'منوع', prompts: [] };
 // مفتاح تطابق عربي: تطبيع كامل + إزالة «ال» من كل كلمة (القهوة = قهوة، الأسد = أسد)
 const hiveKey = text => trapNorm(text).split(' ').filter(Boolean).map(w =>
-  (w.startsWith('ال') && w.length > 3 && w !== 'الله') ? w.slice(2) : w).join(' ');
+  (w.startsWith('ال') && w.length >= 3 && w !== 'الله') ? w.slice(2) : w).join(' ');
 
 // ===== v65: بنوك فئات «العدّاد العكسي» و«تحدي 5 ثواني» =====
 // إجابة من الفئة تُقبل، الشاطحة/غير المعروفة تُرفض دون تمرير/نقاط.
@@ -1186,11 +1186,10 @@ function connect(code, asHost) {
     } else {
       // حالة كاملة مطلوبة بعد فجوة تُقبل دائمًا (حتى لو رجع عدّاد المضيف بعد استعادة)
       if (S && payload.v <= S.v && !awaitingFull && payload.sessionId === S.sessionId && payload.phase === S.phase) {
-        mergeAnswerLists(S.game, payload.game); // حتى النسخة الأقدم لا تمسح إجابة ظاهرة
-        if (payload.game && S.game && payload.game.instanceId === S.game.instanceId) {
-          S.game.guesses = payload.game.guesses; S.game.clues = payload.game.clues;
-          if (S.game.hot && payload.game.hot) S.game.hot.answers = payload.game.hot.answers;
-        }
+        // v79: النسخة الأقدم تُدمج في الحالية ولا تستبدل قوائمها أبدًا؛
+        // الاستبدال بعد الدمج كان يمسح تخمينًا ظهر ثم يعيده الذي بعده (تناوب).
+        if (payload.game && S.game && payload.game.instanceId === S.game.instanceId)
+          mergeAnswerLists(payload.game, S.game);
         return;
       }
       awaitingFull = false;
@@ -1201,6 +1200,7 @@ function connect(code, asHost) {
         applyPatch(pendingPatches.shift());
       for (let i = pendingPatches.length - 1; i >= 0; i--)
         if (pendingPatches[i].v <= S.v) pendingPatches.splice(i, 1);
+      if (pendingPatches.length) requestFullSync(); // فجوة باقية: لا صمت ولا إجابة مخفية
     }
     if (S.game && S.game.instanceId && ui._lastInst !== S.game.instanceId) {
       if (ui._lastInst) seenRoundIds.add(ui._lastInst);
@@ -1435,6 +1435,14 @@ function isLightDiff(d, prev, cur) {
 // تحديث موضعي فقط: عدّاد الإجابات/التخمينات/التلميحات/الحضور/الجرس/الاختيار
 function updateLightDom() {
   if (!S) return false;
+  syncAnswerContext(); syncLettersContext(); syncSpotContext();
+  document.querySelectorAll('[data-sent-for]').forEach(el => {
+    const msg = answerLocal.sent[el.dataset.sentFor] || '';
+    el.textContent = msg; el.hidden = !msg;
+  });
+  document.querySelectorAll('[data-letters-sent]').forEach(el => {
+    el.hidden = lettersLocal.sentCtx !== lettersLocal.ctx;
+  });
   const q = s => document.querySelector(s), qa = s => document.querySelectorAll(s);
   if (S.game) {
     const note = q('[data-submitted-note]');
@@ -1544,6 +1552,8 @@ function mergeAnswerLists(prevGame, nextGame) {
     const extra = (prevGame.clues || []).filter(c => !seen.has(c));
     if (extra.length) nextGame.clues = [...(nextGame.clues || []), ...extra];
   }
+  if (Array.isArray(prevGame.submitted) && Array.isArray(nextGame.submitted))
+    nextGame.submitted = [...new Set([...nextGame.submitted, ...prevGame.submitted])];
   if (prevGame.hot && nextGame.hot) {
     nextGame.hot.answers = union(prevGame.hot.answers, nextGame.hot.answers,
       x => x.id || (x.pid + '|' + x.key + '|' + x.text));
@@ -3084,7 +3094,7 @@ function gameIconHtml(g, cls) {
   if (!g) return '🎲';
   const id = g.mech || g.id;
   if (!GAME_ICON_IDS.has(id)) return g.icon || '🎲';
-  return `<img class="${cls || 'game-ic-img'}" src="games/${id}.webp?v=78" alt="" width="256" height="256" decoding="async" loading="lazy" onerror="this.outerHTML='${g.icon || '🎲'}'">`;
+  return `<img class="${cls || 'game-ic-img'}" src="games/${id}.webp?v=79" alt="" width="256" height="256" decoding="async" loading="lazy" onerror="this.outerHTML='${g.icon || '🎲'}'">`;
 }
 function mechOf(g) { return g.mech || g.id; }
 function pickPrompt(gameId, bank) {
@@ -4659,7 +4669,7 @@ function gameSearchText(g) {
   return _gameSearchText.get(k);
 }
 const catChipHtml = (k, t, n, sel, attr, fn, em, ic) =>
-  `<button class="filter-btn cat-chip ${sel ? 'sel' : ''}" ${attr}="${k}" aria-pressed="${!!sel}" onclick="MG.${fn}('${k}')"><img class="cat-chip-img" src="icons/${ic}.webp?v=78" alt="" width="192" height="192" decoding="async" onerror="this.outerHTML='<span class=\'cat-chip-em\' aria-hidden=\'true\'>${em}</span>'"><span>${t}</span> <span class="filter-count num">(${n})</span></button>`;
+  `<button class="filter-btn cat-chip ${sel ? 'sel' : ''}" ${attr}="${k}" aria-pressed="${!!sel}" onclick="MG.${fn}('${k}')"><img class="cat-chip-img" src="icons/${ic}.webp?v=79" alt="" width="192" height="192" decoding="async" onerror="this.outerHTML='<span class=\'cat-chip-em\' aria-hidden=\'true\'>${em}</span>'"><span>${t}</span> <span class="filter-count num">(${n})</span></button>`;
 // قائمة الألعاب المعروضة: فلتر تصنيف + بحث فوري + تثبيت آخر لعبة
 function shownGames() {
   const all = [...D.GAMES, ...((S && S.generated) || [])];
@@ -4678,7 +4688,7 @@ function navHtml() {
   if (!S || isSpectator() || ui.tv || ui.screen === 'home') return '';
   if (!['lobby', 'podium', 'board-podium', 'tournament-podium'].includes(S.phase)) return '';
   const tab = (id, icon, label) => {
-    const ic = `<img class="app-nav-img" src="icons/tab-${id === 'react' ? 'reactions' : id}.webp?v=78" alt="" width="192" height="192" decoding="async" onerror="this.outerHTML='<span class=\'app-nav-ic\'>${icon}</span>'">`;
+    const ic = `<img class="app-nav-img" src="icons/tab-${id === 'react' ? 'reactions' : id}.webp?v=79" alt="" width="192" height="192" decoding="async" onerror="this.outerHTML='<span class=\'app-nav-ic\'>${icon}</span>'">`;
     const on = S.phase === 'lobby' ? ui.navTab === id
       : id === 'react' ? !!ui.reactOpen
       : id === 'more' ? !!ui.moreOpen
@@ -4723,12 +4733,12 @@ function headerHtml() {
     ? `<button type="button" class="chip code-chip num" onclick="MG.openRoomCode()" title="كود الغرفة — اضغط لفتح بطاقة الدعوة" aria-label="كود الغرفة ${esc(S.code)}، افتح بطاقة الدعوة">${esc(S.code)}${metaIcon('copy')}</button>`
     : `<button type="button" class="chip code-chip code-chip-masked" onclick="MG.openRoomCode()" title="إظهار كود الغرفة" aria-label="كود الغرفة مخفي، اضغط للإظهار"><span aria-hidden="true">••••</span><span class="code-eye" aria-hidden="true">👁️</span></button>`;
   if (isSpectator()) return `<div class="header tv display-header"><div class="header-in">
-    <span class="header-start"><img class="app-icon sm" width="36" height="36" src="icons/icon-192.png?v=78" alt="" aria-hidden="true" decoding="async">${codeBtn}</span>
+    <span class="header-start"><img class="app-icon sm" width="36" height="36" src="icons/icon-192.png?v=79" alt="" aria-hidden="true" decoding="async">${codeBtn}</span>
     <span class="header-mid">${conn}<span class="chip display-chip">شاشة عرض فقط</span></span>
     <span class="header-end">${presenceBarHtml()}<button class="tool-btn fullscreen-btn" onclick="MG.fullscreen()">ملء الشاشة</button></span>
   </div></div>`;
   return `<div class="header ${ui.tv ? 'tv' : ''}"><div class="header-in">
-    <span class="header-start"><img class="app-icon sm" width="36" height="36" src="icons/icon-192.png?v=78" alt="" aria-hidden="true" decoding="async">${codeBtn}</span>
+    <span class="header-start"><img class="app-icon sm" width="36" height="36" src="icons/icon-192.png?v=79" alt="" aria-hidden="true" decoding="async">${codeBtn}</span>
     <span class="header-mid header-status">${conn}${presenceBarHtml()}</span>
     <span class="header-end">
       ${amAnyHost() ? `<button class="tool-btn games-btn ${S.phase === 'lobby' ? 'on' : ''}" onclick="MG.goToLobby()" title="العودة لاختيار الألعاب دون تفكيك الغرفة أو فقدان الجولة">الألعاب</button>` : ''}
@@ -5131,7 +5141,7 @@ function homePreviewSheetHtml() {
 }
 function homeHtml() {
   if (isSpectator()) return `<div class="wrap tv display-stage display-home">${alertSlotHtml()}
-    <div class="hero"><img class="app-icon lg" src="icons/icon-192.png?v=78" alt="أيقونة ألعاب المجلس الجماعية" decoding="async" fetchpriority="high">
+    <div class="hero"><img class="app-icon lg" src="icons/icon-192.png?v=79" alt="أيقونة ألعاب المجلس الجماعية" decoding="async" fetchpriority="high">
       <h1>شاشة التلفزيون</h1>
       <p class="muted">شاشة عرض فقط — ما تنحسب كلاعب ولا تحتاج اسمًا أو إيموجي</p></div>
     ${ui.joinError ? `<div class="card center" style="border-color:var(--red)">${esc(ui.joinError)}</div>` : ''}
@@ -5147,7 +5157,7 @@ function homeHtml() {
   const sv = savedRoom(), bak = hostBackup();
   return `<div class="wrap home-wrap home-simple">${alertSlotHtml()}
     <div class="home-hero-compact">
-      <img class="app-icon home-hero-icon" src="icons/icon-192.png?v=78" alt="أيقونة ألعاب المجلس الجماعية" decoding="async" fetchpriority="high">
+      <img class="app-icon home-hero-icon" src="icons/icon-192.png?v=79" alt="أيقونة ألعاب المجلس الجماعية" decoding="async" fetchpriority="high">
       <div class="home-hero-text">
         <h1>ألعاب المجلس الجماعية</h1>
         <p class="hero-sub">${D.GAMES.length} لعبة جماعية · بدون تسجيل ${seasonBadgeHtml()}</p>
@@ -6074,7 +6084,7 @@ function photoGuessFrameHtml(g, tv) {
   const remain = Math.max(0, ((g.endsAt || Date.now()) - (Date.now() + clockOffset)) / 1000);
   const pts = Math.max(3, Math.round(3 + remain / (g.dur || 30) * 7));
   return `<div class="pg-frame">
-    ${g.photo ? `<img class="pg-img" src="${esc(g.photo.img)}?v=78" alt="صورة الجولة المموّهة" decoding="async"
+    ${g.photo ? `<img class="pg-img" src="${esc(g.photo.img)}?v=79" alt="صورة الجولة المموّهة" decoding="async"
       style="animation-duration:${g.dur || 30}s;animation-delay:-${elapsed.toFixed(2)}s">` : ''}
     <span class="pg-cat-badge">${g.photo ? g.photo.catIcon + ' ' + esc(g.photo.catTitle) : ''}</span>
     <span class="pg-pts-badge">الصحيح الحين: <b class="num">${pts}</b> نقاط</span>
@@ -6532,7 +6542,7 @@ function revealHtml(g) {
   const drawFinal = g.mech === 'draw'
     ? `<div class="draw-canvas-wrap reveal-draw"><canvas class="draw" id="draw-view-canvas" width="640" height="480" aria-label="الرسمة النهائية"></canvas></div>`
     : g.mech === 'photoguess' && g.photo
-    ? `<img class="pg-reveal-img" src="${esc(g.photo.img)}?v=78" alt="الصورة كاملة واضحة" decoding="async">` : '';
+    ? `<img class="pg-reveal-img" src="${esc(g.photo.img)}?v=79" alt="الصورة كاملة واضحة" decoding="async">` : '';
   const maxCount = Math.max(1, ...r.rows.map(x => x.count || 0));
   return `<div class="review-head"><span>النتيجة 🎉</span>${r.mult === 2 ? '<span class="badge amber">مضاعفة ×٢</span>' : ''}${g.revealNote ? `<span class="review-stop-note">${esc(g.revealNote)}</span>` : ''}</div>${drawFinal}
     <div class="card">${r.rows.map((row, ri) => `<div class="result-row reveal-row" style="animation-delay:${Math.min(ri, 8) * 90}ms">
@@ -7610,7 +7620,7 @@ function normalizeAvatar(id) {
 }
 function avatarImg(id) {
   const a = AVATARS.find(x => x.id === normalizeAvatar(id)); if (!a) return '';
-  return `<img class="avatar-img" src="avatars/${a.id}.webp?v=78" alt="" width="256" height="256" decoding="async" loading="lazy" onerror="this.remove()">`;
+  return `<img class="avatar-img" src="avatars/${a.id}.webp?v=79" alt="" width="256" height="256" decoding="async" loading="lazy" onerror="this.remove()">`;
 }
 me.avatar = normalizeAvatar(me.avatar);
 function playerAvatarHtml(p, cls) {
@@ -7634,7 +7644,7 @@ function reactionBarHtml() {
   if (!S || isSpectator() || ui.tv || ui.screen === 'home' || S.phase === 'lobby') return '';
   const open = !!ui.reactOpen;
   return `<div class="react-dock react-dock-inline ${open ? 'open' : ''}" data-react-dock>
-    <button type="button" class="react-toggle" data-react-toggle onclick="MG.toggleReactions()" aria-expanded="${open}" aria-label="${open ? 'إغلاق التفاعلات' : 'فتح التفاعلات'}"><img class="react-toggle-img" src="icons/tab-reactions.webp?v=78" alt="" width="192" height="192" decoding="async" onerror="this.outerHTML='😂'"> تفاعلات <span class="react-chev" aria-hidden="true">${open ? '▾' : '▴'}</span></button>
+    <button type="button" class="react-toggle" data-react-toggle onclick="MG.toggleReactions()" aria-expanded="${open}" aria-label="${open ? 'إغلاق التفاعلات' : 'فتح التفاعلات'}"><img class="react-toggle-img" src="icons/tab-reactions.webp?v=79" alt="" width="192" height="192" decoding="async" onerror="this.outerHTML='😂'"> تفاعلات <span class="react-chev" aria-hidden="true">${open ? '▾' : '▴'}</span></button>
     <div class="react-panel" data-react-panel role="group" aria-label="اختر تفاعلًا" ${open ? '' : 'hidden'}>${REACTIONS.map(e =>
       `<button type="button" class="react-btn" onclick="MG.react('${e}')" aria-label="إرسال تفاعل ${e}">${e}</button>`).join('')}</div>
   </div>`;
