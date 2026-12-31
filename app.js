@@ -4,7 +4,7 @@
 // الإجابات والتصويتات تُحفظ عند المضيف ولا تُبث نصوصها قبل الكشف (عدّادات فقط).
 (() => {
 const D = window.MG_DATA;
-const APP_VERSION = 'v82';
+const APP_VERSION = 'v83';
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const uid = () => Math.random().toString(36).slice(2, 10);
@@ -749,6 +749,7 @@ document.addEventListener('focusout', e => {
 }, true);
 // ارتفاع الكيبورد من visualViewport: حشوة سفلية فقط، دون scrollTo أو قفز
 let lastViewportBox = '', maxLayoutH = 0, viewportSyncTimer = null;
+let kbFocusAssumed = false, kbSeenOpen = false; // v83: تركيز حقل الحروف على لمسية قصيرة يفعّل وحدة-وحدة فورًا
 function syncKeyboardInset(event) {
   const vv = window.visualViewport;
   const layoutH = window.innerHeight || (vv && vv.height) || 0;
@@ -772,8 +773,10 @@ function syncKeyboardInset(event) {
     st.setProperty('--kb-offset', kb + 'px');
     st.setProperty('--vvh', vvh + 'px');
     st.setProperty('--vvt', vvt + 'px');
-    document.body.classList.toggle('kb-open', kb > 0);
   }
+  if (kb > 0) kbSeenOpen = true;
+  else if (kbSeenOpen) { kbSeenOpen = false; kbFocusAssumed = false; } // أُغلق الكيبورد فعليًا: ارجع للكل معًا
+  document.body.classList.toggle('kb-open', kb > 0 || kbFocusAssumed);
   // بعد تطبيق الارتفاع الجديد يقيس المتصفح التخطيط، ثم تُضبط اللوحة داخله
   requestAnimationFrame(() => fitDrawCanvas());
 }
@@ -800,10 +803,31 @@ if (window.visualViewport) {
 window.addEventListener('resize', syncKeyboardInset);
 window.addEventListener('orientationchange', () => { maxLayoutH = 0; syncViewportSoon(); });
 document.addEventListener('focusin', e => {
-  if (e.target && /INPUT|TEXTAREA|SELECT/.test(e.target.tagName)) syncViewportSoon();
+  if (e.target && /INPUT|TEXTAREA|SELECT/.test(e.target.tagName)) {
+    // v83: على جوال لمسي (مؤشر خشن، عرض ≤600 وارتفاع ≤1050) تركيز حقل
+    // «اسم حيوان جماد» يعني كيبوردًا قادمًا، ففعّل وحدة-وحدة فورًا دون
+    // انتظار انكماش visualViewport (قد يتأخر/لا يصل ببعض متصفحات iOS).
+    // سطح المكتب والأجهزة الواسعة لا تتأثر، وإن أُغلق الكيبورد بعد فتحه
+    // أو غادر التركيز الحقول يُلغى الافتراض في syncKeyboardInset/هنا.
+    if (e.target.closest && e.target.closest('.letters-stage') &&
+        window.matchMedia && matchMedia('(pointer:coarse)').matches &&
+        window.innerWidth <= 600 && window.innerHeight <= 1050) {
+      kbFocusAssumed = true;
+      document.body.classList.add('kb-open');
+    }
+    syncViewportSoon();
+  }
 }, true);
 document.addEventListener('focusout', e => {
-  if (e.target && /INPUT|TEXTAREA|SELECT/.test(e.target.tagName)) syncViewportSoon();
+  if (e.target && /INPUT|TEXTAREA|SELECT/.test(e.target.tagName)) {
+    setTimeout(() => {
+      const ae = document.activeElement;
+      if (!ae || !ae.closest || !ae.closest('.letters-stage')) {
+        kbFocusAssumed = false; kbSeenOpen = false; syncKeyboardInset();
+      }
+    }, 80);
+    syncViewportSoon();
+  }
 }, true);
 syncKeyboardInset();
 function focusedAnswerField() {
@@ -3116,7 +3140,7 @@ function gameIconHtml(g, cls) {
   if (!g) return '🎲';
   const id = g.mech || g.id;
   if (!GAME_ICON_IDS.has(id)) return g.icon || '🎲';
-  return `<img class="${cls || 'game-ic-img'}" src="games/${id}.webp?v=82" alt="" width="256" height="256" decoding="async" loading="lazy" onerror="this.outerHTML='${g.icon || '🎲'}'">`;
+  return `<img class="${cls || 'game-ic-img'}" src="games/${id}.webp?v=83" alt="" width="256" height="256" decoding="async" loading="lazy" onerror="this.outerHTML='${g.icon || '🎲'}'">`;
 }
 function mechOf(g) { return g.mech || g.id; }
 function pickPrompt(gameId, bank) {
@@ -4693,7 +4717,7 @@ function gameSearchText(g) {
   return _gameSearchText.get(k);
 }
 const catChipHtml = (k, t, n, sel, attr, fn, em, ic) =>
-  `<button class="filter-btn cat-chip ${sel ? 'sel' : ''}" ${attr}="${k}" aria-pressed="${!!sel}" onclick="MG.${fn}('${k}')"><img class="cat-chip-img" src="icons/${ic}.webp?v=82" alt="" width="192" height="192" decoding="async" onerror="this.outerHTML='<span class=\'cat-chip-em\' aria-hidden=\'true\'>${em}</span>'"><span>${t}</span> <span class="filter-count num">(${n})</span></button>`;
+  `<button class="filter-btn cat-chip ${sel ? 'sel' : ''}" ${attr}="${k}" aria-pressed="${!!sel}" onclick="MG.${fn}('${k}')"><img class="cat-chip-img" src="icons/${ic}.webp?v=83" alt="" width="192" height="192" decoding="async" onerror="this.outerHTML='<span class=\'cat-chip-em\' aria-hidden=\'true\'>${em}</span>'"><span>${t}</span> <span class="filter-count num">(${n})</span></button>`;
 // قائمة الألعاب المعروضة: فلتر تصنيف + بحث فوري + تثبيت آخر لعبة
 function shownGames() {
   const all = [...D.GAMES, ...((S && S.generated) || [])];
@@ -4712,7 +4736,7 @@ function navHtml() {
   if (!S || isSpectator() || ui.tv || ui.screen === 'home') return '';
   if (!['lobby', 'podium', 'board-podium', 'tournament-podium'].includes(S.phase)) return '';
   const tab = (id, icon, label) => {
-    const ic = `<img class="app-nav-img" src="icons/tab-${id === 'react' ? 'reactions' : id}.webp?v=82" alt="" width="192" height="192" decoding="async" onerror="this.outerHTML='<span class=\'app-nav-ic\'>${icon}</span>'">`;
+    const ic = `<img class="app-nav-img" src="icons/tab-${id === 'react' ? 'reactions' : id}.webp?v=83" alt="" width="192" height="192" decoding="async" onerror="this.outerHTML='<span class=\'app-nav-ic\'>${icon}</span>'">`;
     const on = S.phase === 'lobby' ? ui.navTab === id
       : id === 'react' ? !!ui.reactOpen
       : id === 'more' ? !!ui.moreOpen
@@ -4757,12 +4781,12 @@ function headerHtml() {
     ? `<button type="button" class="chip code-chip num" onclick="MG.openRoomCode()" title="كود الغرفة — اضغط لفتح بطاقة الدعوة" aria-label="كود الغرفة ${esc(S.code)}، افتح بطاقة الدعوة">${esc(S.code)}${metaIcon('copy')}</button>`
     : `<button type="button" class="chip code-chip code-chip-masked" onclick="MG.openRoomCode()" title="إظهار كود الغرفة" aria-label="كود الغرفة مخفي، اضغط للإظهار"><span aria-hidden="true">••••</span><span class="code-eye" aria-hidden="true">👁️</span></button>`;
   if (isSpectator()) return `<div class="header tv display-header"><div class="header-in">
-    <span class="header-start"><img class="app-icon sm" width="36" height="36" src="icons/icon-192.png?v=82" alt="" aria-hidden="true" decoding="async">${codeBtn}</span>
+    <span class="header-start"><img class="app-icon sm" width="36" height="36" src="icons/icon-192.png?v=83" alt="" aria-hidden="true" decoding="async">${codeBtn}</span>
     <span class="header-mid">${conn}<span class="chip display-chip">شاشة عرض فقط</span></span>
     <span class="header-end">${presenceBarHtml()}<button class="tool-btn fullscreen-btn" onclick="MG.fullscreen()">ملء الشاشة</button></span>
   </div></div>`;
   return `<div class="header ${ui.tv ? 'tv' : ''}"><div class="header-in">
-    <span class="header-start"><img class="app-icon sm" width="36" height="36" src="icons/icon-192.png?v=82" alt="" aria-hidden="true" decoding="async">${codeBtn}</span>
+    <span class="header-start"><img class="app-icon sm" width="36" height="36" src="icons/icon-192.png?v=83" alt="" aria-hidden="true" decoding="async">${codeBtn}</span>
     <span class="header-mid header-status">${conn}${presenceBarHtml()}</span>
     <span class="header-end">
       ${amAnyHost() ? `<button class="tool-btn games-btn ${S.phase === 'lobby' ? 'on' : ''}" onclick="MG.goToLobby()" title="العودة لاختيار الألعاب دون تفكيك الغرفة أو فقدان الجولة">الألعاب</button>` : ''}
@@ -5167,7 +5191,7 @@ function homePreviewSheetHtml() {
 }
 function homeHtml() {
   if (isSpectator()) return `<div class="wrap tv display-stage display-home">${alertSlotHtml()}
-    <div class="hero"><img class="app-icon lg" src="icons/icon-192.png?v=82" alt="أيقونة ألعاب المجلس الجماعية" decoding="async" fetchpriority="high">
+    <div class="hero"><img class="app-icon lg" src="icons/icon-192.png?v=83" alt="أيقونة ألعاب المجلس الجماعية" decoding="async" fetchpriority="high">
       <h1>شاشة التلفزيون</h1>
       <p class="muted">شاشة عرض فقط — ما تنحسب كلاعب ولا تحتاج اسمًا أو إيموجي</p></div>
     ${ui.joinError ? `<div class="card center" style="border-color:var(--red)">${esc(ui.joinError)}</div>` : ''}
@@ -5183,7 +5207,7 @@ function homeHtml() {
   const sv = savedRoom(), bak = hostBackup();
   return `<div class="wrap home-wrap home-simple">${alertSlotHtml()}
     <div class="home-hero-compact">
-      <img class="app-icon home-hero-icon" src="icons/icon-192.png?v=82" alt="أيقونة ألعاب المجلس الجماعية" decoding="async" fetchpriority="high">
+      <img class="app-icon home-hero-icon" src="icons/icon-192.png?v=83" alt="أيقونة ألعاب المجلس الجماعية" decoding="async" fetchpriority="high">
       <div class="home-hero-text">
         <h1>ألعاب المجلس الجماعية</h1>
         <p class="hero-sub">${D.GAMES.length} لعبة جماعية · بدون تسجيل ${seasonBadgeHtml()}</p>
@@ -6193,7 +6217,7 @@ function photoGuessFrameHtml(g, tv) {
   const remain = Math.max(0, ((g.endsAt || Date.now()) - (Date.now() + clockOffset)) / 1000);
   const pts = Math.max(3, Math.round(3 + remain / (g.dur || 30) * 7));
   return `<div class="pg-frame">
-    ${g.photo ? `<img class="pg-img" src="${esc(g.photo.img)}?v=82" alt="صورة الجولة المموّهة" decoding="async"
+    ${g.photo ? `<img class="pg-img" src="${esc(g.photo.img)}?v=83" alt="صورة الجولة المموّهة" decoding="async"
       style="animation-duration:${g.dur || 30}s;animation-delay:-${elapsed.toFixed(2)}s">` : ''}
     <span class="pg-cat-badge">${g.photo ? g.photo.catIcon + ' ' + esc(g.photo.catTitle) : ''}</span>
     <span class="pg-pts-badge">الصحيح الحين: <b class="num">${pts}</b> نقاط</span>
@@ -6652,7 +6676,7 @@ function revealHtml(g) {
   const drawFinal = g.mech === 'draw'
     ? `<div class="draw-canvas-wrap reveal-draw"><canvas class="draw" id="draw-view-canvas" width="640" height="480" aria-label="الرسمة النهائية"></canvas></div>`
     : g.mech === 'photoguess' && g.photo
-    ? `<img class="pg-reveal-img" src="${esc(g.photo.img)}?v=82" alt="الصورة كاملة واضحة" decoding="async">` : '';
+    ? `<img class="pg-reveal-img" src="${esc(g.photo.img)}?v=83" alt="الصورة كاملة واضحة" decoding="async">` : '';
   const maxCount = Math.max(1, ...r.rows.map(x => x.count || 0));
   return `<div class="review-head"><span>النتيجة 🎉</span>${r.mult === 2 ? '<span class="badge amber">مضاعفة ×٢</span>' : ''}${g.revealNote ? `<span class="review-stop-note">${esc(g.revealNote)}</span>` : ''}</div>${drawFinal}
     <div class="card">${r.rows.map((row, ri) => `<div class="result-row reveal-row" style="animation-delay:${Math.min(ri, 8) * 90}ms">
@@ -6905,7 +6929,7 @@ function galleryEntryHtml(e) {
   else if (e.kind === 'photos') media = `<div class="gallery-photos">${(e.photos || []).map(ph =>
     `<figure><img src="${esc(ph.img)}" alt="صورة ${esc(ph.name)}" loading="lazy" decoding="async">
      <figcaption>${esc(ph.name)}</figcaption></figure>`).join('')}</div>`;
-  else if (e.kind === 'photo' && e.img) media = `<img class="gallery-photo" src="${esc(e.img)}?v=82" alt="صورة الجولة" loading="lazy" decoding="async">
+  else if (e.kind === 'photo' && e.img) media = `<img class="gallery-photo" src="${esc(e.img)}?v=83" alt="صورة الجولة" loading="lazy" decoding="async">
     ${e.word ? `<div class="gallery-cap">📸 ${esc(e.word)}</div>` : ''}`;
   return `<article class="gallery-item">
     <div class="gallery-item-head"><b>${esc(e.title)}</b>
@@ -8144,7 +8168,7 @@ function normalizeAvatar(id) {
 }
 function avatarImg(id) {
   const a = AVATARS.find(x => x.id === normalizeAvatar(id)); if (!a) return '';
-  return `<img class="avatar-img" src="avatars/${a.id}.webp?v=82" alt="" width="256" height="256" decoding="async" loading="lazy" onerror="this.remove()">`;
+  return `<img class="avatar-img" src="avatars/${a.id}.webp?v=83" alt="" width="256" height="256" decoding="async" loading="lazy" onerror="this.remove()">`;
 }
 me.avatar = normalizeAvatar(me.avatar);
 function playerAvatarHtml(p, cls) {
@@ -8168,7 +8192,7 @@ function reactionBarHtml() {
   if (!S || isSpectator() || ui.tv || ui.screen === 'home' || S.phase === 'lobby') return '';
   const open = !!ui.reactOpen;
   return `<div class="react-dock react-dock-inline ${open ? 'open' : ''}" data-react-dock>
-    <button type="button" class="react-toggle" data-react-toggle onclick="MG.toggleReactions()" aria-expanded="${open}" aria-label="${open ? 'إغلاق التفاعلات' : 'فتح التفاعلات'}"><img class="react-toggle-img" src="icons/tab-reactions.webp?v=82" alt="" width="192" height="192" decoding="async" onerror="this.outerHTML='😂'"> تفاعلات <span class="react-chev" aria-hidden="true">${open ? '▾' : '▴'}</span></button>
+    <button type="button" class="react-toggle" data-react-toggle onclick="MG.toggleReactions()" aria-expanded="${open}" aria-label="${open ? 'إغلاق التفاعلات' : 'فتح التفاعلات'}"><img class="react-toggle-img" src="icons/tab-reactions.webp?v=83" alt="" width="192" height="192" decoding="async" onerror="this.outerHTML='😂'"> تفاعلات <span class="react-chev" aria-hidden="true">${open ? '▾' : '▴'}</span></button>
     <div class="react-panel" data-react-panel role="group" aria-label="اختر تفاعلًا" ${open ? '' : 'hidden'}>${REACTIONS.map(e =>
       `<button type="button" class="react-btn" onclick="MG.react('${e}')" aria-label="إرسال تفاعل ${e}">${e}</button>`).join('')}</div>
   </div>`;

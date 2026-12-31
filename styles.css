@@ -3096,3 +3096,62 @@ body.kb-open .letters-stage-stop:disabled{opacity:.5;filter:grayscale(.55);box-s
   .letters-solo-chip{font-size:.72rem;padding-inline:1px}
   .letters-solo-top{font-size:.82rem}
 }
+
+/* ===== v83: الخمس فئات معًا بلا كيبورد بلا قص خلف الشريط السفلي =====
+   السبب: صفوف minmax(104px,auto) ×5 + فجوات = 608، والثابت حولها
+   (شريط 48 + تقدم + بطاقة حرف ~90 + رقائق حتى 88 + إرسال 22 + أزرار 56
+   + فجوات/حشوة/safe-area) يتجاوز ارتفاع جوال 844، فينزلق النموذج
+   المتمركز وتُقصّ جماد عند حدّه وبلاد أسفل التمرير.
+   الحل بلا كيبورد (≤900px): ثابت مضغوط (شريط 42 + تقدم ~31 + بطاقة
+   حرف 62 + رقائق صف واحد 40 ينزلق أفقيًا عند كثرة اللاعبين + أسفل 72
+   + فجوات 30 + حشوة 12 = 289 قبل safe-area) وصفوف مرنة minmax(0,1fr)
+   تملأ باقي الارتفاع بالضبط، بطاقة بسقف 118 متمركزة وحقل مرن
+   38–52، فلا تمرير ولا قص عند 375/430/540 × 844/932/1170.
+   حساب 844 مع safe-area آيفون ~81: النموذج 474، الصف ~89، داخل
+   البطاقة حشوة 12 + حدود 6 + رأس 28 + فجوة 4 = 50 فيبقى للحقل ~39.
+   أكثر من 5 فئات: انزلاق داخلي واضح فوق الشريط السفلي الثابت. */
+@media(max-width:900px){
+  body:not(.kb-open) .letters-stage{gap:5px}
+  body:not(.kb-open) .letters-stage-top{flex-basis:42px;height:42px;min-height:42px}
+  body:not(.kb-open) .letters-stage-letter{width:38px;height:38px;font-size:1.35rem;border-radius:12px}
+  body:not(.kb-open) .letters-round-progress{padding:3px 10px}
+  body:not(.kb-open) .letters-round-label{font-size:.85rem;line-height:1.3}
+  body:not(.kb-open) .letters-round-track{height:10px}
+  body:not(.kb-open) .letters-letter-card{padding:6px 10px;gap:9px;border-radius:16px}
+  body:not(.kb-open) .letters-letter-square{width:44px;height:44px;font-size:1.7rem;border-radius:14px}
+  body:not(.kb-open) .letters-letter-kicker,body:not(.kb-open) .letters-letter-hint{display:none}
+  body:not(.kb-open) .letters-letter-text b{font-size:1.15rem}
+  body:not(.kb-open) .letters-letter-timer .timer{font-size:1.35rem}
+  body:not(.kb-open) .letters-letter-state{padding:2px 8px;font-size:.78rem}
+  body:not(.kb-open) .letters-letter-side{flex-direction:row;gap:7px}
+  body:not(.kb-open) .letters-stage-form{flex:1 1 0;min-height:0;
+    grid-auto-rows:minmax(0,1fr);gap:6px;align-content:stretch;
+    overflow:hidden;padding:2px}
+  body:not(.kb-open) .letter-card{height:100%;max-height:118px;align-self:center;
+    justify-content:center;gap:4px;padding:6px 10px;min-height:0}
+  body:not(.kb-open) .letter-card-head{flex:0 0 auto;min-height:28px}
+  body:not(.kb-open) .letter-card-cat{font-size:1rem}
+  body:not(.kb-open) .letter-help-btn{min-height:28px;padding:3px 10px;font-size:.82rem}
+  body:not(.kb-open) .letter-card .letters-input{flex:1 1 0;height:auto;
+    min-height:38px;max-height:52px;padding:7px 12px}
+  body:not(.kb-open) .letter-help-word{flex:0 0 auto;font-size:.82rem}
+  body:not(.kb-open) .letters-stage-status{flex:0 0 auto;height:auto;max-height:40px;
+    flex-wrap:nowrap;overflow-x:auto;overflow-y:hidden;padding:4px 6px;
+    scrollbar-width:thin;scrollbar-color:var(--pop-yellow,#FFC61A) transparent}
+  body:not(.kb-open) .letters-stage-status .chip{flex:none;white-space:nowrap}
+  body:not(.kb-open) .letters-stage-bottom{gap:4px}
+  body:not(.kb-open) .letters-stage-sent{flex-basis:16px;height:16px;font-size:.78rem}
+  body:not(.kb-open) .letters-stage-actions{height:52px}
+  body:not(.kb-open) .letters-stage-stop,body:not(.kb-open) .letters-host-close{
+    height:52px;min-height:52px}
+  body:not(.kb-open) .letters-stage-banner{padding:4px 10px;font-size:.9rem}
+  /* أكثر من 5 فئات: منطقة انزلاق داخلية واضحة فوق الأسفل الثابت */
+  body:not(.kb-open) .letters-stage.letters-many .letters-stage-form{
+    grid-auto-rows:minmax(54px,auto);align-content:start;overflow-y:auto;
+    overscroll-behavior:contain;scroll-padding-bottom:8px;padding-bottom:8px;
+    scrollbar-width:thin;scrollbar-color:var(--pop-yellow,#FFC61A) transparent}
+  body:not(.kb-open) .letters-stage.letters-many .letter-card{
+    height:auto;max-height:none;align-self:stretch}
+  body:not(.kb-open) .letters-stage.letters-many .letter-card .letters-input{
+    flex:none;height:40px;min-height:40px;max-height:40px}
+}
