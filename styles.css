@@ -2876,3 +2876,64 @@ body.kb-open .draw-columns,body.kb-open .pg-columns{flex-basis:172px}
 .draw-player-score{font-size:.92rem}
 .tv .draw-player-row,.display-stage .draw-player-row{min-height:42px;padding:6px 10px}
 .tv .draw-player-avatar,.display-stage .draw-player-avatar{width:34px;height:34px}
+
+/* ===== v80: قصّ خانات الحروف وبطاقات اللاعبين =====
+   السبب (أ): صفوف النموذج minmax(0,1fr) تنكمش تحت محتوى البطاقة الأدنى
+   (رأس 34 + حقل + حشوة/حدود ~98) وoverflow:hidden يقصّ الحقل لشريط رفيع
+   أسفل البطاقة. الحل: ارتفاع حقل صريح ثابت لا يعتمد على توزيع flex،
+   وصفوف بحد أدنى يكفي المحتوى، والنموذج ينزلق داخليًا عند ضيق الارتفاع
+   بدل قصّ أي خانة. حساب بلا كيبورد: بطاقة = حدود 6 + حشوة 18 + رأس 34
+   + فجوة 6 + حقل 52 = 116، والصف minmax(104px,auto) فيكبر مع كلمة
+   المساعدة (~136) ولا يُقصّ شيء. عند 540×1170 تتوسط الكروت الخمسة
+   (5×116 + فجوات 28 = 608) بدل التمدد لصفوف عملاقة.
+   مع الكيبورد (مرئي ~504): بطاقة صف واحد = حدود 6 + حشوة 8 + حقل 40
+   = 54، خمسة صفوف وفجواتها 286؛ شريط 36 + بطاقة حرف ~42 + تقدم
+   لاعبين ~48 + إرسال 14 + أزرار 48 + فجوات/حشوة ~26 = 504، والتسليم
+   ثابت أسفل المرئي فوق الكيبورد. أكثر من 5 فئات: صف 54 وحقل 40 دائمًا
+   والنموذج ينزلق داخليًا فلا خانة مقصوصة.
+   السبب (ب): وسم رقاقة اللاعب في lettersStatusHtml/hiveStatusHtml كان
+   بلا «>» فابتلع المتصفح الرقائق التالية داخل الوسم وظهر لاعب واحد.
+   أُصلح القالبان، والرقائق هنا تلتف صفين كحد أقصى ثم انزلاق عمودي. */
+.letters-stage-form{grid-auto-rows:minmax(104px,auto);align-content:center;
+  overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;padding:2px}
+.letter-card{justify-content:center}
+.letter-card .letters-input{flex:none;height:52px;min-height:52px;max-height:52px;
+  padding:10px 14px;line-height:1.4}
+.letters-many .letters-stage-form{grid-auto-rows:minmax(54px,auto);align-content:start}
+.letters-many .letter-card .letters-input{height:40px;min-height:40px;max-height:40px;padding:6px 12px}
+body.kb-open .letters-stage-form{grid-auto-rows:minmax(54px,auto);align-content:start;gap:4px}
+body.kb-open .letter-card{padding:4px 7px}
+body.kb-open .letter-card .letters-input{height:40px;min-height:40px;max-height:40px;padding:6px 10px}
+body.kb-open .letters-round-progress{display:none}
+body.kb-open .letters-many .letters-stage-form{grid-auto-rows:minmax(50px,auto)}
+body.kb-open .letters-many .letter-card .letters-input{height:36px;min-height:36px;max-height:36px}
+/* رقائق اللاعبين: كلها ظاهرة، التفاف صفين كحد أقصى ثم انزلاق عمودي */
+.letters-stage-status{max-height:88px;align-content:flex-start}
+.letters-stage-status .chip{display:inline-flex;align-items:center;justify-content:center;gap:5px;
+  flex:0 1 auto;min-height:30px;padding:3px 9px;font-size:.82rem;line-height:1.3}
+.letters-stage-status .chip-avatar{width:20px;height:20px}
+.letters-status .chip{display:inline-flex;align-items:center;gap:5px}
+.letters-ready{overflow:hidden;min-height:0}
+/* مع الكيبورد: رقائق اللاعبين صف واحد متساوٍ (التقدم مكرر ببطاقة الحرف)
+   حتى تبقى الحقول الخمسة والتسليم داخل المرئي بلا قص */
+body.kb-open .letters-stage-status{flex-wrap:nowrap;max-height:48px;overflow:hidden;padding:4px 6px}
+body.kb-open .letters-stage-status .letters-progress-chip{display:none}
+body.kb-open .letters-stage-status .chip{flex:1 1 0;min-width:0;min-height:26px;
+  padding:2px 4px;font-size:.72rem;gap:3px}
+body.kb-open .letters-stage-status .chip-avatar{width:17px;height:17px}
+body.kb-open .letters-many .letters-stage-status{display:none}
+@media(min-width:700px){
+  .letters-stage-form{grid-auto-rows:minmax(104px,auto)}
+  .letter-card{max-height:none}
+  .letter-card .letters-input{max-height:52px}
+}
+/* ضبط حساب الكيبورد: فجوات النموذج 3 ومربع الحرف 30 فيصير المجموع
+   8 حشوة + 15 فجوات + 36 شريط + 44 بطاقة حرف + 282 نموذج + 48 تقدم
+   + 68 أسفل = 501 داخل المرئي 504، فلا انزلاق ولا قص مع 5 فئات. */
+body.kb-open .letters-stage-form{gap:3px}
+body.kb-open .letters-letter-square{width:30px;height:30px}
+/* رقائق مدمجة حتى يكفي صفان: عند 375 (داخلي ~334) رقاقة تقدم ~165 +
+   لاعب ~105 بالصف الأول وثلاثة لاعبين ~321 بالثاني لأربعة لاعبين؛
+   عند 430/540 يكفي صفان لخمسة لاعبين، والزائد ينزلق عموديًا داخل 88. */
+.letters-stage-status .chip{min-height:28px;padding:2px 7px;font-size:.76rem;gap:4px}
+.letters-stage-status .chip-avatar{width:18px;height:18px}
