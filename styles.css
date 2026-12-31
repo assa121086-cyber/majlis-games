@@ -3047,3 +3047,52 @@ body.kb-open .letters-stage-stop,body.kb-open .letters-host-close{height:46px;mi
   body.kb-open .letter-card-head{flex-basis:140px}
   body.kb-open .letter-card-cat{font-size:.94rem}
 }
+
+/* ===== v82: مع الكيبورد فئة واحدة وحدة وحدة (اختيار عبدالله) =====
+   بلا كيبورد: كل الفئات معًا كما هي، وشريط التنقل وسبب ستوب مخفيان.
+   مع الكيبورد: بطاقة الفئة الحالية فقط كبيرة (اسم+أيقونة+مساعدة+حقل
+   واسع)، رقائق فئات تبين المعبأة ✓ والحالية وتقفز لأي فئة،
+   سابق/التالي، وسبب ستوب/الناقص فوق الأزرار. كل الحقول بالDOM.
+   حساب مرئي 504 (375/430): حشوة 8 + شريط 32 + تقدم جولة ~18 +
+   بطاقة حرف ~40 + تنقل (سطر 20 + رقائق 36 + أزرار 44 + فجوات 12)
+   + بطاقة فئة ~118 + رقائق لاعبين 30 + إرسال 12 + سبب 28 +
+   ستوب/إقفال 46 + فجوات مرحلة ~24 = ~460، بهامش ~44 بلا قص. */
+.letters-solo-nav,.letters-stop-reason{display:none}
+body.kb-open .letters-solo-nav{display:flex;flex-direction:column;gap:6px;flex:0 0 auto}
+.letters-solo-top{display:flex;align-items:center;justify-content:space-between;gap:8px;
+  min-height:20px;font-weight:900;font-size:.9rem;color:#fff}
+.letters-solo-filled,.letters-solo-cur{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.letters-solo-cur{color:#FFD84D}
+.letters-solo-chips{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:5px}
+.letters-solo-chip{min-width:0;height:36px;padding:2px 3px;border-radius:12px;cursor:pointer;
+  font:inherit;font-size:.8rem;font-weight:900;color:#C9D4FF;background:rgba(255,255,255,.1);
+  border:2.5px solid rgba(255,255,255,.35);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+  touch-action:manipulation}
+.letters-solo-chip.filled{color:var(--ink,#0B0F19);background:var(--pop-teal,#12C2B8);border-color:var(--ink,#0B0F19)}
+.letters-solo-chip.cur{color:var(--ink,#0B0F19);background:linear-gradient(145deg,#FFE9A8,var(--pop-yellow,#FFC61A));
+  border-color:var(--ink,#0B0F19);box-shadow:0 3px 0 rgba(8,10,28,.5)}
+.letters-solo-chip:disabled{opacity:.45;cursor:not-allowed}
+.letters-solo-btns{display:flex;gap:8px}
+.letters-solo-btns .btn{flex:1 1 0;min-width:0;height:44px;min-height:44px;margin:0;touch-action:manipulation}
+.letters-solo-next{background:linear-gradient(145deg,var(--pop-teal,#12C2B8),var(--pop-green,#93E04A))}
+body.kb-open .letters-stage-form{display:flex;flex-direction:column;flex:0 0 auto;min-height:0}
+body.kb-open .letters-stage-form .letter-card{display:none}
+body.kb-open .letters-stage-form .letter-card.active-cat{display:flex;flex-direction:column;
+  align-items:stretch;gap:8px;padding:10px 12px;border-radius:18px}
+body.kb-open .letter-card.active-cat .letter-card-head{flex:none;flex-direction:row;
+  align-items:center;justify-content:space-between;gap:8px;min-height:36px}
+body.kb-open .letter-card.active-cat .letter-card-cat{flex:1 1 auto;font-size:1.2rem}
+body.kb-open .letter-card.active-cat .letter-help-btn{min-height:36px;padding:4px 12px;font-size:.88rem}
+body.kb-open .letter-card.active-cat .help-full{display:inline}
+body.kb-open .letter-card.active-cat .help-short{display:none}
+body.kb-open .letter-card.active-cat .letters-input{flex:none;width:100%;height:62px;min-height:62px;
+  max-height:62px;padding:10px 14px;font-size:1.25rem;border-radius:16px}
+body.kb-open .letter-card.active-cat .letter-help-word{order:0;flex:none;font-size:.9rem}
+body.kb-open .letters-stop-reason{display:flex;align-items:center;justify-content:center;
+  min-height:28px;padding:3px 8px;text-align:center;font-size:.84rem;font-weight:800;line-height:1.35;
+  color:#FFE9A8;background:rgba(255,198,26,.13);border:2px dashed rgba(255,198,26,.55);border-radius:12px}
+body.kb-open .letters-stage-stop:disabled{opacity:.5;filter:grayscale(.55);box-shadow:none}
+@media(max-width:380px){
+  .letters-solo-chip{font-size:.72rem;padding-inline:1px}
+  .letters-solo-top{font-size:.82rem}
+}
