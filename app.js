@@ -62,9 +62,9 @@ function presenceBarHtml() {
   const { inside, outside } = presenceGroups();
   const list = ui.presenceOpen ? `<div class="presence-list" data-presence-list>
       <div class="presence-col"><h4><span class="dot"></span> داخل الموقع (<span class="num">${inside.length}</span>)</h4>
-        ${inside.map(p => `<div class="presence-name">${p.emoji} ${esc(p.name)}${botBadge(p)}${p.id === S.hostId ? ' 👑' : (coHostIds().includes(p.id) ? ' 🛡️' : '')}</div>`).join('') || '<div class="muted small">لا أحد</div>'}</div>
+        ${inside.map(p => `<div class="presence-name">${playerAvatarHtml(p,'presence-avatar')} ${esc(p.name)}${botBadge(p)}${p.id === S.hostId ? ' 👑' : (coHostIds().includes(p.id) ? ' 🛡️' : '')}</div>`).join('') || '<div class="muted small">لا أحد</div>'}</div>
       <div class="presence-col"><h4><span class="dot off"></span> برا الموقع (<span class="num">${outside.length}</span>)</h4>
-        ${outside.map(p => `<div class="presence-name out-name">${p.emoji} ${esc(p.name)} <span class="badge out-badge">برا</span></div>`).join('') || '<div class="muted small">الكل داخل 🎉</div>'}</div>
+        ${outside.map(p => `<div class="presence-name out-name">${playerAvatarHtml(p,'presence-avatar')} ${esc(p.name)} <span class="badge out-badge">برا</span></div>`).join('') || '<div class="muted small">الكل داخل 🎉</div>'}</div>
     </div>` : '';
   return `<span class="presence-wrap"><button type="button" class="presence-bar" data-presence-bar onclick="MG.togglePresence()" aria-expanded="${!!ui.presenceOpen}" aria-label="مؤشر التواجد: داخل الموقع ${inside.length}، برا الموقع ${outside.length}">
     <span class="presence-side"><span class="dot"></span> داخل <b class="num" data-presence-in>${inside.length}</b></span>
@@ -355,6 +355,19 @@ function lettersValid(text, letter) {
   const k = lettersKey(text);
   return k.length >= 2 && k[0] === normLetters(letter)[0];
 }
+// تكرار عبثي: نفس الحرف ٣+ مرات متتالية، أو كلمة من حرف/حرفين مكررين (اااا، اباباب)
+function lettersNonsense(text) {
+  const k = lettersKey(text);
+  if (/(.)\1{2,}/.test(k)) return true;
+  if (k.length >= 4 && new Set(k).size === 1) return true;
+  if (k.length >= 6 && k.slice(0, 2).repeat(3) === k.slice(0, 6)) return true;
+  return false;
+}
+// قبول مبدئي لستوب: حرف الجولة (بتوحيد الهمزات) + حرفان على الأقل + بلا عبث.
+// المجهولة قاموسيًا مقبولة مبدئيًا وتذهب لتصويت اللاعبين في المراجعة.
+function lettersPrelim(text, letter) {
+  return lettersValid(text, letter) && !lettersNonsense(text);
+}
 // تصحيح تلقائي «اسم حيوان جماد» (v62): قواميس الفئات الافتراضية في data.js.
 // معروفة في فئتها = صح، معروفة من غير فئتها/شاطحة = غلط،
 // وغير المعروفة لا تُحسم حتى يقرر المضيف (pending).
@@ -407,9 +420,10 @@ function lettersInDict(set, text) {
 function lettersJudgeWord(text, cat, letter) {
   const clean = String(text || '').trim();
   if (!clean) return { verdict:'empty', accepted:false, pending:false, reason:'فارغة' };
-  if (!lettersValid(clean, letter)) return { verdict:'bad-letter', accepted:false, pending:false, reason:'حرف غلط' };
+  if (!lettersValid(clean, letter)) return { verdict:'bad-letter', accepted:false, pending:false, reason:'حرف غلط أو قصيرة' };
+  if (lettersNonsense(clean)) return { verdict:'nonsense', accepted:false, pending:false, reason:'❌ تكرار عبثي' };
   const catId = lettersCatId(cat);
-  if (!catId) return { verdict:'custom', accepted:false, pending:true, reason:'فئة مخصصة — راجعها يا مضيف' };
+  if (!catId) return { verdict:'custom', accepted:false, pending:true, reason:'❓ تصويت اللاعبين' };
   const sets = lettersDictSets();
   if (lettersInDict(sets[catId], clean)) return { verdict:'known', accepted:true, pending:false, reason:'✅ معروفة' };
   for (const id of LETTER_CAT_IDS_ALL) {
@@ -417,7 +431,7 @@ function lettersJudgeWord(text, cat, letter) {
       return { verdict:'wrong-cat', accepted:false, pending:false, reason:'❌ مو من الفئة — هذي ' + LETTER_CAT_LABELS[id] };
   }
   if (lettersInDict(sets.other, clean)) return { verdict:'wrong-cat', accepted:false, pending:false, reason:'❌ مو من الفئة' };
-  return { verdict:'unknown', accepted:false, pending:true, reason:'❓ راجعها يا مضيف' };
+  return { verdict:'unknown', accepted:false, pending:true, reason:'❓ تصويت اللاعبين' };
 }
 // v77 «مساعدة · 10»: مثال صحيح من قاموس الفئة والحرف، مرة لكل فئة بالجولة،
 // ويُخصم 10 من نقاط جولة اللاعب (لا تحت الصفر) عند المضيف وحده.
@@ -478,6 +492,15 @@ function hiveMindCfg() {
   if (![20,30,45].includes(Number(S.hiveMindCfg.dur))) S.hiveMindCfg.dur = 30;
   return S.hiveMindCfg;
 }
+function photoGuessCfg() {
+  if (!S) return { cat: 'random', dur: 30 };
+  if (!S.photoGuessCfg) S.photoGuessCfg = { cat: 'random', dur: 30 };
+  if (!(D.PHOTO_CATS || []).some(c => c.id === S.photoGuessCfg.cat)) S.photoGuessCfg.cat = 'random';
+  if (![20,30,45].includes(Number(S.photoGuessCfg.dur))) S.photoGuessCfg.dur = 30;
+  return S.photoGuessCfg;
+}
+const photoCat = id => (D.PHOTO_CATS || []).find(c => c.id === id) || { id: 'random', title: 'عشوائي', icon: '🎲' };
+const photoPool = catId => (D.PHOTO_BANK || []).filter(p => catId === 'random' || p.cat === catId);
 const hiveCat = id => (D.HIVEMIND_CATS || []).find(c => c.id === id) || (D.HIVEMIND_CATS || [])[3] ||
   { id: 'misc', title: 'منوع', prompts: [] };
 // مفتاح تطابق عربي: تطبيع كامل + إزالة «ال» من كل كلمة (القهوة = قهوة، الأسد = أسد)
@@ -939,7 +962,7 @@ function freshState(code) {
     selected: 'majority', rounds: 3, botLevel: ui.botLevel || 'medium', generated: [], game: null, board: null, prevRanks: {}, activeRoundSnapshot: null, scoreLedger: [], gameLedgers: {}, scoreBreakdown: [],
     lettersCfg: { dur: 60, stop: false, cats: [...LETTER_CATS_DEFAULT], excludeHard: true }, lettersUsed: [],
     letterTrapCfg: { mode: 'auto', letter: 'م', dur: 20 }, spotLieCfg: { domain: 'self', writeDur: 60, voteDur: 30 },
-    hotPotatoCfg: { dur: 10, penalty: 'out', points: 3 }, hiveMindCfg: { cat: 'misc', dur: 30 },
+    hotPotatoCfg: { dur: 10, penalty: 'out', points: 3 }, hiveMindCfg: { cat: 'misc', dur: 30 }, photoGuessCfg: { cat: 'random', dur: 30 },
     excludedQuestionIds: excludedQuestionIds(),
     sessionId: uid(), lastFx: null, tournament: null, sentAt: Date.now(), displayCount: 0,
     buzzer: { enabled: false, open: false, winnerId: null, winnerName: '', winnerEmoji: '', roundId: 0, openedAt: null, winnerAt: null },
@@ -1874,6 +1897,13 @@ function modAction(from, data) {
       if ([20,30,45].includes(Number(data.dur))) cfg.dur = Number(data.dur);
       pushState(); return;
     }
+    case 'set-photoguess': {
+      if (S.phase !== 'lobby') return;
+      const cfg = photoGuessCfg();
+      if ((D.PHOTO_CATS || []).some(c => c.id === data.cat)) cfg.cat = data.cat;
+      if ([20,30,45].includes(Number(data.dur))) cfg.dur = Number(data.dur);
+      pushState(); return;
+    }
     case 'hot-decision': return hotDecisionAction(from, data);
     case 'hive-merge': return hiveMergeAction(from, data);
     case 'trap-decision': return trapDecisionAction(from, data);
@@ -1921,7 +1951,7 @@ function modAction(from, data) {
       return revealRound();
     }
     case 'accept-guess': {
-      if (!g || !['draw','forbidden'].includes(g.mech) || g.sub !== 'play' || g.scored || g.winnerId) return;
+      if (!g || !['draw','forbidden','photoguess'].includes(g.mech) || g.sub !== 'play' || g.scored || g.winnerId) return;
       if (from === g.actorId) return reject('صاحب الدور ما يقبل التخمينات بنفسه');
       if (g.endsAt && Date.now() > g.endsAt + 1500) return reject('انتهى وقت الجولة');
       if (H.modLocks[lockKey]) return reject('قُبل تخمين لهذه الجولة أصلًا');
@@ -1929,7 +1959,10 @@ function modAction(from, data) {
       if (!guess || data.pid === g.actorId) return reject('التخمين غير موجود');
       H.modLocks[lockKey] = { from, at: Date.now() };
       const remain = Math.max(0, ((g.endsAt || Date.now()) - Date.now()) / 1000);
-      g.winnerId = data.pid; g.winPts = 3 + Math.round(remain / (g.dur || 60) * 5);
+      guess.ok = true;
+      g.winnerId = data.pid; g.winPts = g.mech === 'photoguess'
+        ? Math.max(3, Math.round(3 + remain / (g.dur || 30) * 7))
+        : 3 + Math.round(remain / (g.dur || 60) * 5);
       g.winnerAt = Date.now(); g.acceptedGuess = { text: data.text, by: from };
       return revealRound();
     }
@@ -2977,7 +3010,7 @@ function tournamentHtml(compact) {
       ${isHost ? '<button class="tool-btn" onclick="MG.endTournament()">إنهاء البطولة</button>' : ''}
     </div>
     <div class="lb" style="margin-top:10px">${rows.map((p, i) => `<div class="lb-row ${i === 0 ? 'first' : ''}">
-      <span class="rank num">${i + 1}</span><span style="font-size:1.4rem">${p.emoji}</span>
+      <span class="rank num">${i + 1}</span>${playerAvatarHtml(p,'lb-avatar')}
       <span class="nm">${esc(p.name)}${p.id === me.id ? ' (أنت)' : ''}${t.armedDouble[p.id] ? ' <span class="badge amber">×٢ مفعّلة</span>' : ''}${t.frozen[p.id] ? ' <span class="badge blue">🧊 مجمّد</span>' : ''}</span>
       <b class="num">${fmtPts(p.tScore)}</b></div>`).join('')}</div>
     ${t.played.length ? `<p class="muted small">انلعبت: ${t.played.map(g => esc(g.title)).join(' ← ')}</p>` : ''}
@@ -3002,7 +3035,7 @@ function tournamentPodiumHtml() {
   lines.push(`🏆 الألعاب: ${t.played.map(g => g.title).join('، ')}`);
   ui._summary = { title: 'بطولة المجلس', lines };
   return `<h1 class="center">بطل المجلس</h1>
-    ${champ ? `<div class="podium"><div class="pod p1"><div class="medal">👑</div><div class="em">${champ.emoji}</div>
+    ${champ ? `<div class="podium"><div class="pod p1"><div class="medal">👑</div><div class="em">${playerAvatarHtml(champ,'podium-avatar')}</div>
       <div><b>${esc(champ.name)}</b></div><div class="num" style="font-size:1.6rem;font-weight:800">${fmtPts(champ.tScore)}</div>
       <div class="small" style="color:var(--amber);font-weight:700">بطل بطولة المجلس</div></div></div>` : ''}
     ${tournamentHtml(true)}
@@ -3026,7 +3059,7 @@ function toggleBuzzer() {
   toast(S.buzzer.enabled ? '🔔 جرس الأسرع مفعّل — أول من يضغط «أنا!» يفوز' : '🔕 أُوقف جرس الأسرع');
 }
 function reopenBuzzer() { if (!isHost || !S) return; ensureStats(); S.buzzer.enabled = true; resetBuzzer(); pushState(); }
-const FAST_MECHS = ['five','emoji','photo','closest','auction','draw','forbidden','majority'];
+const FAST_MECHS = ['five','emoji','photo','photoguess','closest','auction','draw','forbidden','majority'];
 function buzzerWrapHtml() { return `<div data-buzzer>${buzzerHtml()}</div>`; }
 function buzzerHtml() {
   if (!S || !S.buzzer || !S.buzzer.enabled) return '';
@@ -3051,7 +3084,7 @@ function gameIconHtml(g, cls) {
   if (!g) return '🎲';
   const id = g.mech || g.id;
   if (!GAME_ICON_IDS.has(id)) return g.icon || '🎲';
-  return `<img class="${cls || 'game-ic-img'}" src="games/${id}.webp?v=77" alt="" width="256" height="256" decoding="async" loading="lazy" onerror="this.outerHTML='${g.icon || '🎲'}'">`;
+  return `<img class="${cls || 'game-ic-img'}" src="games/${id}.webp?v=78" alt="" width="256" height="256" decoding="async" loading="lazy" onerror="this.outerHTML='${g.icon || '🎲'}'">`;
 }
 function mechOf(g) { return g.mech || g.id; }
 function pickPrompt(gameId, bank) {
@@ -3094,7 +3127,8 @@ function startGame(gameId) {
   clearSnapshot();
   finalizePlayedRound();
   beginPlayedRound(g.title, gameId === 'letters' ? [...lettersCfg().cats]
-    : gameId === 'hivemind' ? [hiveCat(hiveMindCfg().cat).title] : [g.cat], [gameId]);
+    : gameId === 'hivemind' ? [hiveCat(hiveMindCfg().cat).title]
+    : gameId === 'photoguess' ? [photoCat(photoGuessCfg().cat).title] : [g.cat], [gameId]);
   syncExcluded();
   statGame(gameId, g.title);
   if (S.tournament && S.tournament.active) {
@@ -3209,6 +3243,16 @@ function setupRound() {
     base.cat = cat.id; base.catTitle = cat.title;
     base.dur = cfg.dur;
     base.hive = null; // المجموعات تُبنى عند الكشف فقط؛ الإجابات عند المضيف سرًا
+  } else if (mech === 'photoguess') {
+    const cfg = photoGuessCfg();
+    let pool = photoPool(cfg.cat);
+    if (!pool.length) pool = photoPool('random');
+    const item = pickPrompt('photoguess:' + cfg.cat, pool);
+    base.prompt = 'وش في الصورة؟ 🖼️'; base.guesses = []; base.roundId = base.instanceId;
+    base.cfg = { cat: cfg.cat, dur: cfg.dur }; base.dur = cfg.dur;
+    base.photo = item ? { img: item.img, cat: item.cat, catTitle: photoCat(item.cat).title,
+      catIcon: photoCat(item.cat).icon } : null;
+    H.secret = item ? { answer: item.name, alts: [item.name, ...(item.aliases || [])] } : {};
   } else if (mech === 'draw' || mech === 'forbidden') {
     const actor = players[(round - 1) % players.length];
     base.actorId = actor.id; base.guesses = []; base.img = null; base.clues = [];
@@ -3267,6 +3311,7 @@ function gameAction(type, from, data) {
   const isParticipant = !g.participants || g.participants.includes(from);
   if (g.mech === 'letters' && type === 'letters-submit') return lettersSubmitAction(from, data || {});
   if (g.mech === 'letters' && type === 'letters-toggle') return lettersToggleAction(from, data || {});
+  if (g.mech === 'letters' && type === 'letters-vote') return lettersVoteAction(from, data || {});
   if (g.mech === 'letters' && type === 'letters-help') return lettersHelpAction(from, data || {});
   if (g.mech === 'lettertrap' && type === 'answer' && data.draft) {
     if (!isParticipant || g.sub !== 'play') return;
@@ -3283,7 +3328,7 @@ function gameAction(type, from, data) {
     if (!isParticipant) return;
     if (g.endsAt && Date.now() > g.endsAt + 1500) return; // بعد الوقت بمهلة شبكة قصيرة
     if (['who','truthlie','out'].includes(g.mech)) return; // ألعاب تصويت لا إجابة نصية
-    if (g.mech === 'draw' || g.mech === 'forbidden') return guessAction(from, data.text);
+    if (g.mech === 'draw' || g.mech === 'forbidden' || g.mech === 'photoguess') return guessAction(from, data.text);
     if (g.mech === 'photo') { if (!/^data:image\/(jpeg|png|webp|svg\+xml);base64,[A-Za-z0-9+/=]+$/.test(String(data.value || '')) || String(data.value).length > 400000) return; }
     else if (data.value == null || String(data.value).trim() === '') return; // إجابة فارغة لا تُحسب
     if (g.mech === 'auction' || g.mech === 'closest') {
@@ -3366,12 +3411,17 @@ function guessAction(from, text) {
   const p = playerById(from);
   const SYN = { 'هاتف': ['جوال','تلفون'], 'طائرة': ['طيارة'], 'سيارة': ['عربية'], 'قهوة': ['قهوه'], 'شاطئ': ['بحر'], 'أسد': ['ليث'], 'جمل': ['بعير'] };
   const gk = x => normLetters(x).replace(/^ال/, '').replace(/ /g, '');
-  if (gk(t) === gk(H.secret.word) || (SYN[H.secret.word] || []).some(a => gk(t) === gk(a))) {
+  const isPhoto = g.mech === 'photoguess';
+  const answerWord = isPhoto ? H.secret.answer : H.secret.word;
+  const photoHit = isPhoto && (H.secret.alts || [answerWord]).some(a => hiveKey(t) === hiveKey(a));
+  if (photoHit || (!isPhoto && (gk(t) === gk(answerWord) || (SYN[answerWord] || []).some(a => gk(t) === gk(a))))) {
     // v75: التخمين الصحيح نفسه يظهر في قائمة التخمينات بعلامة ✅ فلا يبدو مفقودًا
     g.guesses.push({ id: uid(), n: (g.guessSeq = (g.guessSeq || 0) + 1), pid: from,
       name: p ? p.name : 'لاعب', emoji: p ? p.emoji : '🙂', text: t, ok: true });
     const remain = Math.max(0, (g.endsAt - Date.now()) / 1000);
-    const pts = 3 + Math.round(remain / g.dur * 5);
+    // تحدي الصور: ١٠ نقاط والصورة مموّهة تنقص مع الوضوح حتى ٣
+    const pts = isPhoto ? Math.max(3, Math.round(3 + remain / g.dur * 7))
+      : 3 + Math.round(remain / g.dur * 5);
     g.winnerId = from; g.winPts = pts; g.winnerAt = Date.now(); // لحظة وصول أول صح للمضيف
     return revealRound(); // تقفل الجولة فورًا عند الكل
   }
@@ -3424,7 +3474,7 @@ function lettersSubmitAction(from, data) {
   if (data.draft) return; // حفظ تلقائي صامت: لا عدّاد ولا بث، حتى لا تضيع الإجابات إن ضاع الـflush
   H.answerAt = H.answerAt || {}; H.answerAt[from] = Date.now();
   if (!g.submitted.includes(from)) g.submitted.push(from);
-  const filledAll = (H.answers[from] || []).every(t => lettersValid(t, g.letter)); // ستوب يشترط كلمات تبدأ بالحرف فعلًا
+  const filledAll = (H.answers[from] || []).every(t => lettersPrelim(t, g.letter)); // ستوب: كل إجابات الضاغط مقبولة مبدئيًا عند المضيف
   if (g.sub === 'play' && data.stop && g.cfg && g.cfg.stop && filledAll)
     return beginLettersCollect('stop', from);
   if (g.sub === 'collect' && allSubmitted()) return judgeLetters();
@@ -3488,7 +3538,7 @@ function judgeLetters() {
       entries.push({ pid, name: p ? p.name : 'لاعب', emoji: p ? p.emoji : '🙂',
         cat, catIdx, text, key: lettersKey(text), valid, accepted: judged.accepted,
         pending: !!judged.pending, verdict: judged.verdict, reason: judged.reason,
-        decidedBy: null, duplicate: false, pts: 0 });
+        decidedBy: null, duplicate: false, pts: 0, votes: {} });
     });
   });
   g.judge = { entries, delta: {}, mult: 1 };
@@ -3533,6 +3583,40 @@ function lettersHelpAction(from, data) {
   pushState(); // helpUsed عام (أي فئة فقط، بلا الكلمة) حتى يبقى الزر مقفلًا بعد تحديث
   scheduleHostSync(true);
 }
+function applyLettersJudge() {
+  const g = S.game;
+  const delta = recomputeLettersJudge(g);
+  const mult = applyScores(delta, { replace: true });
+  if (g.judge) g.judge.mult = mult;
+  if (g.reveal) { g.reveal.delta = delta; g.reveal.mult = mult;
+    g.reveal.rows.forEach(r => { const pl = S.players.find(x => `${x.emoji} ${x.name}` === r.label);
+      if (pl) r.pts = delta[pl.id] || 0; });
+    g.reveal.rows.sort((a, b) => b.pts - a.pts); }
+  pushState();
+}
+function lettersVoteAction(from, data) {
+  const g = S.game;
+  if (!g || g.mech !== 'letters' || g.sub !== 'reveal' || !g.judge) return;
+  if (data.roundId && g.roundId && data.roundId !== g.roundId) return;
+  const e = g.judge.entries[Number(data.idx)];
+  if (!e || !e.pending || e.pid === from) return; // صاحب الإجابة لا يصوّت لنفسه
+  const pool = (g.participants && g.participants.length ? g.participants : S.players.map(p => p.id))
+    .filter(id => id !== e.pid && playerById(id));
+  if (!pool.includes(from)) return;
+  e.votes = e.votes || {}; e.votes[from] = !!data.accepted;
+  const yes = Object.values(e.votes).filter(Boolean).length;
+  const no = Object.values(e.votes).length - yes;
+  // أغلبية حاسمة: تجاوز نصف المؤهلين، أو اكتمل التصويت بلا تعادل.
+  // التعادل أو غياب التصويت: يبقى معلّقًا ويحسمه المضيف بأزراره.
+  if (yes * 2 > pool.length || (yes + no >= pool.length && yes > no)) {
+    e.accepted = true; e.pending = false; e.decidedBy = 'vote';
+    e.reason = `✅ صح بتصويت اللاعبين (${yes}–${no})`;
+  } else if (no * 2 > pool.length || (yes + no >= pool.length && no > yes)) {
+    e.accepted = false; e.pending = false; e.decidedBy = 'vote';
+    e.reason = `❌ غلط بتصويت اللاعبين (${yes}–${no})`;
+  } else e.reason = `❓ تصويت اللاعبين (${yes}–${no})`;
+  applyLettersJudge();
+}
 function lettersToggleAction(from, data) {
   const g = S.game;
   if (!isAnyHostId(from)) return; // تعديل سريع للمضيفين فقط (حتى 5)
@@ -3542,15 +3626,9 @@ function lettersToggleAction(from, data) {
   if (!e || !e.text) return; // المضيف يقدر يقبل يدويًا حتى لو أخطأ التطبيع/الحرف
   e.accepted = !!data.accepted; e.decidedBy = from; e.pending = false;
   e.reason = e.accepted ? '✅ صح بقرار المضيف' : '❌ غلط بقرار المضيف';
-  const delta = recomputeLettersJudge(g);
   // تعديل المضيف يعيد كتابة قيد الجولة نفسه في السجل ويبث المجاميع الجديدة،
   // لا زيادة/نقصان فوق القديم عند أي جوال.
-  const mult = applyScores(delta, { replace: true });
-  if (g.reveal) { g.reveal.delta = delta;
-    g.reveal.rows.forEach(r => { const pl = S.players.find(x => `${x.emoji} ${x.name}` === r.label);
-      if (pl) r.pts = delta[pl.id] || 0; });
-    g.reveal.rows.sort((a, b) => b.pts - a.pts); }
-  pushState();
+  applyLettersJudge();
 }
 
 // ---------- «ممنوع الحرف»: فحص واعتماد زلّة ----------
@@ -4145,6 +4223,12 @@ function revealRound() {
       delta[pid] = speed + votes;
       rows.push({ label: name(pid), detail: `سرعة ${speed} + أصوات ${voteCounts[pid] || 0}`, pts: speed + votes, img: H.answers[pid] });
     });
+  } else if (mech === 'photoguess') {
+    if (g.winnerId) delta[g.winnerId] = g.winPts;
+    rows.push({ label: g.winnerId ? `خمّنها ${name(g.winnerId)} 🎉` : 'ما أحد خمّنها!',
+      detail: `الصورة: ${H.secret.answer || ''} · فئة ${g.photo ? g.photo.catTitle : ''}`,
+      pts: g.winPts || 0, img: g.photo ? g.photo.img : '' });
+    g.revealNote = `الصورة: ${H.secret.answer || ''}`;
   } else if (mech === 'draw' || mech === 'forbidden') {
     if (g.winnerId) { delta[g.winnerId] = g.winPts; delta[g.actorId] = Math.ceil(g.winPts / 2); }
     rows.push({ label: g.winnerId ? `خمّنها ${name(g.winnerId)} 🎉` : 'ما أحد خمّنها!', detail: `الكلمة: ${H.secret.word}`, pts: g.winPts || 0 });
@@ -4557,7 +4641,7 @@ const gameSearchNorm = s => norm(s).replace(/ؤ/g, 'و').replace(/ئ/g, 'ي').re
 // أسماء الرقائق قصيرة حتى تسع شبكة متساوية بسطرين على الجوال (v53)؛
 // الاسم الكامل للتصنيف باقٍ في cat ببيانات كل لعبة.
 // أيقونات التصنيف صور عبدالله (v58) بدل الإيموجي، والإيموجي بديل عند فشل التحميل
-const GAME_CATS = [['all', 'الكل', '⭐', 'cat-all'], ['words', 'كلمات', '🔤', 'cat-words'],
+const GAME_CATS = [['all', 'الكل', '⭐', 'cat-all'], ['words', 'كلمات', '✍️', 'cat-words'],
   ['art', 'رسم', '🎨', 'cat-draw'], ['quiz', 'أسئلة', '🏆', 'cat-questions'],
   ['bluff', 'خداع', '🕵️', 'cat-deception'], ['speed', 'سرعة', '⏱️', 'cat-speed'],
   ['majlis', 'مجلس', '🤝', 'cat-majlis']];
@@ -4575,7 +4659,7 @@ function gameSearchText(g) {
   return _gameSearchText.get(k);
 }
 const catChipHtml = (k, t, n, sel, attr, fn, em, ic) =>
-  `<button class="filter-btn cat-chip ${sel ? 'sel' : ''}" ${attr}="${k}" aria-pressed="${!!sel}" onclick="MG.${fn}('${k}')"><img class="cat-chip-img" src="icons/${ic}.webp?v=77" alt="" width="192" height="192" decoding="async" onerror="this.outerHTML='<span class=\'cat-chip-em\' aria-hidden=\'true\'>${em}</span>'"><span>${t}</span> <span class="filter-count num">(${n})</span></button>`;
+  `<button class="filter-btn cat-chip ${sel ? 'sel' : ''}" ${attr}="${k}" aria-pressed="${!!sel}" onclick="MG.${fn}('${k}')"><img class="cat-chip-img" src="icons/${ic}.webp?v=78" alt="" width="192" height="192" decoding="async" onerror="this.outerHTML='<span class=\'cat-chip-em\' aria-hidden=\'true\'>${em}</span>'"><span>${t}</span> <span class="filter-count num">(${n})</span></button>`;
 // قائمة الألعاب المعروضة: فلتر تصنيف + بحث فوري + تثبيت آخر لعبة
 function shownGames() {
   const all = [...D.GAMES, ...((S && S.generated) || [])];
@@ -4594,7 +4678,7 @@ function navHtml() {
   if (!S || isSpectator() || ui.tv || ui.screen === 'home') return '';
   if (!['lobby', 'podium', 'board-podium', 'tournament-podium'].includes(S.phase)) return '';
   const tab = (id, icon, label) => {
-    const ic = `<img class="app-nav-img" src="icons/tab-${id === 'react' ? 'reactions' : id}.webp?v=77" alt="" width="192" height="192" decoding="async" onerror="this.outerHTML='<span class=\'app-nav-ic\'>${icon}</span>'">`;
+    const ic = `<img class="app-nav-img" src="icons/tab-${id === 'react' ? 'reactions' : id}.webp?v=78" alt="" width="192" height="192" decoding="async" onerror="this.outerHTML='<span class=\'app-nav-ic\'>${icon}</span>'">`;
     const on = S.phase === 'lobby' ? ui.navTab === id
       : id === 'react' ? !!ui.reactOpen
       : id === 'more' ? !!ui.moreOpen
@@ -4639,12 +4723,12 @@ function headerHtml() {
     ? `<button type="button" class="chip code-chip num" onclick="MG.openRoomCode()" title="كود الغرفة — اضغط لفتح بطاقة الدعوة" aria-label="كود الغرفة ${esc(S.code)}، افتح بطاقة الدعوة">${esc(S.code)}${metaIcon('copy')}</button>`
     : `<button type="button" class="chip code-chip code-chip-masked" onclick="MG.openRoomCode()" title="إظهار كود الغرفة" aria-label="كود الغرفة مخفي، اضغط للإظهار"><span aria-hidden="true">••••</span><span class="code-eye" aria-hidden="true">👁️</span></button>`;
   if (isSpectator()) return `<div class="header tv display-header"><div class="header-in">
-    <span class="header-start"><img class="app-icon sm" width="36" height="36" src="icons/icon-192.png?v=77" alt="" aria-hidden="true" decoding="async">${codeBtn}</span>
+    <span class="header-start"><img class="app-icon sm" width="36" height="36" src="icons/icon-192.png?v=78" alt="" aria-hidden="true" decoding="async">${codeBtn}</span>
     <span class="header-mid">${conn}<span class="chip display-chip">شاشة عرض فقط</span></span>
     <span class="header-end">${presenceBarHtml()}<button class="tool-btn fullscreen-btn" onclick="MG.fullscreen()">ملء الشاشة</button></span>
   </div></div>`;
   return `<div class="header ${ui.tv ? 'tv' : ''}"><div class="header-in">
-    <span class="header-start"><img class="app-icon sm" width="36" height="36" src="icons/icon-192.png?v=77" alt="" aria-hidden="true" decoding="async">${codeBtn}</span>
+    <span class="header-start"><img class="app-icon sm" width="36" height="36" src="icons/icon-192.png?v=78" alt="" aria-hidden="true" decoding="async">${codeBtn}</span>
     <span class="header-mid header-status">${conn}${presenceBarHtml()}</span>
     <span class="header-end">
       ${amAnyHost() ? `<button class="tool-btn games-btn ${S.phase === 'lobby' ? 'on' : ''}" onclick="MG.goToLobby()" title="العودة لاختيار الألعاب دون تفكيك الغرفة أو فقدان الجولة">الألعاب</button>` : ''}
@@ -5047,7 +5131,7 @@ function homePreviewSheetHtml() {
 }
 function homeHtml() {
   if (isSpectator()) return `<div class="wrap tv display-stage display-home">${alertSlotHtml()}
-    <div class="hero"><img class="app-icon lg" src="icons/icon-192.png?v=77" alt="أيقونة ألعاب المجلس الجماعية" decoding="async" fetchpriority="high">
+    <div class="hero"><img class="app-icon lg" src="icons/icon-192.png?v=78" alt="أيقونة ألعاب المجلس الجماعية" decoding="async" fetchpriority="high">
       <h1>شاشة التلفزيون</h1>
       <p class="muted">شاشة عرض فقط — ما تنحسب كلاعب ولا تحتاج اسمًا أو إيموجي</p></div>
     ${ui.joinError ? `<div class="card center" style="border-color:var(--red)">${esc(ui.joinError)}</div>` : ''}
@@ -5063,10 +5147,10 @@ function homeHtml() {
   const sv = savedRoom(), bak = hostBackup();
   return `<div class="wrap home-wrap home-simple">${alertSlotHtml()}
     <div class="home-hero-compact">
-      <img class="app-icon home-hero-icon" src="icons/icon-192.png?v=77" alt="أيقونة ألعاب المجلس الجماعية" decoding="async" fetchpriority="high">
+      <img class="app-icon home-hero-icon" src="icons/icon-192.png?v=78" alt="أيقونة ألعاب المجلس الجماعية" decoding="async" fetchpriority="high">
       <div class="home-hero-text">
         <h1>ألعاب المجلس الجماعية</h1>
-        <p class="hero-sub">17 لعبة جماعية · بدون تسجيل ${seasonBadgeHtml()}</p>
+        <p class="hero-sub">${D.GAMES.length} لعبة جماعية · بدون تسجيل ${seasonBadgeHtml()}</p>
       </div>
     </div>
     ${ui.waiting ? `<div class="card center home-alert"><div class="waiting"><span class="dot"></span> جارٍ الاتصال بالغرفة <span class="num">${esc(ui.code.toUpperCase())}</span>...</div></div>` : ''}
@@ -5132,7 +5216,7 @@ function homeHtml() {
     ${ui.showPlayed ? playedRoundsHtml() : ''}
     <section class="home-games" aria-label="معاينة الألعاب">
       <button type="button" class="home-games-toggle" onclick="MG.toggleHomeGames()" aria-expanded="${!!ui.homeGamesOpen}">
-        <span>🎮 شوف الألعاب الـ17</span>
+        <span>🎮 شوف الألعاب الـ${D.GAMES.length}</span>
         <span class="muted small">اختيار اللعبة داخل الغرفة</span>
         <span class="home-games-chev" aria-hidden="true">${ui.homeGamesOpen ? '▲' : '▼'}</span>
       </button>
@@ -5269,6 +5353,7 @@ function lobbyRestHtml(ready, filters, shown, roomCard) {
   ${!ui.briefFor && S.selected === 'spotlie' ? spotLieSettingsHtml('lobby') : ''}
   ${!ui.briefFor && S.selected === 'hotpotato' ? hotPotatoSettingsHtml('lobby') : ''}
   ${!ui.briefFor && S.selected === 'hivemind' ? hiveMindSettingsHtml('lobby') : ''}
+  ${!ui.briefFor && S.selected === 'photoguess' ? photoGuessSettingsHtml('lobby') : ''}
   </section>
   `}
   ${screens ? '</div>' : ''}${scr('standings')}
@@ -5375,6 +5460,7 @@ function renderSheetInner() {
     ${g.id === 'spotlie' ? spotLieSettingsHtml('brief') : ''}
     ${g.id === 'hotpotato' ? hotPotatoSettingsHtml('brief') : ''}
     ${g.id === 'hivemind' ? hiveMindSettingsHtml('brief') : ''}
+    ${g.id === 'photoguess' ? photoGuessSettingsHtml('brief') : ''}
     ${g.generated && !g.saved ? `<div class="row" style="margin-top:14px;justify-content:center">
       <button class="btn sm ghost" onclick="MG.regen()">إعادة توليد</button>
       <button class="btn sm ghost" onclick="MG.saveGen()">حفظ في قائمة الغرفة</button></div>` : ''}
@@ -5497,7 +5583,7 @@ function hotStatusHtml(g) {
     const dead = (hot.dead || []).includes(pid), inn = playerInSite(p);
     const cur = hot.currentId === pid && g.sub === 'play';
     const label = dead ? '💥 خرج' : !inn ? 'برا الموقع' : cur ? '💣 عنده العدّاد!' : '⏳ ينتظر';
-    return `<span class="chip letters-status-chip ${inn && !dead ? '' : 'out-player'} ${cur ? 'hot-current-chip' : ''}">${p.emoji} ${esc(p.name)} ${label}</span>`;
+    return `<span class="chip letters-status-chip ${inn && !dead ? '' : 'out-player'} ${cur ? 'hot-current-chip' : ''}">${playerAvatarHtml(p,'chip-avatar')} ${esc(p.name)} ${label}</span>`;
   }).join('');
 }
 function hotAnswersHtml(g) {
@@ -5564,7 +5650,7 @@ function hiveStatusHtml(g) {
   const pool = g.participants ? S.players.filter(p => g.participants.includes(p.id)) : S.players;
   return pool.map(p => {
     const done = g.submitted.includes(p.id), inn = playerInSite(p);
-    return `<span class="chip letters-status-chip ${inn ? '' : 'out-player'}">${p.emoji} ${esc(p.name)} ${done ? '✅ خلّص!' : inn ? '✍️ يكتب...' : 'برا الموقع'}</span>`;
+    return `<span class="chip letters-status-chip ${inn ? '' : 'out-player'}"${playerAvatarHtml(p,'chip-avatar')} ${esc(p.name)} ${done ? '✅ خلّص!' : inn ? '✍️ يكتب...' : 'برا الموقع'}</span>`;
   }).join('');
 }
 function hiveRevealHtml(g) {
@@ -5624,7 +5710,7 @@ function spotStatusHtml() {
     const done = g.submitted.includes(p.id), inn = playerInSite(p);
     const label = g.sub === 'write' ? (done ? '✅ خلّص!' : inn ? '✍️ يكتب...' : 'برا الموقع')
       : (done ? 'صوّت ✅' : inn ? 'ينتظر ⏳' : 'برا الموقع');
-    return `<span class="chip letters-status-chip ${inn ? '' : 'out-player'}">${p.emoji} ${esc(p.name)} ${label}</span>`;
+    return `<span class="chip letters-status-chip ${inn ? '' : 'out-player'}">${playerAvatarHtml(p,'chip-avatar')} ${esc(p.name)} ${label}</span>`;
   }).join('');
 }
 function spotWriteHtml(g) {
@@ -5693,9 +5779,9 @@ function lettersSettingsHtml(where) {
   const cfg = lettersCfg();
   const allCats = [...LETTER_CATS_DEFAULT, ...LETTER_CATS_OPTIONAL, ...cfg.cats.filter(c => !LETTER_CATS_DEFAULT.includes(c) && !LETTER_CATS_OPTIONAL.includes(c))];
   if (!isHost || ui.tv || isSpectator())
-    return `<div class="card letters-settings"><h3>🔤 إعدادات الجولة</h3>
+    return `<div class="card letters-settings"><h3>✍️ إعدادات الجولة</h3>
       <p class="muted">الجولات: <span class="num">${S.rounds}</span> · ${cfg.stop ? '🛑 ستوب! أول من يخلص يوقف الجولة' : `${metaIcon('clock')} <span class="num">${cfg.dur}</span> ثانية`} · الفئات: ${cfg.cats.map(esc).join('، ')}</p></div>`;
-  return `<div class="card letters-settings"><h3>🔤 إعدادات «اسم حيوان جماد»</h3>
+  return `<div class="card letters-settings"><h3>✍️ إعدادات «اسم حيوان جماد»</h3>
     ${roundsSegHtml(where)}
     <label class="lbl" style="margin-top:0">مدة الجولة</label>
     <div class="seg">${[45,60,90].map(n => `<button class="${!cfg.stop && cfg.dur === n ? 'sel' : ''}" onclick="MG.setLettersDur(${n})"><span class="num">${n}</span> ثانية</button>`).join('')}
@@ -5711,7 +5797,7 @@ function lettersSettingsHtml(where) {
     </div>
     <label class="checkline"><input type="checkbox" ${cfg.excludeHard ? 'checked' : ''}
       onchange="MG.toggleLettersHard(this.checked)"> استبعد الحروف الصعبة (ظ، ذ، ث)</label>
-    <p class="muted small">الحرف يظهر بشاشة «تجهّز!» ثم تبدأ الجولة للكل معًا، ولا يتكرر في نفس الجلسة. الفريدة ١٠ نقاط والمكررة ٥. زر «💡 مساعدة · ١٠» يكشف مثالًا صحيحًا ويخصم ١٠ من نقاط الجولة (مرة لكل فئة). التصحيح تلقائي للفئات المعروفة ومنها فعل/أكلة/لون، والكلمة غير المعروفة والفئات المخصصة يراجعها المضيف.</p>
+    <p class="muted small">الحرف يظهر بشاشة «تجهّز!» ثم تبدأ الجولة للكل معًا، ولا يتكرر في نفس الجلسة. الفريدة ١٠ نقاط والمكررة ٥. زر «💡 مساعدة · ١٠» يكشف مثالًا صحيحًا ويخصم ١٠ من نقاط الجولة (مرة لكل فئة). التصحيح تلقائي للفئات المعروفة ومنها فعل/أكلة/لون، والكلمة غير المعروفة والفئات المخصصة يحسمها تصويت اللاعبين بالأغلبية (والمضيف عند التعادل). وستوب لا يعمل إلا إذا كل إجاباتك تبدأ بالحرف وبلا تكرار عبثي.</p>
   </div>`;
 }
 function lettersStatusHtml() {
@@ -5721,7 +5807,7 @@ function lettersStatusHtml() {
   return `<span class="chip letters-progress-chip">تقدم اللعبة · انتهى <b class="num">${doneN}</b> من <b class="num">${pool.length}</b></span>` +
     pool.map(p => {
       const done = g.submitted.includes(p.id), inn = playerInSite(p);
-      return `<span class="chip letters-status-chip ${inn ? '' : 'out-player'}">${p.emoji} ${esc(p.name)} ${done ? '✅ انتهى' : (inn ? '✍️ يلعب' : 'برا الموقع')}</span>`;
+      return `<span class="chip letters-status-chip ${inn ? '' : 'out-player'}"${playerAvatarHtml(p,'chip-avatar')} ${esc(p.name)} ${done ? '✅ انتهى' : (inn ? '✍️ يلعب' : 'برا الموقع')}</span>`;
     }).join('');
 }
 function lettersRoundProgressHtml(g) {
@@ -5755,7 +5841,7 @@ function lettersCatCardHtml(g, cat, i, locked) {
   const usedHelp = !!helpWord || ((g.helpUsed && g.helpUsed[me.id]) || []).includes(i);
   const hint = meta ? meta.hint(g.letter) : 'اكتب «' + cat + '» يبدأ بحرف ' + letterName(g.letter);
   return `<div class="letter-card letter-card-${id || 'custom'}" data-letter-card="${i}">
-    <div class="letter-card-head"><span class="letter-card-cat">${meta ? meta.icon : '🔤'} ${esc(meta ? meta.label : cat)}</span>
+    <div class="letter-card-head"><span class="letter-card-cat">${meta ? meta.icon : '✍️'} ${esc(meta ? meta.label : cat)}</span>
       <button type="button" class="letter-help-btn" data-help-btn="${i}" ${usedHelp || locked ? 'disabled' : ''}
         onclick="MG.lettersHelp(${i},this)" aria-label="مساعدة ${esc(cat)} بخصم 10 نقاط"><span class="help-full">💡 مساعدة · <span class="num">10</span></span><span class="help-short">💡 <span class="num">10</span></span></button></div>
     <input class="field letters-input" id="letter-in-${i}" type="text" maxlength="40"
@@ -5821,7 +5907,7 @@ function lettersReviewHtml(g) {
       pts: (judge.delta[pid] || 0) * mult })).sort((a, b) => b.pts - a.pts);
   const pendingN = judge.entries.filter(e => e.pending).length;
   const badge = e => e.pending
-    ? '<span class="badge letters-badge pending">❓ بانتظار تصحيح المضيف</span>'
+    ? '<span class="badge letters-badge pending">❓ تصويت اللاعبين</span>'
     : !e.accepted || !(e.valid || e.decidedBy) || !e.pts
     ? '<span class="badge letters-badge bad">❌ 0</span>'
     : e.duplicate ? '<span class="badge letters-badge dup">🔁 +5</span>'
@@ -5831,18 +5917,30 @@ function lettersReviewHtml(g) {
     const e = judge.entries[idx];
     const cat = g.cats[catIdx] || '';
     if (!e) return `<div class="letters-review-cell"><div class="letters-review-cat">${esc(cat)}</div><div class="letters-cell-answer">—</div></div>`;
+    const votes = e.votes || {};
+    const yesN = Object.values(votes).filter(Boolean).length, noN = Object.values(votes).length - yesN;
+    const poolN = ((g.participants && g.participants.length ? g.participants : S.players.map(p => p.id))
+      .filter(id => id !== pid && playerById(id))).length;
+    const tieDone = yesN + noN >= poolN && yesN === noN;
+    const hostDecides = !e.pending || yesN + noN === 0 || tieDone; // المضيف: تعادل/لا تصويت، أو تعديل حكم محسوم
+    const canVote = e.pending && !ui.tv && !isSpectator() && pid !== me.id &&
+      (!g.participants || g.participants.includes(me.id));
     return `<div class="letters-review-cell ${e.pending ? 'pending-cell' : e.accepted && (e.valid || e.decidedBy) ? '' : 'rejected'}">
       <div class="letters-review-cat">${esc(cat)}</div>
       <div class="letters-cell-answer">${e.text ? esc(e.text) : '<span class="muted">— فارغة</span>'}</div>
       ${badge(e)}${e.reason ? `<div class="muted small letters-reason">${esc(e.reason)}</div>` : ''}
-      ${canEdit && e.text ? `<div class="judge-btns letters-edit-btns">
+      ${e.pending ? `<div class="judge-btns letters-vote-btns" role="group" aria-label="تصويت على إجابة ${esc(e.name)}">
+        <button type="button" class="tool-btn ${votes[me.id] === true ? 'armed' : ''}" ${canVote ? '' : 'disabled'} onclick="MG.voteLettersEntry(${idx},true)">👍 صح <span class="num">${yesN}</span></button>
+        <button type="button" class="tool-btn ${votes[me.id] === false ? 'armed' : ''}" ${canVote ? '' : 'disabled'} onclick="MG.voteLettersEntry(${idx},false)">👎 غلط <span class="num">${noN}</span></button>
+      </div>${tieDone ? '<div class="muted small">تعادل — يحسمها المضيف</div>' : ''}` : ''}
+      ${canEdit && e.text && hostDecides ? `<div class="judge-btns letters-edit-btns">
         <button type="button" class="tool-btn ${e.accepted && !e.pending ? 'armed' : ''}" onclick="MG.toggleLettersEntry(${idx},true)" aria-label="قبول إجابة ${esc(e.name)}">✅${e.pending ? ' صح' : ''}</button>
         <button type="button" class="tool-btn ${!e.accepted && !e.pending ? 'armed' : ''}" onclick="MG.toggleLettersEntry(${idx},false)" aria-label="رفض إجابة ${esc(e.name)}">❌${e.pending ? ' غلط' : ''}</button>
       </div>` : ''}</div>`;
   };
   return `<div class="review-head"><span>🧾 مراجعة حرف «${esc(g.letter)}»</span>${mult === 2 ? '<span class="badge amber">مضاعفة ×٢</span>' : ''}${g.revealNote ? `<span class="review-stop-note" data-letters-stop-banner role="status">${esc(g.revealNote)}</span>` : ''}</div>
-    <p class="review-how">✅ معروفة · ❌ مو من الفئة · ❓ يراجعها المضيف — فريدة <span class="num">+10</span> · مكررة <span class="num">+5</span> · مساعدة <span class="num">−10</span>${mult === 2 ? ' · تُضاعف ×٢' : ''}</p>
-    ${pendingN ? `<div class="review-pending" role="status">❓ <span class="num">${pendingN}</span> إجابة بانتظار تصحيح المضيف — احسمها للانتقال</div>` : ''}
+    <p class="review-how">✅ معروفة · ❌ مو من الفئة · ❓ تصويت اللاعبين (المضيف عند التعادل) — فريدة <span class="num">+10</span> · مكررة <span class="num">+5</span> · مساعدة <span class="num">−10</span>${mult === 2 ? ' · تُضاعف ×٢' : ''}</p>
+    ${pendingN ? `<div class="review-pending" role="status">❓ <span class="num">${pendingN}</span> إجابة بانتظار تصويت اللاعبين — تُحسم بالأغلبية للانتقال</div>` : ''}
     <div class="letters-review-cards" data-letters-review>
       ${pids.map(pid => { const p = playerById(pid) || { emoji: '🙂', name: 'لاعب' };
         return `<section class="card letters-review-card" aria-label="إجابات ${esc(p.name)}">
@@ -5857,14 +5955,14 @@ function lettersReviewHtml(g) {
     ${canEdit ? '<p class="review-how">✏️ للمضيف: عدّل أي حكم بأزرار صح/غلط — النقاط تتحدث فورًا</p>' : ''}
     <h3 class="section-title-sm">نقاط الجولة</h3>
     <div class="lb">${totals.map(({ p, pts }, i) => `<div class="lb-row ${i === 0 ? 'first' : ''}">
-      <span class="rank num">${i + 1}</span><span style="font-size:1.4rem">${p.emoji}</span>
+      <span class="rank num">${i + 1}</span>${playerAvatarHtml(p,'lb-avatar')}
       <span class="nm">${esc(p.name)}</span><b class="num">+${fmtPts(pts)}</b></div>`).join('')}</div>
     <h3 class="section-title-sm">لوحة الصدارة</h3>${leaderboardHtml()}
     ${amAnyHost() && !ui.tv && !isSpectator() ? `<button class="btn big" style="margin-top:16px" ${pendingN ? 'disabled' : ''} onclick="MG.next()">${pendingN ? '❓ احسم إجابات المراجعة أولًا' : g.round >= g.rounds ? 'شاشة التتويج' : 'الجولة التالية'}</button>`
-      : `<p class="muted center">${pendingN ? 'بانتظار تصحيح المضيف للإجابات المعلّمة ❓...' : 'بانتظار المضيف للجولة التالية...'}</p>`}`;
+      : `<p class="muted center">${pendingN ? 'بانتظار تصويت اللاعبين على الإجابات المعلّمة ❓ صوّتوا فوق...' : 'بانتظار المضيف للجولة التالية...'}</p>`}`;
 }
 function guessRowHtml(g, x, newest) {
-  return `<div class="guess-row${newest ? ' newest' : ''}"><span class="guess-who">${x.emoji} <b>${esc(x.name)}</b></span><span class="guess-text">${esc(x.text)}</span><span class="guess-mark" aria-label="${x.ok ? 'تخمين صحيح' : 'تخمين غير صحيح'}">${x.ok ? '✅' : '❌'}</span>${amAnyHost() && !ui.tv && !isSpectator() && g.sub === 'play' && x.pid ? `<button type="button" class="tool-btn guess-accept" onclick="MG.acceptGuess('${x.pid}',this)" data-guess-text="${esc(x.text)}">✅ قبول</button>` : ''}</div>`;
+  return `<div class="guess-row${newest ? ' newest' : ''}"><span class="guess-who">${playerAvatarHtml(playerById(x.pid) || { emoji: x.emoji },'guess-avatar')} <b>${esc(x.name)}</b></span><span class="guess-text">${esc(x.text)}</span><span class="guess-mark" aria-label="${x.ok ? 'تخمين صحيح' : 'تخمين غير صحيح'}">${x.ok ? '✅' : '❌'}</span>${amAnyHost() && !ui.tv && !isSpectator() && g.sub === 'play' && x.pid ? `<button type="button" class="tool-btn guess-accept" onclick="MG.acceptGuess('${x.pid}',this)" data-guess-text="${esc(x.text)}">✅ قبول</button>` : ''}</div>`;
 }
 function guessesHtml(g, cls) {
   // v75: كل التخمينات ظاهرة (أحدثها أولًا) في قائمة تنزلق — لا إخفاء صامت بعد الثامنة
@@ -5894,7 +5992,7 @@ function drawGuessesHtml(g) {
   const actor = playerById(g.actorId);
   return `<div class="draw-chat" data-guesses data-draw-guesses aria-live="polite" aria-label="التخمينات">
     <div class="draw-chat-scroll" data-draw-chat-scroll>
-      <div class="draw-chat-system">🎨 دور <b>${actor ? esc(actor.name) : 'الرسّام'}</b> يرسم — خمّنوا وش يرسم!</div>
+      <div class="draw-chat-system">${g.mech === 'photoguess' ? '🖼️ وش في الصورة؟ توضح شوي شوي!' : `🎨 دور <b>${actor ? esc(actor.name) : 'الرسّام'}</b> يرسم — خمّنوا وش يرسم!`}</div>
       ${all.map((x, i) => guessRowHtml(g, x, i === all.length - 1)).join('')}
       ${all.length ? '' : '<div class="guess-row guess-empty">لسا ما فيه تخمينات — اكتب أول تخمين!</div>'}
     </div></div>`;
@@ -5905,12 +6003,12 @@ function drawIconBarHtml(g) {
   return `<div class="draw-icon-bar" role="toolbar" aria-label="أدوات سريعة">
     ${btn('ic-react', 'MG.toggleReactions()', 'التفاعلات', '😂')}
     ${btn('ic-sound', 'MG.toggleMute()', ui.muted ? 'تشغيل الصوت' : 'كتم الصوت', ui.muted ? '🔇' : '🔊')}
-    ${btn('ic-info', 'MG.toggleDrawInfo()', 'معلومات وتلميح', 'ℹ️')}
+    ${btn('ic-info', 'MG.toggleDrawInfo()', 'معلومات وتلميح', '💡')}
     ${amAnyHost() ? btn('ic-host', 'MG.toggleMore()', 'أدوات المضيف', '🛠️')
                   : btn('ic-more', 'MG.toggleMore()', 'المزيد والخروج', '⋯')}
   </div>
   ${ui.drawInfoOpen ? `<div class="draw-info-panel" role="status">
-    <b>ℹ️ كيف تلعب؟</b> الرسّام يرسم كلمته دون كتابتها، وأول تخمين صحيح يقفل الجولة ويكسب نقاط سرعة.
+    <b>💡 كيف تلعب؟</b> الرسّام يرسم كلمته دون كتابتها، وأول تخمين صحيح يقفل الجولة ويكسب نقاط سرعة.
     ${g.wordLen ? `تلميح: الكلمة <b class="num">${g.wordLen}</b> حروف.` : ''}
     الجولة <b class="num">${g.round}</b> من <b class="num">${g.rounds}</b>${g.final ? ' · الأخيرة ×٢' : ''}.
   </div>` : ''}`;
@@ -5937,10 +6035,11 @@ function nowHintHtml(g) {
     hivemind: mine ? 'وصل جوابك سرًا ✅' : 'اكتب أول جواب يخطر ببال الكل 🧠',
     lettertrap: mine ? 'وصلت جملتك ✅' : 'جملة كاملة دون الحرف الممنوع ⛔',
     photo: g.sub === 'vote' ? 'صوّت لأفضل صورة ⭐' : (mine ? 'وصلت صورتك ✅' : 'صوّر المطلوب حولك بسرعة 📸'),
-    letters: 'عبّئ الفئات بكلمات تبدأ بحرف الجولة 🔤',
+    letters: 'عبّئ الفئات بكلمات تبدأ بحرف الجولة ✍️',
     spotlie: g.sub === 'write' ? 'اكتب حقيقتين وفبركة وحدّد الفبركة سرًا 🎭' : 'صوّت على الجملة المفبركة 🎭',
     hotpotato: g.hot && g.hot.currentId === me.id ? 'العدّاد عندك! جاوب ومرّره قبل ما ينفجر 💣' : 'العدّاد يلف بين المجلس — جهّز جوابك 💣',
     draw: g.actorId === me.id ? 'ارسم كلمتك دون ما تكتبها 🎨' : 'خمّن وش يرسم صاحبك 🎨',
+    photoguess: 'الصورة توضح مع الوقت — أسرع تخمين صحيح يكسب أكثر 🖼️',
     forbidden: g.actorId === me.id ? 'اشرح كلمتك دون الممنوعات 🚫' : 'خمّن الكلمة من التلميحات 🚫',
     out: g.sub === 'secret' ? 'ناقشوا بتلميحات ذكية واكشفوا اللي برا 🕵️' : g.sub === 'vote' ? 'صوّت سرًا على اللي برا السالفة 🗳️' : 'لحظة الإنقاذ 🛟',
   };
@@ -5951,6 +6050,81 @@ function nowHintHtml(g) {
 // v69/v70 حل جذري: جولة الرسم شاشة مستقلة ملء المنطقة المرئية، لا صفحة طويلة.
 // لا هيدر ولا بانر ولا أزرار مضيف ولا تفاعلات عائمة في طريق اللوحة؛
 // شريط علوي واحد + لوحة مرنة + أدوات/حقل أسفل المرئي، بلا تمرير إطلاقًا.
+function photoGuessSettingsHtml(where) {
+  const cfg = photoGuessCfg(), cat = photoCat(cfg.cat);
+  const counts = id => photoPool(id).length;
+  if (!amAnyHost() || ui.tv || isSpectator())
+    return `<div class="card letters-settings"><h3>🖼️ إعدادات «تحدي الصور»</h3>
+      <p class="muted">الفئة: ${cat.icon} ${esc(cat.title)} · الجولات: <span class="num">${S.rounds}</span> ·
+      مدة الجولة: <span class="num">${cfg.dur}</span> ثانية</p>
+      <p class="muted small">صورة مقرّبة ومموّهة توضح تدريجيًا — أول تخمين صحيح يقفل الجولة، ونقاطه من ١٠ تنقص مع الوضوح حتى ٣.</p></div>`;
+  return `<div class="card letters-settings"><h3>🖼️ إعدادات «تحدي الصور»</h3>
+    ${roundsSegHtml(where)}
+    <label class="lbl">فئة الصور</label>
+    <div class="row letters-cat-chips">${(D.PHOTO_CATS || []).map(c =>
+      `<button class="filter-btn ${cfg.cat === c.id ? 'sel' : ''}" ${counts(c.id) ? '' : 'disabled'}
+        onclick="MG.setPhotoGuess({cat:'${c.id}'})">${c.icon} ${esc(c.title)} <span class="num">${counts(c.id)}</span></button>`).join('')}</div>
+    <label class="lbl">مدة الجولة</label>
+    <div class="seg">${[20,30,45].map(n => `<button class="${cfg.dur === n ? 'sel' : ''}" onclick="MG.setPhotoGuess({dur:${n}})"><span class="num">${n}</span> ثانية</button>`).join('')}</div>
+    <p class="muted small">صورة حقيقية مقرّبة ومموّهة توضح مع الوقت. خمّنوا بالمحادثة — أول صحيح يقفل الجولة ونقاطه من ١٠ تنقص مع الوضوح حتى ٣، والجولة الأخيرة ×٢.</p>
+  </div>`;
+}
+function photoGuessFrameHtml(g, tv) {
+  const elapsed = Math.max(0, (g.dur || 30) - Math.max(0, ((g.endsAt || Date.now()) - (Date.now() + clockOffset)) / 1000));
+  const remain = Math.max(0, ((g.endsAt || Date.now()) - (Date.now() + clockOffset)) / 1000);
+  const pts = Math.max(3, Math.round(3 + remain / (g.dur || 30) * 7));
+  return `<div class="pg-frame">
+    ${g.photo ? `<img class="pg-img" src="${esc(g.photo.img)}?v=78" alt="صورة الجولة المموّهة" decoding="async"
+      style="animation-duration:${g.dur || 30}s;animation-delay:-${elapsed.toFixed(2)}s">` : ''}
+    <span class="pg-cat-badge">${g.photo ? g.photo.catIcon + ' ' + esc(g.photo.catTitle) : ''}</span>
+    <span class="pg-pts-badge">الصحيح الحين: <b class="num">${pts}</b> نقاط</span>
+  </div>`;
+}
+function photoGuessStageHtml(g) {
+  const participant = !g.participants || g.participants.includes(me.id);
+  const reactRow = ui.reactOpen
+    ? `<div class="draw-stage-react" data-react-dock role="group" aria-label="اختر تفاعلًا">${REACTIONS.map(e =>
+        `<button type="button" class="react-btn" onclick="MG.react('${e}')" aria-label="إرسال تفاعل ${e}">${e}</button>`).join('')}</div>` : '';
+  const more = ui.moreOpen
+    ? `<div class="draw-stage-more-backdrop" onclick="MG.toggleMore()" aria-hidden="true"></div>
+       <div class="draw-stage-more" role="menu">
+         <button type="button" class="tool-btn" onclick="MG.toggleMore()">✕ إغلاق</button>
+         ${amAnyHost() ? '<button type="button" class="tool-btn" onclick="MG.skipTurn()">⏭️ تجاوز جولة عالقة</button>' : ''}
+         ${amAnyHost() ? '<button type="button" class="tool-btn" onclick="MG.resyncRoom()">🔄 إعادة مزامنة</button>' : ''}
+         ${amAnyHost() ? '<button type="button" class="tool-btn" onclick="MG.goToLobby()">🎮 الألعاب</button>' : ''}
+         <button type="button" class="tool-btn" onclick="MG.toggleMute()">${ui.muted ? '🔇 الصوت مطفي' : '🔊 الصوت شغال'}</button>
+         <button type="button" class="tool-btn danger" onclick="MG.leave()">🚪 مغادرة الغرفة</button>
+       </div>` : '';
+  const chat = `<div class="draw-chat" data-guesses data-draw-guesses aria-live="polite" aria-label="التخمينات">
+    <div class="draw-chat-scroll" data-draw-chat-scroll>
+      <div class="draw-chat-system">🖼️ وش في الصورة؟ توضح شوي شوي — أسرع صحيح يكسب أكثر!</div>
+      ${(g.guesses || []).map((x, i) => guessRowHtml(g, x, i === (g.guesses || []).length - 1)).join('')}
+      ${(g.guesses || []).length ? '' : '<div class="guess-row guess-empty">لسا ما فيه تخمينات — اكتب أول تخمين!</div>'}
+    </div></div>`;
+  return `<section class="pg-stage" data-photoguess-stage aria-label="تحدي الصور">
+    <div class="draw-stage-top">
+      <span class="draw-stage-timer">${timerHtml(g.endsAt, g.dur)}</span>
+      <span class="draw-stage-round">جولة <span class="num">${g.round}</span>/<span class="num">${g.rounds}</span>${g.final ? ' ×٢' : ''}</span>
+      <span class="draw-stage-word">🖼️ وش في الصورة؟</span>
+      <button type="button" class="draw-stage-icon" data-react-toggle onclick="MG.toggleReactions()" aria-expanded="${!!ui.reactOpen}" aria-label="التفاعلات">😂</button>
+      <button type="button" class="draw-stage-icon" onclick="MG.toggleMore()" aria-expanded="${!!ui.moreOpen}" aria-label="المزيد والخروج">⋯</button>
+    </div>
+    <div class="alert-slot draw-stage-alert" data-alert-slot><div class="notice" data-alert-notice role="status" ${alertState.notice ? '' : 'hidden'}>${esc(alertState.notice)}</div><div class="toast" data-alert-toast role="alert" ${alertState.toast ? '' : 'hidden'}>${esc(alertState.toast)}</div></div>
+    ${photoGuessFrameHtml(g)}
+    ${timerBarHtml(g)}
+    ${reactRow}
+    <div class="draw-columns pg-columns">
+      ${drawPlayersHtml(g)}
+      <div class="draw-guess-col">
+        ${chat}
+        <div class="draw-guess-bottom">${participant
+          ? AnswerInputBar({ id: 'guess-in', placeholder: 'اكتب تخمينك', label: 'إرسال', rowCls: 'draw-stage-answer' })
+          : '<div class="draw-stage-watch">👀 تتفرج هذه الجولة وتدخل من التالية</div>'}</div>
+      </div>
+    </div>
+    ${more}
+  </section>`;
+}
 function drawStageHtml(g) {
   const actor = playerById(g.actorId);
   const iAmActor = g.actorId === me.id;
@@ -6102,6 +6276,7 @@ function gameHtml() {
   if (g.mech === 'hivemind' && g.sub === 'reveal') return head + modBarHtml(g) + hiveRevealHtml(g);
   if (g.sub === 'reveal') return head + modBarHtml(g) + revealHtml(g);
   if (g.mech === 'draw' && !ui.tv && !isSpectator()) return drawStageHtml(g);
+  if (g.mech === 'photoguess' && g.sub === 'play' && !ui.tv && !isSpectator()) return photoGuessStageHtml(g);
   if (g.mech === 'letters' && g.sub !== 'reveal' && !ui.tv && !isSpectator()) return lettersStageHtml(g);
   const timer = g.mech === 'spotlie' && g.sub === 'turn-reveal' ? ''
     : g.mech === 'letters' && g.sub === 'draw' ? ''
@@ -6115,6 +6290,11 @@ function gameHtml() {
       stage = `<div class="prompt">🛟 انكشف اللي برا السالفة ويحاول يخمّن الكلمة من جواله…</div>`;
     else if (g.mech === 'draw')
       stage = `<div class="prompt">🎨 خمّنوا الرسمة!</div><div class="draw-canvas-wrap tv-draw"><canvas class="draw" id="draw-view-canvas" width="640" height="480" aria-label="الرسمة"></canvas><div class="draw-wait-hint" id="draw-wait-hint">الرسّام يرسم الحين… 🎨</div></div>
+        ${timerBarHtml(g)}
+        <div class="draw-columns tv-draw-columns">${drawPlayersHtml(g)}<div class="draw-guess-col">${drawGuessesHtml(g)}</div></div>`;
+    else if (g.mech === 'photoguess')
+      stage = `<div class="prompt">🖼️ وش في الصورة؟ خمّنوا من جوالاتكم!</div>
+        ${photoGuessFrameHtml(g, true)}
         ${timerBarHtml(g)}
         <div class="draw-columns tv-draw-columns">${drawPlayersHtml(g)}<div class="draw-guess-col">${drawGuessesHtml(g)}</div></div>`;
     else if (g.mech === 'forbidden')
@@ -6350,7 +6530,9 @@ function gameHtml() {
 function revealHtml(g) {
   const r = g.reveal || { rows: [], mult: 1 };
   const drawFinal = g.mech === 'draw'
-    ? `<div class="draw-canvas-wrap reveal-draw"><canvas class="draw" id="draw-view-canvas" width="640" height="480" aria-label="الرسمة النهائية"></canvas></div>` : '';
+    ? `<div class="draw-canvas-wrap reveal-draw"><canvas class="draw" id="draw-view-canvas" width="640" height="480" aria-label="الرسمة النهائية"></canvas></div>`
+    : g.mech === 'photoguess' && g.photo
+    ? `<img class="pg-reveal-img" src="${esc(g.photo.img)}?v=78" alt="الصورة كاملة واضحة" decoding="async">` : '';
   const maxCount = Math.max(1, ...r.rows.map(x => x.count || 0));
   return `<div class="review-head"><span>النتيجة 🎉</span>${r.mult === 2 ? '<span class="badge amber">مضاعفة ×٢</span>' : ''}${g.revealNote ? `<span class="review-stop-note">${esc(g.revealNote)}</span>` : ''}</div>${drawFinal}
     <div class="card">${r.rows.map((row, ri) => `<div class="result-row reveal-row" style="animation-delay:${Math.min(ri, 8) * 90}ms">
@@ -6794,7 +6976,7 @@ function botCfg() {
   if (lv === 'hard') return { lv, acc: 0.9, min: 1300, max: 3600,
     draw: { waitMs: 5000, strokes: 2, path: 450, area: 0.06, hit: [0.7, 0.85, 0.93], pace: 950, clues: 1 } };
   return { lv: 'medium', acc: 0.68, min: 2800, max: 6800,
-    draw: { waitMs: 8000, strokes: 2, path: 650, area: 0.08, hit: [0.45, 0.65, 0.8], pace: 1700, clues: 2 } };
+    draw: { waitMs: 8000, strokes: 2, path: 650, area: 0.08, hit: [0.45, 0.65, 0.8], pace: 1400, clues: 2 } };
 }
 // مقاييس رسمة مرئية فعلًا عند المضيف: عدد الضربات وطول الخط ومساحة انتشارها،
 // لا عدد النقاط وحده (خط واحد طويل مليء بالنقاط ولا يوضح شيئًا)
@@ -7203,6 +7385,18 @@ function botTick() {
     return;
   }
   if (g.mech === 'letters') {
+    if (g.sub === 'reveal' && g.judge) {
+      // الكمبيوتر يصوّت على المجهولة مثل اللاعبين (لا على إجابته)
+      g.judge.entries.forEach((e, idx) => {
+        if (!e.pending) return;
+        myBots.forEach((bot, bi) => {
+          if (bot.id === e.pid || (e.votes && bot.id in e.votes)) return;
+          if (!botDue(inst + ':letters-vote:' + idx + ':' + bot.id, 900 + bi * 700 + idx * 350)) return;
+          botAct(bot, 'letters-vote', { idx, accepted: botRoll(c.lv === 'easy' ? 0.55 : c.lv === 'hard' ? 0.4 : 0.48), roundId: g.roundId || inst });
+        });
+      });
+      return;
+    }
     if (g.sub !== 'play') return;
     myBots.forEach(bot => {
       if (submitted(bot.id)) return;
@@ -7278,6 +7472,26 @@ function botTick() {
   }
   myBots.forEach((bot, bi) => {
     if (bot.id === g.actorId) return;
+    if (g.mech === 'photoguess') {
+      // لا يخمّن قبل وضوح كافٍ: نسبة انقضاء الوقت بحسب الصعوبة،
+      // ثم تخمينات متدرجة باحتمال إصابة يرتفع مع الوضوح
+      const frac = g.dur ? 1 - Math.max(0, (g.endsAt - Date.now()) / 1000) / g.dur : 1;
+      const gate = c.lv === 'easy' ? [0.55, 0.78, 0.92] : c.lv === 'hard' ? [0.3, 0.55, 0.78] : [0.42, 0.66, 0.86];
+      const hitP = c.lv === 'easy' ? [0.25, 0.45, 0.65] : c.lv === 'hard' ? [0.55, 0.78, 0.92] : [0.4, 0.62, 0.8];
+      const answer = (H.secret && H.secret.answer) || '';
+      const wrongs = photoPool(g.photo ? g.photo.cat : 'random').map(p => p.name)
+        .filter(n => hiveKey(n) !== hiveKey(answer));
+      for (let gi = 0; gi < 3; gi++) {
+        if (frac < gate[gi]) break;
+        if (botDue(inst + ':pg-guess' + (gi + 1) + ':' + c.lv + ':' + bot.id,
+            botDelay(0.4) + bi * (c.lv === 'easy' ? 2600 : c.lv === 'hard' ? 1100 : 1800))) {
+          botAct(bot, 'answer', { text: botRoll(hitP[gi]) ? answer : (wrongs.length ? botPick(wrongs) : 'ما عرفتها') });
+          break;
+        }
+        if (!botState().done[inst + ':pg-guess' + (gi + 1) + ':' + c.lv + ':' + bot.id]) break;
+      }
+      return;
+    }
     if (g.mech === 'draw' || g.mech === 'forbidden') {
       // يخمّن من قائمة كلمات اللعبة، ويصيب باحتمال الصعوبة بعد تأخير
       const word = (H.secret && H.secret.word) || '';
@@ -7396,7 +7610,7 @@ function normalizeAvatar(id) {
 }
 function avatarImg(id) {
   const a = AVATARS.find(x => x.id === normalizeAvatar(id)); if (!a) return '';
-  return `<img class="avatar-img" src="avatars/${a.id}.webp?v=77" alt="" width="256" height="256" decoding="async" loading="lazy" onerror="this.remove()">`;
+  return `<img class="avatar-img" src="avatars/${a.id}.webp?v=78" alt="" width="256" height="256" decoding="async" loading="lazy" onerror="this.remove()">`;
 }
 me.avatar = normalizeAvatar(me.avatar);
 function playerAvatarHtml(p, cls) {
@@ -7420,7 +7634,7 @@ function reactionBarHtml() {
   if (!S || isSpectator() || ui.tv || ui.screen === 'home' || S.phase === 'lobby') return '';
   const open = !!ui.reactOpen;
   return `<div class="react-dock react-dock-inline ${open ? 'open' : ''}" data-react-dock>
-    <button type="button" class="react-toggle" data-react-toggle onclick="MG.toggleReactions()" aria-expanded="${open}" aria-label="${open ? 'إغلاق التفاعلات' : 'فتح التفاعلات'}"><img class="react-toggle-img" src="icons/tab-reactions.webp?v=77" alt="" width="192" height="192" decoding="async" onerror="this.outerHTML='😂'"> تفاعلات <span class="react-chev" aria-hidden="true">${open ? '▾' : '▴'}</span></button>
+    <button type="button" class="react-toggle" data-react-toggle onclick="MG.toggleReactions()" aria-expanded="${open}" aria-label="${open ? 'إغلاق التفاعلات' : 'فتح التفاعلات'}"><img class="react-toggle-img" src="icons/tab-reactions.webp?v=78" alt="" width="192" height="192" decoding="async" onerror="this.outerHTML='😂'"> تفاعلات <span class="react-chev" aria-hidden="true">${open ? '▾' : '▴'}</span></button>
     <div class="react-panel" data-react-panel role="group" aria-label="اختر تفاعلًا" ${open ? '' : 'hidden'}>${REACTIONS.map(e =>
       `<button type="button" class="react-btn" onclick="MG.react('${e}')" aria-label="إرسال تفاعل ${e}">${e}</button>`).join('')}</div>
   </div>`;
@@ -7449,6 +7663,7 @@ document.addEventListener('focusin', e => {
   if (ui.reactOpen && e.target && /INPUT|TEXTAREA|SELECT/.test(e.target.tagName)) setReactionsOpen(false);
 }, true);
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && ui.reactOpen) setReactionsOpen(false); });
+document.addEventListener('pointerdown', e => { if (typeof MG !== 'undefined' && MG.closePresenceOutside) MG.closePresenceOutside(e); }, true);
 function sendReaction(e) {
   if (!REACTIONS.includes(e) || isSpectator() || !S) return;
   const now = Date.now();
@@ -7844,6 +8059,11 @@ window.MG = {
     ui.moreOpen = !ui.moreOpen; render();
   },
   togglePresence() { ui.presenceOpen = !ui.presenceOpen; render(); },
+  closePresenceOutside(ev) {
+    if (!ui.presenceOpen) return;
+    if (ev && ev.target && ev.target.closest && ev.target.closest('.presence-wrap')) return;
+    ui.presenceOpen = false; render();
+  },
   toggleGamesView() {
     ui.gamesView = ui.gamesView === 'list' ? 'grid' : 'list';
     try { localStorage.setItem('mg-games-view', ui.gamesView); } catch (e) {}
@@ -8284,9 +8504,11 @@ window.MG = {
       return;
     }
     if (g.cfg && g.cfg.stop) {
-      const badIdx = answers.findIndex(t => !lettersValid(t, g.letter));
+      const badIdx = answers.findIndex(t => !lettersPrelim(t, g.letter));
       if (badIdx >= 0) {
-        toast(`«${answers[badIdx]}» ما تبدأ بحرف ${g.letter} — صحّح «${g.cats[badIdx]}» ثم ستوب`);
+        toast(lettersNonsense(answers[badIdx])
+          ? `«${answers[badIdx]}» تكرار عبثي — اكتب كلمة حقيقية في «${g.cats[badIdx]}» ثم ستوب`
+          : `«${answers[badIdx]}» ما تبدأ بحرف ${g.letter} أو قصيرة — صحّح «${g.cats[badIdx]}» ثم ستوب`);
         const el = document.getElementById('letter-in-' + badIdx);
         if (el) el.focus({ preventScroll: true });
         return;
@@ -8330,6 +8552,11 @@ window.MG = {
     if (!amAnyHost() || !S || S.phase !== 'lobby') return;
     this.modSend('set-hotpotato', patch || {});
     if (ui.briefFor === 'hotpotato') setTimeout(() => renderSheet(), isHost ? 0 : 350);
+  },
+  setPhotoGuess(patch) {
+    if (!amAnyHost() || !S || S.phase !== 'lobby') return;
+    this.modSend('set-photoguess', patch || {});
+    if (ui.briefFor === 'photoguess') setTimeout(() => renderSheet(), isHost ? 0 : 350);
   },
   setHiveMind(patch) {
     if (!amAnyHost() || !S || S.phase !== 'lobby') return;
@@ -8475,6 +8702,13 @@ window.MG = {
   },
   hostCloseLetters() { if (amAnyHost()) sendAct('host-close-letters', {}); },
   hostEndRound() { if (amAnyHost() && confirm('إنهاء هذه الجولة الآن؟')) sendAct('host-end-round', {}); },
+  voteLettersEntry(idx, accepted) {
+    if (isSpectator() || ui.tv || !S || !S.game || S.game.mech !== 'letters' || S.game.sub !== 'reveal') return;
+    const g = S.game, e = g.judge && g.judge.entries[idx];
+    if (!e || !e.pending || e.pid === me.id) return;
+    sendActReliable('letters-vote', { idx, accepted: !!accepted, roundId: g.roundId || '' },
+      'letters-vote:' + lettersContext() + ':' + idx + ':' + !!accepted + ':' + Date.now());
+  },
   toggleLettersEntry(idx, accepted) {
     if (!amAnyHost() || isSpectator() || ui.tv || !S || !S.game || S.game.mech !== 'letters' || S.game.sub !== 'reveal') return;
     const g = S.game, e = g.judge && g.judge.entries[idx];
@@ -8578,7 +8812,7 @@ window.MG = {
   zoomImg(btn) { const img = document.getElementById('qimg'); if (!img) return;
     img.classList.toggle('zoom'); btn.textContent = img.classList.contains('zoom') ? '🔍 تصغير' : '🔍 تكبير'; },
 };
-if (location.hostname === 'localhost' || new URLSearchParams(location.search).has('debug')) window.__MG = { get S() { return S; }, get isHost() { return isHost; }, get role() { return myRole; }, get isSpectator() { return isSpectator(); }, get displayId() { return displayId; }, me, MG: window.MG, boardQid, gameQid, lettersJudgeWord, lettersDictSets,
+if (location.hostname === 'localhost' || new URLSearchParams(location.search).has('debug')) window.__MG = { get S() { return S; }, get isHost() { return isHost; }, get role() { return myRole; }, get isSpectator() { return isSpectator(); }, get displayId() { return displayId; }, me, MG: window.MG, boardQid, gameQid, lettersJudgeWord, lettersPrelim, lettersNonsense, lettersDictSets,
   loadPlayedRounds, excludedQuestionIds, mergePlayedRounds, mergeCustomPacks, loadCloudPending,
   loadUsedQuestionIds, foldUsedQuestions, verifyCloudUser, syncCloud, flushCloudPending, handleAuthCallback, authSheetHtml, authErrorMsg, authPasswordErrorMsg, safeNextPath,
   get authUser() { return authUser; }, get cloudState() { return cloudState; },
@@ -8587,7 +8821,7 @@ if (location.hostname === 'localhost' || new URLSearchParams(location.search).ha
   render, renderSheet, syncWakeLock, cleanupRoomRuntime, AnswerInputBar, answerLocal, sendActReliable,
   drawState, drawRemote, applyDrawEvent, requestDrawSnapshot, paintDrawView, queueDrawFlush,
   lettersLocal, spotLocal, catAnswerOk, catBankItems, letterTrapCfg, spotLieCfg, hotPotatoCfg, hiveMindCfg, hiveKey, trapJudgeText, trapNorm, rebuildScoresFromLedger, ensureScoreLedger, ensureGameLedgers, computeScoreBreakdown, applyScores, recordTournamentGame, requestRoundWord, ensureRoundWord, applyWordPriv, myWordReady, hostWordPayload, deliverRoundWord,
-  get priv() { return priv; }, playerInSite, presenceGroups, notePresence, featuredGame, absentSince, get shadowHost() { return shadowHost; }, coHostIds, hostIds, amAnyHost, promoteSelf, modAction, scheduleHostSync, get privPendingWord() { return privPendingWord; }, get wordReq() { return wordReq; }, lettersKey, lettersValid, normLetters, lettersCfg, recomputeLettersJudge, applyLettersStop, flushLettersSubmit, hostAction,
+  get priv() { return priv; }, playerInSite, presenceGroups, notePresence, featuredGame, absentSince, get shadowHost() { return shadowHost; }, coHostIds, hostIds, amAnyHost, promoteSelf, modAction, scheduleHostSync, get privPendingWord() { return privPendingWord; }, get wordReq() { return wordReq; }, lettersKey, lettersValid, lettersPrelim, lettersNonsense, lettersJudgeWord, normLetters, lettersCfg, recomputeLettersJudge, applyLettersStop, flushLettersSubmit, hostAction,
   get renderError() { return renderError; },
   get wakeLockHeld() { return !!wakeLock; },
   get wakeLockPending() { return wakeLockPending; },

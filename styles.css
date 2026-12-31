@@ -2757,3 +2757,87 @@ body.kb-open .letters-many .letter-card .letters-input{min-height:32px}
 body.kb-open .letters-many .letters-stage-actions{height:44px}
 body.kb-open .letters-many .letters-stage-stop,
 body.kb-open .letters-many .letters-host-close{height:44px;min-height:44px}
+
+/* ===== v78: إصلاح فيض 540 + تحدي الصور =====
+   تقدم الحروف: رقائق تلتف داخل الشاشة (لا انزلاق أفقي يقصّها)،
+   بحد صفين وانزلاق عمودي عند كثرة اللاعبين. */
+.letters-stage-status{flex:0 0 auto;height:auto;min-height:26px;max-height:58px;
+  flex-wrap:wrap;overflow-x:hidden;overflow-y:auto;justify-content:center;
+  align-content:flex-start;padding:2px 0;max-width:100%}
+.letters-stage-status .chip{max-width:100%;white-space:normal;overflow-wrap:anywhere;text-align:center}
+body.kb-open .letters-stage-status{flex-basis:auto;height:auto;max-height:48px}
+.letters-status{max-width:100%}
+.letters-status .chip{max-width:100%;white-space:normal;overflow-wrap:anywhere}
+/* لوحة الرسم تملأ إطارها: الإطار أبيض كاللوحة ولا حدود داخلية،
+   واللوحة بأبعاد حاوية دقيقة 4:3 فلا شريطان فارغان أعلى/أسفل. */
+.draw-stage-canvas{background:#fff;container-type:size}
+.draw-stage-canvas canvas.draw{border:0;border-radius:0;box-shadow:none;background:#fff;
+  width:min(100cqw,133.34cqh);height:min(100cqh,75cqw)}
+/* أسماء اللاعبين كاملة تلتف لا تُقص بنقاط، والعمود ينزلق داخليًا
+   مع حشوة سفلية حتى لا تبدو آخر بطاقة مقصوصة. */
+.draw-columns{grid-template-columns:minmax(132px,.95fr) minmax(0,1.35fr)}
+.draw-player-name{white-space:normal;overflow:visible;text-overflow:clip;
+  overflow-wrap:anywhere;line-height:1.25}
+.draw-player-state{white-space:normal;overflow-wrap:anywhere}
+.draw-players-scroll{padding-bottom:14px;scroll-padding-bottom:14px}
+@media(max-width:380px){.draw-columns{grid-template-columns:minmax(118px,.9fr) minmax(0,1.3fr)}}
+/* فقاعة التخمين: حالة الإرسال سطر محجوز فوق الحقل لا طبقة فوق المحادثة */
+.draw-guess-bottom .draw-stage-answer{height:auto}
+.draw-guess-bottom .draw-stage-answer .sent-status{position:static;min-height:20px;height:20px;
+  display:flex;align-items:center;justify-content:center;text-shadow:none;
+  font-size:.84rem;font-weight:800;color:#FFE9A8;overflow:hidden;white-space:nowrap}
+.draw-guess-bottom .draw-stage-answer .sent-status[hidden]{display:flex;visibility:hidden}
+.guess-row{align-items:flex-start}
+.guess-who{flex:0 1 42%}
+.guess-text{flex:1 1 auto}
+/* ===== تحدي الصور ===== */
+.pg-stage{position:fixed;top:0;left:50%;z-index:60;width:min(100%,980px);
+  height:var(--vvh,100dvh);max-height:var(--vvh,100dvh);
+  transform:translate(-50%,var(--vvt,0px));display:flex;flex-direction:column;gap:6px;
+  overflow:hidden;padding:6px 10px calc(env(safe-area-inset-bottom,0px) + 6px);
+  background:var(--bg);touch-action:manipulation}
+.pg-frame{flex:1 1 0;min-height:0;position:relative;overflow:hidden;background:#0B0F19;
+  border:3px solid var(--ink,#0B0F19);border-radius:18px;box-shadow:0 5px 0 rgba(8,10,28,.55)}
+.pg-img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;
+  animation-name:pg-clear;animation-timing-function:linear;animation-fill-mode:forwards}
+@keyframes pg-clear{from{filter:blur(26px) saturate(1.2);transform:scale(1.9)}
+  55%{filter:blur(10px);transform:scale(1.35)}
+  to{filter:blur(0);transform:scale(1)}}
+.pg-cat-badge{position:absolute;top:10px;inset-inline-start:10px;z-index:2;padding:5px 14px;
+  border-radius:99px;font-weight:900;color:var(--ink,#0B0F19);
+  background:linear-gradient(145deg,#FFE9A8,var(--pop-yellow,#FFC61A));
+  border:2.5px solid var(--ink,#0B0F19);box-shadow:0 3px 0 rgba(8,10,28,.5)}
+.pg-pts-badge{position:absolute;top:10px;inset-inline-end:10px;z-index:2;padding:5px 14px;
+  border-radius:99px;font-weight:900;color:#fff;background:rgba(11,15,25,.72);
+  border:2.5px solid rgba(255,255,255,.65)}
+.pg-columns{flex:0 0 216px;min-height:0}
+body.kb-open .pg-columns{flex-basis:158px}
+.pg-reveal-img{width:100%;max-height:44svh;object-fit:cover;border-radius:18px;
+  border:3px solid var(--ink,#0B0F19);box-shadow:0 5px 0 rgba(8,10,28,.55);display:block}
+.tv .pg-frame,.display-stage .pg-frame{min-height:46svh}
+@media(prefers-reduced-motion:reduce){.pg-img{animation-duration:.01s!important}}
+
+/* ===== v78 مواصفة عبدالله: safe-area + حدود + كيبورد ===== */
+/* ١) viewport-fit=cover موجود؛ الهيدر والمراحل تحترم شريط الحالة والأسفل */
+.header{padding-top:calc(8px + env(safe-area-inset-top,0px))}
+.wrap{padding-top:calc(10px + env(safe-area-inset-top,0px));padding-bottom:calc(28px + env(safe-area-inset-bottom,0px))}
+.draw-stage,.letters-stage,.pg-stage{padding-top:calc(6px + env(safe-area-inset-top,0px));padding-bottom:calc(6px + env(safe-area-inset-bottom,0px))}
+body.kb-open .draw-stage,body.kb-open .letters-stage,body.kb-open .pg-stage{padding-bottom:6px}
+.bottom-nav{padding-bottom:env(safe-area-inset-bottom,0px)}
+/* ٥) نافذة المتصلين داخل حدود الشاشة دائمًا وتنزلق داخليًا */
+.presence-list{position:fixed;top:calc(58px + env(safe-area-inset-top,0px));inset-inline:10px;width:auto;max-width:520px;margin-inline:auto;max-height:min(70svh,560px);overflow-y:auto;overscroll-behavior:contain}
+.presence-name{display:flex;align-items:center;gap:6px;min-width:0;overflow-wrap:anywhere}
+.presence-avatar,.chip-avatar,.guess-avatar,.lb-avatar{display:inline-flex;flex:none;width:24px;height:24px;border-radius:50%;overflow:hidden;align-items:center;justify-content:center;font-size:1.05rem;vertical-align:middle}
+.presence-avatar .avatar-img,.chip-avatar .avatar-img,.guess-avatar .avatar-img,.lb-avatar .avatar-img{width:100%;height:100%;object-fit:cover}
+.podium-avatar{display:inline-flex;width:64px;height:64px;border-radius:50%;overflow:hidden}
+.podium-avatar .avatar-img{width:100%;height:100%;object-fit:cover}
+/* الشريط السفلي لا يغطي آخر لاعب/محتوى باللوبي */
+body[data-nav-screen] .wrap,body[data-screen="lobby"] .wrap{padding-bottom:calc(104px + env(safe-area-inset-bottom,0px))}
+/* ٣) مع الكيبورد: إخفاء عمود اللاعبين مؤقتًا، المحادثة والحقل كاملان فوق الكيبورد */
+body.kb-open .draw-columns,body.kb-open .pg-columns{grid-template-columns:minmax(0,1fr)}
+body.kb-open .draw-players{display:none}
+body.kb-open .draw-chat-scroll{max-height:none}
+/* ٦) شريحة الجولة وأسماء اللاعبين بلا قص: تلفّ بدل الحذف */
+.letters-round-label,.letters-progress-chip,.chip{max-width:100%;white-space:normal;overflow-wrap:anywhere;text-align:center}
+.draw-stage-bar .chip,.draw-stage-bar .draw-stage-word{min-width:0;overflow-wrap:anywhere}
+.lb-row .nm{white-space:normal;overflow-wrap:anywhere;text-overflow:clip}
