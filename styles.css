@@ -2937,3 +2937,113 @@ body.kb-open .letters-letter-square{width:30px;height:30px}
    عند 430/540 يكفي صفان لخمسة لاعبين، والزائد ينزلق عموديًا داخل 88. */
 .letters-stage-status .chip{min-height:28px;padding:2px 7px;font-size:.76rem;gap:4px}
 .letters-stage-status .chip-avatar{width:18px;height:18px}
+
+/* ===== v81: فريقان + معرض آخر الليلة + أفضل رسمة + بلاغ =====
+   نفس الهوية الكحلية والبطاقات الملونة بحدود سميكة؛ جوال أولًا 375/430:
+   عمودا فريقين متساويان بلا فيضان، شبكة تصويت عمودان (واحد عند الضيق)،
+   أزرار موحدة الارتفاع، وsafe-area أسفل النوافذ. */
+.teams-card{margin:14px 0}
+.teams-head{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.teams-head h2{margin:0}
+.teams-head-btns{display:inline-flex;gap:8px;flex-wrap:wrap}
+.teams-bar{display:flex;align-items:stretch;gap:8px;margin:12px 0;flex-wrap:wrap}
+.teams-bar-side{flex:1 1 0;min-width:0;display:flex;flex-direction:column;align-items:center;gap:2px;
+  padding:10px 8px;border-radius:16px;border:3px solid var(--ink,#0B1030);text-align:center}
+.teams-bar-side.team-a{background:#123B2A;color:#EFFFF5}
+.teams-bar-side.team-b{background:#3A2C10;color:#FFF6E0}
+.teams-bar-side.leading{box-shadow:0 0 0 3px var(--amber,#F5B544)}
+.teams-bar-name{font-weight:800;overflow-wrap:anywhere}
+.teams-bar-score{font-size:1.6rem;line-height:1.1}
+.teams-bar-vs{align-self:center;font-weight:800;font-size:1.2rem}
+.teams-bar-lead{flex:1 1 100%;text-align:center;font-weight:700}
+.teams-cols{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.teams-col{min-width:0;border-radius:16px;padding:10px;border:3px solid var(--ink,#0B1030)}
+.teams-col.team-a{background:rgba(16,201,141,.14)}
+.teams-col.team-b{background:rgba(245,181,68,.14)}
+.teams-col h3{margin:0 0 8px;font-size:1rem;overflow-wrap:anywhere}
+.teams-member{display:flex;align-items:center;gap:7px;padding:6px 0;border-top:1px dashed rgba(255,255,255,.18)}
+.teams-member:first-of-type{border-top:0}
+.teams-avatar{width:28px;height:28px;flex:none}
+.teams-member-name{flex:1;min-width:0;overflow-wrap:anywhere;font-weight:700}
+.teams-switch{min-height:36px;padding:4px 10px;flex:none}
+.team-badge.team-a{background:#123B2A;color:#7CF2C0}
+.team-badge.team-b{background:#3A2C10;color:#FFD98A}
+.teams-podium .teams-bar{margin-bottom:2px}
+.gallery-sheet,.report-sheet{max-height:calc(100dvh - var(--safe-t,0px) - 8px - var(--kb,0px))}
+.gallery-head{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.gallery-head h2{margin:0}
+.gallery-list{display:flex;flex-direction:column;gap:14px;margin:14px 0}
+.gallery-item{border:3px solid var(--ink,#0B1030);border-radius:18px;padding:12px;background:rgba(255,255,255,.06)}
+.gallery-item-head{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:8px}
+.gallery-canvas{display:block;width:100%;height:auto;aspect-ratio:4/3;background:#fff;
+  border:3px solid var(--ink,#0B1030);border-radius:14px}
+.gallery-cap{margin-top:8px;font-weight:700;overflow-wrap:anywhere;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.gallery-tops{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
+.gallery-photos{display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:10px}
+.gallery-photos figure{margin:0}
+.gallery-photos img,.gallery-photo{width:100%;height:auto;aspect-ratio:4/3;object-fit:cover;
+  border:3px solid var(--ink,#0B1030);border-radius:14px;display:block}
+.gallery-photos figcaption{font-weight:700;margin-top:5px;overflow-wrap:anywhere}
+.gallery-vote{margin:14px 0}
+.gallery-vote-head{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.gallery-vote-head h3{margin:0}
+.gallery-vote-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:10px}
+.gallery-vote-card{min-width:0;border:3px solid var(--ink,#0B1030);border-radius:16px;padding:9px;background:rgba(255,255,255,.06)}
+.gallery-vote-card.picked{box-shadow:0 0 0 3px var(--green,#10C98D)}
+.gallery-vote-card.win{box-shadow:0 0 0 3px var(--amber,#F5B544)}
+.gallery-vote-btn{width:100%;margin-top:9px;min-height:48px}
+.gallery-share{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:14px}
+.gallery-share .btn{min-height:52px}
+.gallery-share .btn:last-child:nth-child(odd){grid-column:1/-1}
+.bestdraw-banner .bestdraw-win{max-width:420px;margin:10px auto}
+.report-text{resize:vertical;min-height:104px;font-family:inherit}
+@media(max-width:430px){
+  .teams-cols{gap:8px}
+  .teams-col{padding:8px}
+  .gallery-vote-grid{grid-template-columns:1fr 1fr;gap:8px}
+  .gallery-vote-card{padding:7px}
+}
+@media(max-width:374px){
+  .gallery-vote-grid{grid-template-columns:1fr}
+  .gallery-share{grid-template-columns:1fr}
+}
+
+/* ===== v81 إصلاح كيبورد الحروف (لقطتا عبدالله، حرف السين) =====
+   السبب: v80 جعل الحقل flex:none لارتفاع صريح، ومع width:100% من .field
+   صار الحقل بعرض البطاقة كاملًا في صف الكيبورد فزاحم رأس الفئة حتى اختفى
+   الاسم والأيقونة، ورقائق اللاعبين التفّت طويلة فدفعت خانة بلاد أسفل.
+   الحل: الحقل مرن min-width:0 بجانب رأس فئة ثابت (أيقونة+اسم+مساعدة)،
+   ورقائق صف واحد بارتفاع ثابت، وضغط الشريط وبطاقة الحرف.
+   حساب مرئي 504 (390 و430 عرضًا، الارتفاع نفسه): حشوة 8 + فجوات مرحلة 15
+   + شريط علوي 32 + بطاقة حرف ~40 + نموذج 5×52 وفجواته 12 = 272
+   + رقائق 30 + إرسال 12 + أزرار 46 + فجوة أسفل 4 = 459، بهامش 45 —
+   الفئات الخمس وستوب/إقفال كاملة فوق الكيبورد بلا انزلاق. */
+body.kb-open .letters-stage{gap:3px;padding:3px 8px 5px}
+body.kb-open .letters-stage-top{flex-basis:32px;height:32px;min-height:32px}
+body.kb-open .letters-letter-card{padding:3px 8px}
+body.kb-open .letters-letter-square{width:28px;height:28px;font-size:1.25rem}
+body.kb-open .letters-stage-form{grid-auto-rows:minmax(52px,auto);gap:3px;align-content:start}
+body.kb-open .letter-card{flex-direction:row;align-items:center;gap:7px;padding:3px 7px;min-height:0}
+body.kb-open .letter-card-head{flex:0 0 128px;min-width:0;display:flex;flex-direction:row;
+  align-items:center;gap:5px;min-height:0}
+body.kb-open .letter-card-cat{flex:1 1 auto;min-width:0;font-size:.88rem;font-weight:900;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+body.kb-open .letter-help-btn{flex:none;min-height:32px;padding:2px 7px;font-size:.78rem}
+body.kb-open .help-full{display:none}
+body.kb-open .help-short{display:inline}
+body.kb-open .letter-card .letters-input,.letters-many .letter-card .letters-input{
+  flex:1 1 0;width:auto;min-width:0}
+body.kb-open .letter-card .letters-input{height:40px;min-height:40px;max-height:40px;padding:6px 10px}
+body.kb-open .letter-help-word{order:3;flex:0 1 76px;min-width:0;font-size:.72rem;overflow-wrap:anywhere}
+body.kb-open .letters-stage-status{flex:0 0 30px;height:30px;max-height:30px;flex-wrap:nowrap;
+  overflow:hidden;padding:2px 4px;gap:4px;align-items:center}
+body.kb-open .letters-stage-status .chip{flex:1 1 0;min-width:0;height:26px;min-height:26px;
+  padding:2px 4px;font-size:.7rem;gap:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+body.kb-open .letters-stage-status .chip-avatar{width:16px;height:16px;flex:none}
+body.kb-open .letters-stage-sent{flex-basis:12px;height:12px;font-size:.72rem}
+body.kb-open .letters-stage-actions{height:46px}
+body.kb-open .letters-stage-stop,body.kb-open .letters-host-close{height:46px;min-height:46px}
+@media(min-width:400px){
+  body.kb-open .letter-card-head{flex-basis:140px}
+  body.kb-open .letter-card-cat{font-size:.94rem}
+}

@@ -4,6 +4,7 @@
 // الإجابات والتصويتات تُحفظ عند المضيف ولا تُبث نصوصها قبل الكشف (عدّادات فقط).
 (() => {
 const D = window.MG_DATA;
+const APP_VERSION = 'v81';
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const uid = () => Math.random().toString(36).slice(2, 10);
@@ -138,6 +139,7 @@ let ui = { screen: 'home', mode: 'create', code: new URLSearchParams(location.se
   gamesView: lsGet('mg-games-view') === 'list' ? 'list' : 'grid',
   theme: ['majlis','oled','derby'].includes(lsGet('mg-theme')) ? lsGet('mg-theme') : (displayRequested ? 'oled' : 'majlis'), tourneyGames: 3, cardTarget: '', showScoreDetail: false,
   lettersCatDraft: '', botLevel: ['easy','medium','hard'].includes(lsGet('mg-bot-level')) ? lsGet('mg-bot-level') : 'medium',
+  galleryOpen: false, reportOpen: false, reportText: '', reportGame: '',
   authOpen: false, authTab: 'login', authEmail: '', authPassword: '', authName: '', authShowPass: false, authMsg: '', authBusy: false };
 // كاش تحليل localStorage: قراءة النص رخيصة، والتحليل المتكرر (سجل/حزم/نسخة مضيف)
 // عند كل إعادة رسم كان يثقل الخيط الرئيسي. يُبطَل تلقائيًا بتغيّر النص الخام.
@@ -963,6 +965,7 @@ function freshState(code) {
     lettersCfg: { dur: 60, stop: false, cats: [...LETTER_CATS_DEFAULT], excludeHard: true }, lettersUsed: [],
     letterTrapCfg: { mode: 'auto', letter: 'م', dur: 20 }, spotLieCfg: { domain: 'self', writeDur: 60, voteDur: 30 },
     hotPotatoCfg: { dur: 10, penalty: 'out', points: 3 }, hiveMindCfg: { cat: 'misc', dur: 30 }, photoGuessCfg: { cat: 'random', dur: 30 },
+    teams: { enabled: false, assign: {} }, gallery: [], bestDraw: null,
     excludedQuestionIds: excludedQuestionIds(),
     sessionId: uid(), lastFx: null, tournament: null, sentAt: Date.now(), displayCount: 0,
     buzzer: { enabled: false, open: false, winnerId: null, winnerName: '', winnerEmoji: '', roundId: 0, openedAt: null, winnerAt: null },
@@ -1753,6 +1756,9 @@ function hostAction({ type, from, data }) {
     if (!p) { p = { id: from, name: safeName, emoji: safeEmoji, avatar: safeAvatar, score: 0, host: false, online: true }; S.players.push(p); }
     else { p.name = safeName; p.emoji = safeEmoji; p.avatar = safeAvatar; p.online = true; }
     if (S.tournament && S.tournament.active) initTournamentPlayer(from);
+    ensureExtras();
+    if (S.teams.enabled && S.teams.assign[from] == null)
+      S.teams.assign[from] = teamMembers(0).length <= teamMembers(1).length ? 0 : 1;
     pushState(true); // المنضم يحتاج الحالة كاملة قبل أي سرّ
     // إعادة إرسال الأسرار الخاصة لهذا اللاعب إن كانت الجولة جارية
     if (H.secret && H.secret.priv && H.secret.priv[from]) Object.entries(H.secret.priv[from]).forEach(([k, v]) => sendPriv(from, k, v));
@@ -1825,6 +1831,7 @@ function hostAction({ type, from, data }) {
     if (S.game.mech === 'hotpotato') return finishHotRound('host-end');
     return revealRound();
   }
+  if (type === 'bestdraw-vote') return bestDrawVoteAction(from, data || {});
   if (S.phase === 'game') return gameAction(type, from, data);
   if (S.phase === 'board') return boardAction(type, from, data);
 }
@@ -1960,6 +1967,21 @@ function modAction(from, data) {
       }
       return revealRound();
     }
+    case 'teams-toggle': {
+      ensureExtras();
+      S.teams.enabled = !S.teams.enabled;
+      if (S.teams.enabled) balanceTeams();
+      pushState(); scheduleHostSync(true); return;
+    }
+    case 'teams-balance': ensureExtras(); if (S.teams.enabled) { balanceTeams(); pushState(); } return;
+    case 'team-switch': {
+      ensureExtras();
+      if (!S.teams.enabled || !playerById(data.pid)) return;
+      S.teams.assign[data.pid] = teamOf(data.pid) === 0 ? 1 : 0;
+      pushState(); return;
+    }
+    case 'bestdraw-open': return bestDrawOpenAction(from);
+    case 'bestdraw-close': return bestDrawCloseAction(from);
     case 'accept-guess': {
       if (!g || !['draw','forbidden','photoguess'].includes(g.mech) || g.sub !== 'play' || g.scored || g.winnerId) return;
       if (from === g.actorId) return reject('صاحب الدور ما يقبل التخمينات بنفسه');
@@ -3094,7 +3116,7 @@ function gameIconHtml(g, cls) {
   if (!g) return '🎲';
   const id = g.mech || g.id;
   if (!GAME_ICON_IDS.has(id)) return g.icon || '🎲';
-  return `<img class="${cls || 'game-ic-img'}" src="games/${id}.webp?v=80" alt="" width="256" height="256" decoding="async" loading="lazy" onerror="this.outerHTML='${g.icon || '🎲'}'">`;
+  return `<img class="${cls || 'game-ic-img'}" src="games/${id}.webp?v=81" alt="" width="256" height="256" decoding="async" loading="lazy" onerror="this.outerHTML='${g.icon || '🎲'}'">`;
 }
 function mechOf(g) { return g.mech || g.id; }
 function pickPrompt(gameId, bank) {
@@ -3467,6 +3489,7 @@ function applyScores(delta, opts) {
     roundId: g.roundId || g.instanceId || '', instanceId: g.instanceId || '', round: g.round, baseDelta: base, delta: applied, mult,
     statsDone: existing ? !!existing.statsDone : false, at: existing ? existing.at : Date.now() }, !!opts.replace);
   syncFlatScoreLedger();
+  if (!existing) captureGalleryEntry(entryId, applied);
   g.scoreEntryId = entryId;
   rebuildScoresFromLedger();
   return mult;
@@ -4335,6 +4358,7 @@ clearTimerRef('host');
 timers.host = setInterval(() => {
   if (!isHost || !S) return;
   try { botTick(); } catch (e) { console.error('[majlis] bot', e); }
+  try { bestDrawBotTick(); } catch (e) { console.error('[majlis] bestdraw', e); }
   const now = Date.now();
   if (S.phase === 'game' && S.game && S.game.mech === 'hotpotato') hotCheckOutside();
   if (S.phase === 'game' && S.game && S.game.endsAt && now >= S.game.endsAt) {
@@ -4669,7 +4693,7 @@ function gameSearchText(g) {
   return _gameSearchText.get(k);
 }
 const catChipHtml = (k, t, n, sel, attr, fn, em, ic) =>
-  `<button class="filter-btn cat-chip ${sel ? 'sel' : ''}" ${attr}="${k}" aria-pressed="${!!sel}" onclick="MG.${fn}('${k}')"><img class="cat-chip-img" src="icons/${ic}.webp?v=80" alt="" width="192" height="192" decoding="async" onerror="this.outerHTML='<span class=\'cat-chip-em\' aria-hidden=\'true\'>${em}</span>'"><span>${t}</span> <span class="filter-count num">(${n})</span></button>`;
+  `<button class="filter-btn cat-chip ${sel ? 'sel' : ''}" ${attr}="${k}" aria-pressed="${!!sel}" onclick="MG.${fn}('${k}')"><img class="cat-chip-img" src="icons/${ic}.webp?v=81" alt="" width="192" height="192" decoding="async" onerror="this.outerHTML='<span class=\'cat-chip-em\' aria-hidden=\'true\'>${em}</span>'"><span>${t}</span> <span class="filter-count num">(${n})</span></button>`;
 // قائمة الألعاب المعروضة: فلتر تصنيف + بحث فوري + تثبيت آخر لعبة
 function shownGames() {
   const all = [...D.GAMES, ...((S && S.generated) || [])];
@@ -4688,7 +4712,7 @@ function navHtml() {
   if (!S || isSpectator() || ui.tv || ui.screen === 'home') return '';
   if (!['lobby', 'podium', 'board-podium', 'tournament-podium'].includes(S.phase)) return '';
   const tab = (id, icon, label) => {
-    const ic = `<img class="app-nav-img" src="icons/tab-${id === 'react' ? 'reactions' : id}.webp?v=80" alt="" width="192" height="192" decoding="async" onerror="this.outerHTML='<span class=\'app-nav-ic\'>${icon}</span>'">`;
+    const ic = `<img class="app-nav-img" src="icons/tab-${id === 'react' ? 'reactions' : id}.webp?v=81" alt="" width="192" height="192" decoding="async" onerror="this.outerHTML='<span class=\'app-nav-ic\'>${icon}</span>'">`;
     const on = S.phase === 'lobby' ? ui.navTab === id
       : id === 'react' ? !!ui.reactOpen
       : id === 'more' ? !!ui.moreOpen
@@ -4733,12 +4757,12 @@ function headerHtml() {
     ? `<button type="button" class="chip code-chip num" onclick="MG.openRoomCode()" title="كود الغرفة — اضغط لفتح بطاقة الدعوة" aria-label="كود الغرفة ${esc(S.code)}، افتح بطاقة الدعوة">${esc(S.code)}${metaIcon('copy')}</button>`
     : `<button type="button" class="chip code-chip code-chip-masked" onclick="MG.openRoomCode()" title="إظهار كود الغرفة" aria-label="كود الغرفة مخفي، اضغط للإظهار"><span aria-hidden="true">••••</span><span class="code-eye" aria-hidden="true">👁️</span></button>`;
   if (isSpectator()) return `<div class="header tv display-header"><div class="header-in">
-    <span class="header-start"><img class="app-icon sm" width="36" height="36" src="icons/icon-192.png?v=80" alt="" aria-hidden="true" decoding="async">${codeBtn}</span>
+    <span class="header-start"><img class="app-icon sm" width="36" height="36" src="icons/icon-192.png?v=81" alt="" aria-hidden="true" decoding="async">${codeBtn}</span>
     <span class="header-mid">${conn}<span class="chip display-chip">شاشة عرض فقط</span></span>
     <span class="header-end">${presenceBarHtml()}<button class="tool-btn fullscreen-btn" onclick="MG.fullscreen()">ملء الشاشة</button></span>
   </div></div>`;
   return `<div class="header ${ui.tv ? 'tv' : ''}"><div class="header-in">
-    <span class="header-start"><img class="app-icon sm" width="36" height="36" src="icons/icon-192.png?v=80" alt="" aria-hidden="true" decoding="async">${codeBtn}</span>
+    <span class="header-start"><img class="app-icon sm" width="36" height="36" src="icons/icon-192.png?v=81" alt="" aria-hidden="true" decoding="async">${codeBtn}</span>
     <span class="header-mid header-status">${conn}${presenceBarHtml()}</span>
     <span class="header-end">
       ${amAnyHost() ? `<button class="tool-btn games-btn ${S.phase === 'lobby' ? 'on' : ''}" onclick="MG.goToLobby()" title="العودة لاختيار الألعاب دون تفكيك الغرفة أو فقدان الجولة">الألعاب</button>` : ''}
@@ -4771,9 +4795,10 @@ function moreMenuHtml(inScreen) {
     + `<div class="more-theme"><div class="more-theme-seg" role="group" aria-label="مظهر المجلس">${[['majlis', 'ليلة المجلس'], ['oled', 'أسود التلفزيون'], ['derby', 'ديربي ملكي']].map(([t, label]) =>
       `<button type="button" class="more-theme-btn ${ui.theme === t ? 'sel' : ''}" onclick="MG.setTheme('${t}')" aria-pressed="${ui.theme === t}">${ui.theme === t ? '✓ ' : ''}${label}</button>`).join('')}</div></div>`;
 
-  const resultsRows = inLobby
+  const resultsRows = (inLobby
     ? row('MG.toggleHistory()', '🏆', 'أفضل النتائج') + row('MG.togglePlayed()', '🕘', 'الجولات السابقة')
-    : '';
+    : '')
+    + (!isSpectator() ? row('MG.openGallery()', '🖼️', 'معرض آخر الليلة', 'رسمات ونتائج الجلسة') : '');
 
   const avatarGrid = !isSpectator()
     ? `<div class="avatar-row more-avatars">${AVATARS.map(a => `<button type="button" class="avatar-btn ${me.avatar === a.id ? 'sel' : ''}" onclick="MG.setAvatar('${a.id}')" aria-label="اختيار شخصية ${a.name}" aria-pressed="${me.avatar === a.id}">${avatarImg(a.id)}<span>${a.name}</span></button>`).join('')}<button type="button" class="avatar-btn ${!me.avatar ? 'sel' : ''}" onclick="MG.setAvatar('')" aria-label="استخدام الإيموجي فقط" aria-pressed="${!me.avatar}"><span class="more-emoji-face" aria-hidden="true">${esc(me.emoji)}</span><span>إيموجي</span></button></div>`
@@ -4796,6 +4821,7 @@ function moreMenuHtml(inScreen) {
     ${group('النتائج والسجل', resultsRows)}
     ${group('شخصيتي' + (selAvatar ? ` — ${selAvatar.name}` : ' — إيموجي'), avatarGrid)}
     ${group('حسابي', accountRows)}
+    ${!isSpectator() ? group('مساعدة', row('MG.openReport()', '🛟', 'بلّغ عن مشكلة', 'بدون أي أسرار')) : ''}
     <div class="more-group more-danger-group"><div class="more-group-body">${row('MG.leave()', '🚪', 'مغادرة الغرفة', '', 'danger')}</div></div>
   </div>`;
 }
@@ -4859,7 +4885,7 @@ function leaderboardHtml() {
     const arrow = prev ? (prev > i + 1 ? '<span class="up">⬆️</span>' : prev < i + 1 ? '<span class="down">⬇️</span>' : '<span class="muted">➖</span>') : '';
     const inn = playerInSite(p);
     return `<div class="lb-row ${i === 0 ? 'first' : ''} ${inn ? '' : 'out-player'}" data-lb-row="${p.id}"><span class="rank num">${i + 1}</span>
-      ${playerAvatarHtml(p,'lb-avatar')}<span class="nm">${esc(p.name)}${botBadge(p)}${p.id === me.id ? ' (أنت)' : ''} <span class="badge out-badge" data-out-badge="${p.id}" ${inn ? 'hidden' : ''}>برا الموقع</span></span>
+      ${playerAvatarHtml(p,'lb-avatar')}<span class="nm">${esc(p.name)}${teamBadgeHtml(p.id)}${botBadge(p)}${p.id === me.id ? ' (أنت)' : ''} <span class="badge out-badge" data-out-badge="${p.id}" ${inn ? 'hidden' : ''}>برا الموقع</span></span>
       ${arrow}<b class="num player-score">${fmtPts(p.score)}</b></div>`;
   }).join('')}</div>`;
 }
@@ -5141,7 +5167,7 @@ function homePreviewSheetHtml() {
 }
 function homeHtml() {
   if (isSpectator()) return `<div class="wrap tv display-stage display-home">${alertSlotHtml()}
-    <div class="hero"><img class="app-icon lg" src="icons/icon-192.png?v=80" alt="أيقونة ألعاب المجلس الجماعية" decoding="async" fetchpriority="high">
+    <div class="hero"><img class="app-icon lg" src="icons/icon-192.png?v=81" alt="أيقونة ألعاب المجلس الجماعية" decoding="async" fetchpriority="high">
       <h1>شاشة التلفزيون</h1>
       <p class="muted">شاشة عرض فقط — ما تنحسب كلاعب ولا تحتاج اسمًا أو إيموجي</p></div>
     ${ui.joinError ? `<div class="card center" style="border-color:var(--red)">${esc(ui.joinError)}</div>` : ''}
@@ -5157,7 +5183,7 @@ function homeHtml() {
   const sv = savedRoom(), bak = hostBackup();
   return `<div class="wrap home-wrap home-simple">${alertSlotHtml()}
     <div class="home-hero-compact">
-      <img class="app-icon home-hero-icon" src="icons/icon-192.png?v=80" alt="أيقونة ألعاب المجلس الجماعية" decoding="async" fetchpriority="high">
+      <img class="app-icon home-hero-icon" src="icons/icon-192.png?v=81" alt="أيقونة ألعاب المجلس الجماعية" decoding="async" fetchpriority="high">
       <div class="home-hero-text">
         <h1>ألعاب المجلس الجماعية</h1>
         <p class="hero-sub">${D.GAMES.length} لعبة جماعية · بدون تسجيل ${seasonBadgeHtml()}</p>
@@ -5324,6 +5350,7 @@ function lobbyRestHtml(ready, filters, shown, roomCard) {
   </div>`; }).join('')}</div>
     ${botControlsHtml()}
   </section>
+  ${teamsCardHtml()}
   ${!focus && ((S.excludedCount != null ? S.excludedCount : (S.excludedQuestionIds || []).length)) ? `<p class="muted small center excluded-note">${metaIcon('ban')} <span class="num">${S.excludedCount != null ? S.excludedCount : S.excludedQuestionIds.length}</span> سؤال من جولات سابقة مستبعد حتى لا يتكرر</p>` : ''}
   ${S.activeRoundSnapshot ? `<div class="card resume-card" role="region" aria-label="جولة غير مكتملة">
     <div class="resume-text">
@@ -5367,7 +5394,7 @@ function lobbyRestHtml(ready, filters, shown, roomCard) {
   </section>
   `}
   ${screens ? '</div>' : ''}${scr('standings')}
-  <section id="sec-standings" aria-label="الترتيب الحالي"><h2>الترتيب الحالي</h2>${S.players.some(p => p.score > 0) ? '' : '<p class="muted center small">لسا ما بدأت النقاط — أول لعبة تحرك الترتيب 🏆</p>'}${leaderboardHtml()}${scoreDetailHtml()}</section>
+  <section id="sec-standings" aria-label="الترتيب الحالي"><h2>الترتيب الحالي</h2>${teamsBarHtml()}${S.players.some(p => p.score > 0) ? '' : '<p class="muted center small">لسا ما بدأت النقاط — أول لعبة تحرك الترتيب 🏆</p>'}${leaderboardHtml()}${scoreDetailHtml()}</section>
   ${focus ? '<p class="muted center small">🎯 وضع التركيز شغال — البطولة والسجل مخفيان هنا، والترتيب قدامك</p>' : tournamentHtml(false)}
   ${!focus && ui.showHistory ? historyHtml() : ''}
   ${!focus && ui.showPlayed ? playedRoundsHtml() : ''}
@@ -5437,12 +5464,14 @@ function renderSheet() {
     console.error('[majlis] خطأ عرض في النافذة', e);
     const root = $('#sheet-root'); if (root) root.innerHTML = ''; // إغلاق آمن: لا حاجز لمس متبقٍّ
     ui.authOpen = false; ui.customOpen = false; ui.briefFor = null;
-    ui.identityOpen = false; ui.homePreview = null;
+    ui.identityOpen = false; ui.homePreview = null; ui.galleryOpen = false; ui.reportOpen = false;
     notice('صار خطأ بالنافذة وتم إغلاقها — اللعب مستمر 🎲');
   }
 }
 function renderSheetInner() {
   const root = $('#sheet-root');
+  if (ui.reportOpen) { setHtmlKeepFocus(root, reportSheetHtml()); return; }
+  if (ui.galleryOpen) { root.innerHTML = gallerySheetHtml(); paintGalleryCanvases(); return; }
   if (ui.authOpen) { setHtmlKeepFocus(root, authSheetHtml()); return; }
   if (ui.customOpen) { setHtmlKeepFocus(root, customSheetHtml()); return; }
   if (ui.identityOpen) { root.innerHTML = identitySheetHtml(); return; }
@@ -5652,7 +5681,7 @@ function hotRevealHtml(g) {
       <span class="badge">${row.pts >= 0 ? '+' : ''}<span class="num">${fmtPts(row.pts * mult)}</span></span>
     </div>`).join('')}</div>
     ${hotAnswersHtml(g)}
-    <h3 class="section-title-sm">لوحة الصدارة</h3>${leaderboardHtml()}
+    <h3 class="section-title-sm">لوحة الصدارة</h3>${teamsBarHtml()}${leaderboardHtml()}
     ${amAnyHost() && !ui.tv && !isSpectator() ? `<button class="btn review-next" style="margin-top:12px" onclick="MG.next()">${g.round >= g.rounds ? 'شاشة التتويج' : 'الجولة التالية'}</button>`
       : '<p class="muted center">بانتظار المضيف للجولة التالية...</p>'}`;
 }
@@ -5688,7 +5717,7 @@ function hiveRevealHtml(g) {
       <span class="badge">+<span class="num">${fmtPts(gr.ptsEach * mult)}</span> لكل عضو</span>
     </div>`).join('') || '<p class="muted center">ما وصلت إجابات هذه الجولة</p>'}</div>
     ${canMerge ? '<p class="muted center small">🔀 دمج مرادف قريب (للمضيفين فقط): اختر مجموعتين فيُعاد حساب النقاط فورًا</p>' : ''}
-    <h3 class="section-title-sm">لوحة الصدارة</h3>${leaderboardHtml()}
+    <h3 class="section-title-sm">لوحة الصدارة</h3>${teamsBarHtml()}${leaderboardHtml()}
     ${amAnyHost() && !ui.tv && !isSpectator() ? `<button class="btn review-next" style="margin-top:12px" onclick="MG.next()">${g.round >= g.rounds ? 'شاشة التتويج' : 'الجولة التالية'}</button>`
       : '<p class="muted center">بانتظار المضيف للجولة التالية...</p>'}`;
 }
@@ -5709,7 +5738,7 @@ function letterTrapRevealHtml(g) {
       </div>
       <span class="badge">+<span class="num">${fmtPts(e.pts * judge.mult)}</span></span>
     </div>`).join('') || '<p class="muted center">ما وصلت إجابات هذه الجولة</p>'}</div>
-    <h3 class="section-title-sm">لوحة الصدارة</h3>${leaderboardHtml()}
+    <h3 class="section-title-sm">لوحة الصدارة</h3>${teamsBarHtml()}${leaderboardHtml()}
     ${amAnyHost() && !ui.tv && !isSpectator() ? `<button class="btn review-next" style="margin-top:12px" onclick="MG.next()">${g.round >= g.rounds ? 'شاشة التتويج' : 'الجولة التالية'}</button>`
       : '<p class="muted center">بانتظار المضيف للجولة التالية...</p>'}`;
 }
@@ -5782,7 +5811,7 @@ function spotTurnRevealHtml(g) {
     </div>
     ${amAnyHost() && !ui.tv && !isSpectator() ? `<button type="button" class="btn big amber" style="width:100%" onclick="MG.spotApproveNext()">${tr.approvedBy ? 'الدور التالي ⏭️' : '✅ اعتماد النتيجة والدور التالي ⏭️'}</button>`
       : '<p class="muted center">بانتظار اعتماد المضيف والانتقال للدور التالي...</p>'}
-    <h3 class="section-title-sm">لوحة الصدارة</h3>${leaderboardHtml()}`;
+    <h3 class="section-title-sm">لوحة الصدارة</h3>${teamsBarHtml()}${leaderboardHtml()}`;
 }
 
 function lettersSettingsHtml(where) {
@@ -5967,7 +5996,7 @@ function lettersReviewHtml(g) {
     <div class="lb">${totals.map(({ p, pts }, i) => `<div class="lb-row ${i === 0 ? 'first' : ''}">
       <span class="rank num">${i + 1}</span>${playerAvatarHtml(p,'lb-avatar')}
       <span class="nm">${esc(p.name)}</span><b class="num">+${fmtPts(pts)}</b></div>`).join('')}</div>
-    <h3 class="section-title-sm">لوحة الصدارة</h3>${leaderboardHtml()}
+    <h3 class="section-title-sm">لوحة الصدارة</h3>${teamsBarHtml()}${leaderboardHtml()}
     ${amAnyHost() && !ui.tv && !isSpectator() ? `<button class="btn big" style="margin-top:16px" ${pendingN ? 'disabled' : ''} onclick="MG.next()">${pendingN ? '❓ احسم إجابات المراجعة أولًا' : g.round >= g.rounds ? 'شاشة التتويج' : 'الجولة التالية'}</button>`
       : `<p class="muted center">${pendingN ? 'بانتظار تصويت اللاعبين على الإجابات المعلّمة ❓ صوّتوا فوق...' : 'بانتظار المضيف للجولة التالية...'}</p>`}`;
 }
@@ -6084,7 +6113,7 @@ function photoGuessFrameHtml(g, tv) {
   const remain = Math.max(0, ((g.endsAt || Date.now()) - (Date.now() + clockOffset)) / 1000);
   const pts = Math.max(3, Math.round(3 + remain / (g.dur || 30) * 7));
   return `<div class="pg-frame">
-    ${g.photo ? `<img class="pg-img" src="${esc(g.photo.img)}?v=80" alt="صورة الجولة المموّهة" decoding="async"
+    ${g.photo ? `<img class="pg-img" src="${esc(g.photo.img)}?v=81" alt="صورة الجولة المموّهة" decoding="async"
       style="animation-duration:${g.dur || 30}s;animation-delay:-${elapsed.toFixed(2)}s">` : ''}
     <span class="pg-cat-badge">${g.photo ? g.photo.catIcon + ' ' + esc(g.photo.catTitle) : ''}</span>
     <span class="pg-pts-badge">الصحيح الحين: <b class="num">${pts}</b> نقاط</span>
@@ -6542,7 +6571,7 @@ function revealHtml(g) {
   const drawFinal = g.mech === 'draw'
     ? `<div class="draw-canvas-wrap reveal-draw"><canvas class="draw" id="draw-view-canvas" width="640" height="480" aria-label="الرسمة النهائية"></canvas></div>`
     : g.mech === 'photoguess' && g.photo
-    ? `<img class="pg-reveal-img" src="${esc(g.photo.img)}?v=80" alt="الصورة كاملة واضحة" decoding="async">` : '';
+    ? `<img class="pg-reveal-img" src="${esc(g.photo.img)}?v=81" alt="الصورة كاملة واضحة" decoding="async">` : '';
   const maxCount = Math.max(1, ...r.rows.map(x => x.count || 0));
   return `<div class="review-head"><span>النتيجة 🎉</span>${r.mult === 2 ? '<span class="badge amber">مضاعفة ×٢</span>' : ''}${g.revealNote ? `<span class="review-stop-note">${esc(g.revealNote)}</span>` : ''}</div>${drawFinal}
     <div class="card">${r.rows.map((row, ri) => `<div class="result-row reveal-row" style="animation-delay:${Math.min(ri, 8) * 90}ms">
@@ -6552,9 +6581,416 @@ function revealHtml(g) {
       ${row.pct != null ? `<b class="num">${row.pct}٪</b>` : ''}
       ${row.pts ? `<span class="badge">+<span class="num">${fmtPts(row.pts * r.mult)}</span></span>` : ''}
     </div>`).join('') || '<p class="muted center">ما وصلت إجابات هذه الجولة</p>'}</div>
-    <h3 class="section-title-sm">لوحة الصدارة</h3>${leaderboardHtml()}
+    <h3 class="section-title-sm">لوحة الصدارة</h3>${teamsBarHtml()}${leaderboardHtml()}
     ${amAnyHost() ? `<button class="btn review-next" style="margin-top:12px" onclick="MG.next()">${g.round >= g.rounds ? 'شاشة التتويج' : 'الجولة التالية'}</button>`
       : '<p class="muted center">بانتظار المضيف للجولة التالية...</p>'}`;
+}
+// ---------- v81: تحدي فريقين + معرض آخر الليلة + أفضل رسمة + بلاغ ----------
+// نقاط الفريق تُشتق من مجاميع الأعضاء في السجل القائم (لا سجل ثانٍ ولا حساب
+// عند الضيف): المضيف يبث مجاميع الأعضاء، وكل شاشة تجمع أعضاء فريقها فقط.
+// تصويت أفضل رسمة للمتعة فقط ولا يدخل سجل النقاط ولا مجموع البطولة أبدًا.
+const TEAM_DEFS = [
+  { name: 'الصقور', emoji: '🦅', cls: 'team-a' },
+  { name: 'التمور', emoji: '🌴', cls: 'team-b' },
+];
+function ensureExtras() {
+  if (!S) return;
+  if (!S.teams || typeof S.teams !== 'object') S.teams = { enabled: false, assign: {} };
+  if (!S.teams.assign || typeof S.teams.assign !== 'object') S.teams.assign = {};
+  if (!Array.isArray(S.gallery)) S.gallery = [];
+  if (S.bestDraw === undefined) S.bestDraw = null;
+}
+const teamOf = pid => { ensureExtras(); return S.teams.assign[pid] === 1 ? 1 : 0; };
+const teamMembers = t => (S ? S.players.filter(p => teamOf(p.id) === t) : []);
+function teamScores() {
+  return [0, 1].map(t => Math.round(teamMembers(t)
+    .reduce((sum, p) => sum + (Number(p.score) || 0), 0) * 10000) / 10000);
+}
+function balanceTeams() {
+  ensureExtras();
+  // توزيع ثعباني حسب النقاط الحالية: الأقوى يقابله الأضعف، والكمبيوتر يتوزع
+  // على الفريقين مثل البشر تمامًا.
+  const sorted = [...S.players].sort((a, b) => (b.score - a.score) || String(a.id).localeCompare(String(b.id)));
+  const order = [0, 1, 1, 0];
+  S.teams.assign = {};
+  sorted.forEach((p, i) => { S.teams.assign[p.id] = order[i % 4]; });
+}
+function teamBadgeHtml(pid) {
+  ensureExtras();
+  if (!S.teams.enabled) return '';
+  const t = teamOf(pid);
+  return ` <span class="badge team-badge ${TEAM_DEFS[t].cls}">${TEAM_DEFS[t].emoji} ${TEAM_DEFS[t].name}</span>`;
+}
+function teamsBarHtml() {
+  ensureExtras();
+  if (!S.teams.enabled) return '';
+  const sc = teamScores();
+  const lead = sc[0] === sc[1] ? 'تعادل 🤝' : 'المتصدر ' + TEAM_DEFS[sc[0] > sc[1] ? 0 : 1].emoji + ' ' + TEAM_DEFS[sc[0] > sc[1] ? 0 : 1].name;
+  return `<div class="teams-bar" data-teams-bar role="status" aria-label="نتيجة الفريقين">
+    ${[0, 1].map(t => `<div class="teams-bar-side ${TEAM_DEFS[t].cls} ${sc[t] > sc[1 - t] ? 'leading' : ''}">
+      <span class="teams-bar-name">${TEAM_DEFS[t].emoji} ${TEAM_DEFS[t].name}</span>
+      <b class="num teams-bar-score">${fmtPts(sc[t])}</b>
+      <span class="muted small"><span class="num">${teamMembers(t).length}</span> لاعب</span></div>`).join('<span class="teams-bar-vs" aria-hidden="true">×</span>')}
+    <span class="teams-bar-lead">${lead}</span></div>`;
+}
+function teamsCardHtml() {
+  ensureExtras();
+  const host = amAnyHost() && !isSpectator();
+  if (!S.teams.enabled && !host) return '';
+  if (!S.teams.enabled) return `<section class="card teams-card" aria-label="تحدي فريقين">
+    <div class="teams-head"><h2>⚔️ تحدي فريقين</h2>
+    <button type="button" class="btn sm violet" onclick="MG.teamsToggle()">فعّل الفريقين</button></div>
+    <p class="muted small" style="margin:6px 0 0">ينقسم المجلس فريقين متوازنين، ونقاط الفريق مجموع نقاط أعضائه — النقاط الفردية تبقى كما هي.</p></section>`;
+  const sc = teamScores();
+  return `<section class="card teams-card" aria-label="تحدي فريقين">
+    <div class="teams-head"><h2>⚔️ تحدي فريقين</h2>
+      ${host ? `<span class="teams-head-btns"><button type="button" class="tool-btn" onclick="MG.teamsBalance()">⚖️ موازنة تلقائية</button>
+      <button type="button" class="tool-btn" onclick="MG.teamsToggle()">إيقاف</button></span>` : ''}</div>
+    ${teamsBarHtml()}
+    <div class="teams-cols">${[0, 1].map(t => `<div class="teams-col ${TEAM_DEFS[t].cls}">
+      <h3>${TEAM_DEFS[t].emoji} ${TEAM_DEFS[t].name} · <span class="num">${fmtPts(sc[t])}</span></h3>
+      ${teamMembers(t).map(p => `<div class="teams-member">${playerAvatarHtml(p, 'teams-avatar')}
+        <span class="teams-member-name">${esc(p.name)}${botBadge(p)}</span>
+        <b class="num">${fmtPts(p.score)}</b>
+        ${host ? `<button type="button" class="tool-btn teams-switch" onclick="MG.teamSwitch('${p.id}')" aria-label="نقل ${esc(p.name)} للفريق الثاني">⇄</button>` : ''}
+      </div>`).join('') || '<p class="muted small">لا أحد بعد</p>'}
+    </div>`).join('')}</div></section>`;
+}
+function teamsPodiumHtml() {
+  ensureExtras();
+  if (!S.teams.enabled) return '';
+  const sc = teamScores();
+  const win = sc[0] === sc[1] ? null : (sc[0] > sc[1] ? 0 : 1);
+  return `<div class="card center teams-podium" data-teams-podium>
+    <h2 style="margin:0 0 6px">${win == null ? '🤝 تعادل الفريقين!' : '🏆 الفريق الفائز: ' + TEAM_DEFS[win].emoji + ' ' + TEAM_DEFS[win].name}</h2>
+    ${teamsBarHtml()}</div>`;
+}
+// --- معرض آخر الليلة: يُلتقط عند المضيف لحظة اعتماد نقاط الجولة من
+// applyScores وحده (قيد جديد فقط)، فلا تكرار مع إعادة البث/الاستئناف،
+// ولا يدخله إلا ما ظهر للكل أصلًا عند الكشف (لا كلمات/إجابات سرية).
+function slimStrokes(strokes) {
+  return (strokes || []).slice(0, 60).map(st => {
+    let p = Array.isArray(st.p) ? st.p : [];
+    if (p.length > 800) { // تخفيف: نقطة من كل خطوتين حتى لا يثقل البث
+      const out = [];
+      for (let i = 0; i + 1 < p.length; i += 4) out.push(p[i], p[i + 1]);
+      if (p.length >= 2) out.push(p[p.length - 2], p[p.length - 1]);
+      p = out;
+    }
+    return { i: st.i, c: st.c || '#111827', s: st.s || 5, p };
+  }).filter(st => st.p.length >= 4);
+}
+function captureGalleryEntry(entryId, applied) {
+  if (!isHost || !S || !S.game) return;
+  ensureExtras();
+  if (S.gallery.some(e => e.id === entryId)) return;
+  const g = S.game;
+  const top = Object.entries(applied || {}).filter(([, v]) => v > 0)
+    .sort((a, b) => b[1] - a[1]).slice(0, 3)
+    .map(([pid, pts]) => { const p = playerById(pid);
+      return { pid, name: p ? p.name : 'لاعب', emoji: p ? p.emoji : '🙂', pts }; });
+  const entry = { id: entryId, gameId: g.id, title: g.title || '', mech: g.mech || '',
+    round: g.round || 1, rounds: g.rounds || 1, at: Date.now(), top };
+  if (g.mech === 'draw') {
+    const store = H && H.drawSync && H.drawSync.key === (g.drawKey || '') ? H.drawSync : null;
+    const strokes = slimStrokes(store ? store.strokes : []);
+    const drawer = playerById(g.actorId);
+    entry.kind = 'draw';
+    entry.drawerId = g.actorId || '';
+    entry.drawerName = drawer ? drawer.name : 'لاعب';
+    entry.drawerEmoji = drawer ? drawer.emoji : '🎨';
+    entry.word = (H && H.secret && H.secret.word) || '';
+    entry.strokes = strokes;
+    entry.img = store && store.img && store.img.length < 160000 ? store.img : '';
+    if (!strokes.length && !entry.img) entry.kind = 'result';
+  } else if (g.mech === 'photo') {
+    entry.kind = 'photos';
+    entry.photos = (g.photoOrder || Object.keys(H.answers || {})).slice(0, 6)
+      .filter(pid => H.answers && typeof H.answers[pid] === 'string' && H.answers[pid].length < 180000)
+      .map(pid => { const p = playerById(pid);
+        return { pid, name: p ? p.name : 'لاعب', img: H.answers[pid] }; });
+    if (!entry.photos.length) entry.kind = 'result';
+  } else if (g.mech === 'photoguess' && g.photo) {
+    entry.kind = 'photo';
+    entry.img = g.photo.img || '';
+    entry.word = (H && H.secret && H.secret.answer) || '';
+  } else entry.kind = 'result';
+  S.gallery.push(entry);
+  // سقف الجلسة: آخر ٣٠ قيدًا، والرسمات آخر ١٢ حتى لا يثقل البث الكامل
+  const draws = S.gallery.filter(e => e.kind === 'draw');
+  if (draws.length > 12) {
+    const drop = new Set(draws.slice(0, draws.length - 12).map(e => e.id));
+    S.gallery = S.gallery.filter(e => !drop.has(e.id));
+  }
+  if (S.gallery.length > 30) S.gallery = S.gallery.slice(S.gallery.length - 30);
+}
+const galleryDrawings = () => { ensureExtras(); return S.gallery.filter(e => e.kind === 'draw'); };
+function bestDrawCounts() {
+  const counts = {};
+  const bd = S && S.bestDraw;
+  if (bd && bd.votes) Object.values(bd.votes).forEach(id => { counts[id] = (counts[id] || 0) + 1; });
+  return counts;
+}
+function bestDrawEligible() {
+  const draws = galleryDrawings();
+  return S.players.filter(p => p.online !== false && draws.some(d => d.drawerId !== p.id));
+}
+function bestDrawMaybeClose() {
+  const bd = S && S.bestDraw;
+  if (!bd || !bd.open) return false;
+  const eligible = bestDrawEligible();
+  if (eligible.length && eligible.every(p => bd.votes && bd.votes[p.id])) {
+    bestDrawFinish();
+    return true;
+  }
+  return false;
+}
+function bestDrawFinish() {
+  const bd = S.bestDraw; if (!bd) return;
+  const counts = bestDrawCounts();
+  const max = Math.max(0, ...Object.values(counts));
+  bd.open = false; bd.done = true; bd.closedAt = Date.now();
+  bd.winnerIds = max > 0 ? galleryDrawings().filter(d => counts[d.id] === max).map(d => d.id) : [];
+  fx('win');
+}
+function bestDrawOpenAction(from) {
+  ensureExtras();
+  if (!isAnyHostId(from)) return;
+  if (galleryDrawings().length < 2) {
+    if (from !== me.id) sendPriv(from, 'card-msg', { msg: 'نحتاج رسمتين على الأقل لتصويت أفضل رسمة 🎨' });
+    else toast('نحتاج رسمتين على الأقل لتصويت أفضل رسمة 🎨');
+    return;
+  }
+  S.bestDraw = { id: uid(), open: true, done: false, votes: {}, winnerIds: [], openedAt: Date.now() };
+  pushState(); scheduleHostSync(true);
+}
+function bestDrawCloseAction(from) {
+  if (!isAnyHostId(from) || !S.bestDraw || !S.bestDraw.open) return;
+  bestDrawFinish();
+  pushState(); scheduleHostSync(true);
+}
+function bestDrawVoteAction(from, data) {
+  ensureExtras();
+  const bd = S.bestDraw;
+  if (!bd || !bd.open || !playerById(from)) return;
+  const entry = galleryDrawings().find(d => d.id === data.entryId);
+  if (!entry || entry.drawerId === from) return; // لا تصويت لرسمة النفس
+  bd.votes = bd.votes || {};
+  bd.votes[from] = entry.id;
+  if (!bestDrawMaybeClose()) pushState();
+  else { pushState(); scheduleHostSync(true); }
+}
+function bestDrawBotTick() {
+  if (!isHost || !S || !S.bestDraw || !S.bestDraw.open) return;
+  const bd = S.bestDraw;
+  const draws = galleryDrawings();
+  botPlayers().forEach((bot, i) => {
+    if (bd.votes && bd.votes[bot.id]) return;
+    if (Date.now() - (bd.openedAt || 0) < 1500 + i * 1300) return; // تأخير بشري متدرج
+    const opts = draws.filter(d => d.drawerId !== bot.id);
+    if (!opts.length) return;
+    // يميل للرسمة الأوضح (ضربات أكثر) مع عشوائية خفيفة
+    const pick = [...opts].sort((a, b) =>
+      ((b.strokes || []).length + Math.random() * 4) - ((a.strokes || []).length + Math.random() * 4))[0];
+    bestDrawVoteAction(bot.id, { entryId: pick.id });
+  });
+  bestDrawMaybeClose();
+}
+function bestDrawWinners() {
+  ensureExtras();
+  const bd = S.bestDraw;
+  if (!bd || !bd.done || !(bd.winnerIds || []).length) return [];
+  return galleryDrawings().filter(d => bd.winnerIds.includes(d.id));
+}
+function bestDrawBannerHtml() {
+  const wins = bestDrawWinners();
+  if (!wins.length) return '';
+  const counts = bestDrawCounts();
+  return `<div class="card center bestdraw-banner" data-bestdraw-banner>
+    <h2 style="margin:0 0 4px">🎨 أجمل رسمة في الليلة</h2>
+    ${wins.map(w => `<div class="bestdraw-win"><canvas class="gallery-canvas" width="640" height="480"
+      data-gallery-canvas="${esc(w.id)}" aria-label="رسمة ${esc(w.drawerName)}"></canvas>
+      <div><b>${esc(w.drawerEmoji)} ${esc(w.drawerName)}</b>${w.word ? ` · «${esc(w.word)}»` : ''}
+      <span class="badge amber"><span class="num">${counts[w.id] || 0}</span> صوت</span></div></div>`).join('')}
+    <p class="muted small" style="margin:6px 0 0">تصويت للمتعة فقط — ما يغيّر نقاط البطولة.</p></div>`;
+}
+function galleryEntryHtml(e) {
+  const top = (e.top || []).map(t =>
+    `<span class="chip gallery-top">${esc(t.emoji)} ${esc(t.name)} <b class="num">+${fmtPts(t.pts)}</b></span>`).join('');
+  let media = '';
+  if (e.kind === 'draw') media = `<canvas class="gallery-canvas" width="640" height="480"
+      data-gallery-canvas="${esc(e.id)}" aria-label="رسمة ${esc(e.drawerName || '')}"></canvas>
+    <div class="gallery-cap">🎨 ${esc(e.drawerEmoji || '')} ${esc(e.drawerName || '')}${e.word ? ` · «${esc(e.word)}»` : ''}</div>`;
+  else if (e.kind === 'photos') media = `<div class="gallery-photos">${(e.photos || []).map(ph =>
+    `<figure><img src="${esc(ph.img)}" alt="صورة ${esc(ph.name)}" loading="lazy" decoding="async">
+     <figcaption>${esc(ph.name)}</figcaption></figure>`).join('')}</div>`;
+  else if (e.kind === 'photo' && e.img) media = `<img class="gallery-photo" src="${esc(e.img)}?v=81" alt="صورة الجولة" loading="lazy" decoding="async">
+    ${e.word ? `<div class="gallery-cap">📸 ${esc(e.word)}</div>` : ''}`;
+  return `<article class="gallery-item">
+    <div class="gallery-item-head"><b>${esc(e.title)}</b>
+      <span class="badge">جولة <span class="num">${e.round}</span> من <span class="num">${e.rounds}</span></span></div>
+    ${media}
+    ${top ? `<div class="gallery-tops">${top}</div>` : '<p class="muted small" style="margin:6px 0 0">بلا نقاط هذه الجولة</p>'}
+  </article>`;
+}
+function bestDrawVoteHtml() {
+  ensureExtras();
+  const draws = galleryDrawings();
+  if (draws.length < 2) return draws.length
+    ? '<p class="muted center small">🎨 رسمة واحدة في المعرض — تصويت «أفضل رسمة» يفتح بعد رسمة ثانية.</p>' : '';
+  const bd = S.bestDraw;
+  const counts = bestDrawCounts();
+  const myVote = bd && bd.votes ? bd.votes[me.id] : '';
+  const votedN = bd && bd.votes ? Object.keys(bd.votes).length : 0;
+  const eligibleN = bestDrawEligible().length;
+  const head = !bd || (!bd.open && !bd.done)
+    ? `<div class="gallery-vote-head"><h3>🎨 تصويت أفضل رسمة</h3>
+       ${amAnyHost() && !isSpectator() ? '<button type="button" class="btn sm violet" onclick="MG.bestDrawOpen()">افتح التصويت</button>'
+         : '<span class="muted small">المضيف يفتح التصويت</span>'}</div>
+       <p class="muted small">للمتعة فقط — ما يغيّر نقاط البطولة، ولا أحد يصوّت لرسمة نفسه.</p>`
+    : bd.open
+    ? `<div class="gallery-vote-head"><h3>🎨 صوّت لأفضل رسمة</h3>
+       <span class="badge amber">صوّت <span class="num">${votedN}</span> من <span class="num">${eligibleN}</span></span>
+       ${amAnyHost() && !isSpectator() ? '<button type="button" class="tool-btn" onclick="MG.bestDrawClose()">إنهاء وإعلان</button>' : ''}</div>
+       <p class="muted small">${myVote ? 'وصل صوتك ✅ تقدر تغيّره قبل الإعلان' : 'اختر رسمة غير رسمتك'} — الأصوات مخفية حتى الإعلان.</p>`
+    : `<div class="gallery-vote-head"><h3>🎨 أجمل رسمة في الليلة</h3>
+       ${amAnyHost() && !isSpectator() ? '<button type="button" class="tool-btn" onclick="MG.bestDrawOpen()">تصويت جديد</button>' : ''}</div>`;
+  const cards = draws.map(d => {
+    const mine = d.drawerId === me.id;
+    const win = bd && bd.done && (bd.winnerIds || []).includes(d.id);
+    return `<div class="gallery-vote-card ${win ? 'win' : ''} ${myVote === d.id ? 'picked' : ''}">
+      <canvas class="gallery-canvas" width="640" height="480" data-gallery-canvas="${esc(d.id)}"
+        aria-label="رسمة ${esc(d.drawerName)}"></canvas>
+      <div class="gallery-cap">${esc(d.drawerEmoji)} ${esc(d.drawerName)}${d.word ? ` · «${esc(d.word)}»` : ''}
+        ${bd && bd.done ? `<span class="badge ${win ? 'amber' : ''}"><span class="num">${counts[d.id] || 0}</span> صوت</span>` : ''}</div>
+      ${bd && bd.open && !isSpectator()
+        ? `<button type="button" class="btn sm ${myVote === d.id ? 'green' : 'ghost'} gallery-vote-btn"
+            ${mine ? 'disabled' : ''} onclick="MG.bestDrawVote('${esc(d.id)}')">
+            ${mine ? 'رسّمتك 🎨' : (myVote === d.id ? 'صوتك هنا ✅' : 'صوّت لها ❤️')}</button>` : ''}
+    </div>`;
+  }).join('');
+  return `<section class="gallery-vote" aria-label="تصويت أفضل رسمة">${head}
+    <div class="gallery-vote-grid">${cards}</div></section>`;
+}
+function gallerySheetHtml() {
+  ensureExtras();
+  const items = [...S.gallery].reverse();
+  return `<div class="sheet-back" onclick="if(event.target===this)MG.closeGallery()">
+   <div class="sheet gallery-sheet" role="dialog" aria-label="معرض آخر الليلة">
+    <div class="gallery-head"><h2>🖼️ معرض آخر الليلة</h2>
+      <button type="button" class="tool-btn" onclick="MG.closeGallery()" aria-label="إغلاق المعرض">✕</button></div>
+    ${teamsBarHtml()}
+    ${bestDrawVoteHtml()}
+    ${items.length ? `<div class="gallery-list">${items.map(galleryEntryHtml).join('')}</div>`
+      : '<p class="muted center">لسا ما فيه جولات منتهية في هذه الجلسة — العبوا جولة وترجعون تلقونها هنا 🎲</p>'}
+    <div class="gallery-share">
+      <button type="button" class="btn green" onclick="MG.shareGalleryWhats()">💬 مشاركة واتساب</button>
+      <button type="button" class="btn violet" onclick="MG.shareGalleryImage()">📤 مشاركة صورة/نص</button>
+      <button type="button" class="btn ghost" onclick="MG.copyGallerySummary()">📋 نسخ الملخص</button>
+    </div>
+    <p class="muted small center">الملخص فيه الفائز وأجمل رسمة ورابط الموقع فقط — بلا كود غرفة ولا أسرار.</p>
+   </div></div>`;
+}
+function paintGalleryCanvases() {
+  if (!S) return;
+  ensureExtras();
+  document.querySelectorAll('[data-gallery-canvas]').forEach(cv => {
+    const entry = S.gallery.find(e => e.id === cv.dataset.galleryCanvas);
+    if (!entry) return;
+    const key = entry.id + ':' + (entry.strokes || []).length + ':' + (entry.img ? entry.img.length : 0);
+    if (cv._mgGalleryKey === key) return;
+    cv._mgGalleryKey = key;
+    const ctx = cv.getContext('2d'); if (!ctx) return;
+    ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, cv.width, cv.height);
+    const strokes = (entry.strokes || []).map(expandStroke);
+    if (strokes.length) paintStrokes(ctx, strokes, cv.width, cv.height);
+    else if (entry.img) {
+      const im = new Image();
+      im.onload = () => { if (cv._mgGalleryKey === key) ctx.drawImage(im, 0, 0, cv.width, cv.height); };
+      im.src = entry.img;
+    }
+  });
+}
+function galleryShareText() {
+  ensureExtras();
+  const sorted = [...S.players].sort((a, b) => b.score - a.score);
+  const champ = sorted[0];
+  const lines = ['🖼️ *معرض آخر الليلة — ألعاب المجلس*'];
+  if (champ && champ.score > 0) lines.push(`🏆 المتصدر: ${champ.emoji} ${champ.name} (${fmtPts(champ.score)} نقطة)`);
+  if (S.teams.enabled) {
+    const sc = teamScores();
+    lines.push(`⚔️ الفريقان: ${TEAM_DEFS[0].emoji} ${TEAM_DEFS[0].name} ${fmtPts(sc[0])} × ${fmtPts(sc[1])} ${TEAM_DEFS[1].emoji} ${TEAM_DEFS[1].name}`);
+  }
+  const wins = bestDrawWinners();
+  if (wins.length) lines.push('🎨 أجمل رسمة: ' + wins.map(w =>
+    `${w.drawerEmoji} ${w.drawerName}${w.word ? ' («' + w.word + '»)' : ''}`).join('، '));
+  lines.push(`🎲 جولات الليلة: ${S.gallery.length}`);
+  lines.push('', 'العبوا معنا: ' + location.origin + location.pathname);
+  return lines.join('\n');
+}
+async function shareGalleryImageFile() {
+  const wins = bestDrawWinners();
+  const entry = wins[0] || galleryDrawings().slice(-1)[0];
+  const text = galleryShareText();
+  try {
+    if (entry && navigator.share && navigator.canShare) {
+      const cv = document.createElement('canvas'); cv.width = 640; cv.height = 480;
+      const ctx = cv.getContext('2d');
+      ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, 640, 480);
+      paintStrokes(ctx, (entry.strokes || []).map(expandStroke), 640, 480);
+      const blob = await new Promise(res => cv.toBlob(res, 'image/png'));
+      if (blob) {
+        const file = new File([blob], 'majlis-best-drawing.png', { type: 'image/png' });
+        if (navigator.canShare({ files: [file] })) {
+          await navigator.share({ files: [file], text, title: 'ألعاب المجلس' });
+          return;
+        }
+      }
+    }
+    if (navigator.share) { await navigator.share({ text, title: 'ألعاب المجلس' }); return; }
+    throw new Error('no-share');
+  } catch (e) {
+    if (e && e.name === 'AbortError') return; // ألغاها المستخدم بنفسه
+    window.open('https://wa.me/?text=' + encodeURIComponent(text), '_blank', 'noopener');
+  }
+}
+// --- بلّغ عن مشكلة: نص جاهز بلا أي أسرار (لا كود غرفة/أسماء/إجابات/بريد) ---
+function reportGameOptions() {
+  const titles = [...new Set((D.GAMES || []).map(g => g.title))];
+  return ['غير محددة', 'اللوبي/الدخول', ...titles, 'سين جيم'];
+}
+function reportText() {
+  const desc = String(ui.reportText || '').trim().slice(0, 600);
+  const game = ui.reportGame || (S && S.game ? S.game.title : (S && S.phase === 'board' ? 'سين جيم' : 'غير محددة'));
+  const ua = String(navigator.userAgent || '').slice(0, 140);
+  return ['🛟 بلاغ مشكلة — ألعاب المجلس',
+    'اللعبة/المكان: ' + game,
+    'الوصف: ' + (desc || '(اكتب وصف المشكلة)'),
+    'النسخة: ' + APP_VERSION,
+    'الشاشة: ' + window.innerWidth + '×' + window.innerHeight,
+    'المتصفح: ' + ua].join('\n');
+}
+function reportSheetHtml() {
+  const cur = ui.reportGame || (S && S.game ? S.game.title : '');
+  return `<div class="sheet-back" onclick="if(event.target===this)MG.closeReport()">
+   <div class="sheet report-sheet" role="dialog" aria-label="بلّغ عن مشكلة">
+    <div class="gallery-head"><h2>🛟 بلّغ عن مشكلة</h2>
+      <button type="button" class="tool-btn" onclick="MG.closeReport()" aria-label="إغلاق البلاغ">✕</button></div>
+    <label class="lbl" for="report-game">اللعبة أو المكان</label>
+    <select class="field" id="report-game" onchange="MG.reportGameInput(this.value)">
+      ${reportGameOptions().map(t => `<option value="${esc(t)}" ${t === cur ? 'selected' : ''}>${esc(t)}</option>`).join('')}
+    </select>
+    <label class="lbl" for="report-text" style="margin-top:12px">وش صار؟</label>
+    <textarea class="field report-text" id="report-text" rows="4" maxlength="600"
+      placeholder="مثال: زر البدء ما يضغط، أو الرسمة مختفية ورا الكيبورد"
+      oninput="MG.reportInput(this.value)">${esc(ui.reportText || '')}</textarea>
+    <p class="muted small">النص الجاهز فيه النسخة (${APP_VERSION}) ومقاس الشاشة والمتصفح فقط —
+      بلا كود غرفة، بلا أسماء لاعبين، بلا إجابات أو كلمات سرية، بلا بريد.</p>
+    <div class="gallery-share">
+      <button type="button" class="btn" onclick="MG.copyReport()">📋 نسخ البلاغ</button>
+      <button type="button" class="btn green" onclick="MG.shareReportWhats()">💬 إرسال واتساب</button>
+    </div>
+   </div></div>`;
 }
 function podiumHtml(isBoard) {
   let top, lines, title;
@@ -6578,7 +7014,7 @@ function podiumHtml(isBoard) {
   const order = [top[1], top[0], top[2]].filter(Boolean);
   const cls = top.length > 1 ? ['p2','p1','p3'] : ['p1'];
   const medals = top.length > 1 ? ['🥈','🥇','🥉'] : ['🥇'];
-  return `<h1 class="center podium-title">🏆 التتويج</h1>
+  return `<h1 class="center podium-title">🏆 التتويج</h1>${isBoard ? '' : teamsPodiumHtml()}${isBoard ? '' : bestDrawBannerHtml()}
     <div class="podium">${order.map((t, i) => `<div class="pod ${cls[i]}">
       <div class="medal">${medals[i]}</div>${playerAvatarHtml(t,'em pod-avatar')}
       <div><b>${esc(t.name)}</b></div><div class="num" style="font-size:1.4rem;font-weight:800">${fmtPts(t.score)}</div>
@@ -6592,7 +7028,9 @@ function podiumHtml(isBoard) {
     <div class="end-actions">
       ${amAnyHost() && !isSpectator() ? `<button class="btn green end-primary" onclick="MG.rematch()">🔁 العبوها مرة ثانية</button>
       <button class="btn violet" onclick="MG.randomStart()">🎡 لعبة عشوائية</button>` : ''}
-      ${isSpectator() ? '<div class="card center end-note">📺 شاشة عرض فقط — الملخص عند المضيف واللاعبين</div>' : `<button class="btn amber" onclick="MG.copySummaryStored()">📋 نسخ ملخص الواتساب</button>`}
+      ${isSpectator() ? '<div class="card center end-note">📺 شاشة عرض فقط — الملخص عند المضيف واللاعبين</div>' : `<button class="btn amber" onclick="MG.copySummaryStored()">📋 نسخ ملخص الواتساب</button>
+      <button class="btn violet" onclick="MG.openGallery()">🖼️ معرض آخر الليلة</button>
+      <button class="btn green" onclick="MG.shareGalleryWhats()">💬 مشاركة المعرض واتساب</button>`}
       ${amAnyHost() ? `<button class="btn" onclick="MG.backToLobby()">${S.tournament && S.tournament.active ? 'اللعبة التالية في البطولة' : '🎮 اختيار لعبة أخرى'}</button>`
         : '<div class="card center end-note">المضيف يختار اللعبة التالية — خلكم في الغرفة 🎉</div>'}
     </div>`;
@@ -6799,6 +7237,7 @@ function afterRender() {
   }
   initDrawCanvas();
   paintDrawView();
+  paintGalleryCanvases();
   fitDrawCanvas();
   const chatScroll = document.querySelector('[data-draw-chat-scroll]');
   if (chatScroll) chatScroll.scrollTop = chatScroll.scrollHeight;
@@ -6909,6 +7348,8 @@ function sendDrawImg(cv, force) {
 // ---------- أفعال الواجهة ----------
 function removePlayerData(pid) {
   S.players = S.players.filter(p => p.id !== pid);
+  ensureExtras(); delete S.teams.assign[pid];
+  if (S.bestDraw && S.bestDraw.votes) delete S.bestDraw.votes[pid];
   if (H) { delete (H.answers||{})[pid]; delete (H.votes||{})[pid];
     if (H.secret && H.secret.priv) delete H.secret.priv[pid];
   }
@@ -6949,6 +7390,8 @@ function addBotPlayer() {
     emoji: '🤖', avatar: BOT_AVATARS[idx % BOT_AVATARS.length],
     score: 0, online: true, bot: true };
   S.players.push(bot);
+  ensureExtras();
+  if (S.teams.enabled) S.teams.assign[bot.id] = teamMembers(0).length <= teamMembers(1).length ? 0 : 1;
   return bot;
 }
 function removeBotPlayer(pid) {
@@ -7620,7 +8063,7 @@ function normalizeAvatar(id) {
 }
 function avatarImg(id) {
   const a = AVATARS.find(x => x.id === normalizeAvatar(id)); if (!a) return '';
-  return `<img class="avatar-img" src="avatars/${a.id}.webp?v=80" alt="" width="256" height="256" decoding="async" loading="lazy" onerror="this.remove()">`;
+  return `<img class="avatar-img" src="avatars/${a.id}.webp?v=81" alt="" width="256" height="256" decoding="async" loading="lazy" onerror="this.remove()">`;
 }
 me.avatar = normalizeAvatar(me.avatar);
 function playerAvatarHtml(p, cls) {
@@ -7644,7 +8087,7 @@ function reactionBarHtml() {
   if (!S || isSpectator() || ui.tv || ui.screen === 'home' || S.phase === 'lobby') return '';
   const open = !!ui.reactOpen;
   return `<div class="react-dock react-dock-inline ${open ? 'open' : ''}" data-react-dock>
-    <button type="button" class="react-toggle" data-react-toggle onclick="MG.toggleReactions()" aria-expanded="${open}" aria-label="${open ? 'إغلاق التفاعلات' : 'فتح التفاعلات'}"><img class="react-toggle-img" src="icons/tab-reactions.webp?v=80" alt="" width="192" height="192" decoding="async" onerror="this.outerHTML='😂'"> تفاعلات <span class="react-chev" aria-hidden="true">${open ? '▾' : '▴'}</span></button>
+    <button type="button" class="react-toggle" data-react-toggle onclick="MG.toggleReactions()" aria-expanded="${open}" aria-label="${open ? 'إغلاق التفاعلات' : 'فتح التفاعلات'}"><img class="react-toggle-img" src="icons/tab-reactions.webp?v=81" alt="" width="192" height="192" decoding="async" onerror="this.outerHTML='😂'"> تفاعلات <span class="react-chev" aria-hidden="true">${open ? '▾' : '▴'}</span></button>
     <div class="react-panel" data-react-panel role="group" aria-label="اختر تفاعلًا" ${open ? '' : 'hidden'}>${REACTIONS.map(e =>
       `<button type="button" class="react-btn" onclick="MG.react('${e}')" aria-label="إرسال تفاعل ${e}">${e}</button>`).join('')}</div>
   </div>`;
@@ -8737,6 +9180,31 @@ window.MG = {
   goToLobby() { ui._navIntent = 'games'; if (isHost) goToLobby(); else if (amAnyHost()) this.modSend('go-lobby'); },
   resumeRound() { resumeRound(); },
   discardSnapshot() { discardSnapshot(); },
+  openGallery() { ui.galleryOpen = true; ui.moreOpen = false; renderSheet(); },
+  closeGallery() { ui.galleryOpen = false; renderSheet(); },
+  bestDrawVote(entryId) { if (!isSpectator()) sendAct('bestdraw-vote', { entryId }); },
+  bestDrawOpen() { if (amAnyHost()) this.modSend('bestdraw-open'); },
+  bestDrawClose() { if (amAnyHost()) this.modSend('bestdraw-close'); },
+  teamsToggle() { if (amAnyHost()) this.modSend('teams-toggle'); },
+  teamsBalance() { if (amAnyHost()) this.modSend('teams-balance'); },
+  teamSwitch(pid) { if (amAnyHost()) this.modSend('team-switch', { pid }); },
+  shareGalleryWhats() {
+    window.open('https://wa.me/?text=' + encodeURIComponent(galleryShareText()), '_blank', 'noopener');
+  },
+  shareGalleryImage() { shareGalleryImageFile(); },
+  copyGallerySummary() { copyText(galleryShareText(), 'تم نسخ ملخص المعرض ✅'); },
+  openReport() { ui.reportOpen = true; ui.moreOpen = false; renderSheet(); },
+  closeReport() { ui.reportOpen = false; renderSheet(); },
+  reportInput(v) { ui.reportText = String(v || '').slice(0, 600); },
+  reportGameInput(v) { ui.reportGame = String(v || ''); },
+  copyReport() {
+    if (!String(ui.reportText || '').trim()) return toast('اكتب وصف المشكلة أولًا ✍️');
+    copyText(reportText(), 'تم نسخ البلاغ — الصقه وأرسله ✅');
+  },
+  shareReportWhats() {
+    if (!String(ui.reportText || '').trim()) return toast('اكتب وصف المشكلة أولًا ✍️');
+    window.open('https://wa.me/?text=' + encodeURIComponent(reportText()), '_blank', 'noopener');
+  },
   copySummary(title, lines) { copyText(whatsappSummary(title, lines), 'تم نسخ ملخص الواتساب ✅'); },
   copySummaryStored() { const sm = ui._summary || { title: 'ألعاب المجلس', lines: [] }; copyText(whatsappSummary(sm.title, sm.lines), 'تم نسخ ملخص الواتساب ✅'); },
   // سين جيم
